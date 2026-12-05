@@ -118,6 +118,7 @@ export function ViewerPlayground() {
   const [heatmap, setHeatmap] = useState(initial.heatmap);
   const [measurements, setMeasurements] = useState(initial.measurements);
   const [rows, setRows] = useState<MeasurementRow[] | null>(null);
+  const [heatMax, setHeatMax] = useState<number | null>(null);
   const [values, setValues] = useState<ToolValues>(initial.values);
   const [deformer, setDeformer] = useState<Deformer | null>(null);
   const [view, goToView] = useViewRequest(initial.view);
@@ -226,6 +227,7 @@ export function ViewerPlayground() {
           pivot={metadata?.pivot}
           onDeformer={onDeformer}
           heatmap={heatmap}
+          onHeatmapMax={setHeatMax}
           measurements={measurements}
           onMeasure={setRows}
           cameraLink={cameraLink}
@@ -239,7 +241,7 @@ export function ViewerPlayground() {
       </div>
       <Stack gap="xs" align="flex-start" style={{ position: 'absolute', left: 12, bottom: 12 }}>
         {measurements && <MeasurePanel rows={rows} />}
-        {heatmap && <HeatmapLegend />}
+        {heatmap && <HeatmapLegend maxMm={heatMax} />}
       </Stack>
       <Paper withBorder shadow="sm" p="xs" style={{ position: 'absolute', top: 12, left: 12 }}>
         <Stack gap="xs">
