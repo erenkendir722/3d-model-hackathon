@@ -27,7 +27,7 @@
 
 - Çok açılı ortak oturtma: tüm görünümler aynı şekli paylaşır, her görünümün kendi kamerası olur. Metrik ölçek iris çapından gelir; ardından kanonik hizalama yapılır.
 - Profil silüetiyle vertex düzeyinde burun ince ayarı.
-- Görünürlüğe ve açıya göre ağırlıklı çok görünümlü doku: renk eşitleme, çok bantlı harmanlama, dolgu.
+- Görünürlüğe ve açıya göre ağırlıklı çok görünümlü doku: görünümler arası renk eşitleme (L\*a\*b\*), push-pull dolgu.
 - 12 anatomik deformasyon aracı (mm ve derece), ölçüm çizgileri, mm fark haritası, pafta, fotoğraf–model bindirme.
 - Kendi eğittiğimiz gözlük ve alın sınıflandırıcıları.
 

@@ -91,6 +91,7 @@ Değişkenler kabuktan ya da repo kökündeki `.env`'den okunur.
 | `BURUN_ENABLE_FITTING` | `true` | `false`: FLAME oturtma kapalı, yer tutucu kafa (acil durum anahtarı) |
 | `BURUN_ENABLE_NOSE_REFINE` | `true` | Profil silüetiyle burun ince ayarı |
 | `BURUN_TEXTURE_SIZE` | `2048` | Doku çözünürlüğü. Süre bütçesi aşılırsa `1024` |
+| `BURUN_TEXTURE_EQUALIZE` | `false` | `true`: görünümler arası renk eşitleme (L\*a\*b\*). Dokuya ~0,2 sn ekler (5 fotoğraf, 2048 px) |
 | `TORCH_VARIANT` (derleme) | `cpu` | `cpu` · `cu126` · `cu128` · `lock` (uv.lock'taki PyPI torch'u, CUDA 13) |
 | `WITH_YOLO` (derleme) | `0` | `1`: Ultralytics + YOLO ağırlıkları (AGPL, ✖) |
 | `REQUIRE_FLAME` (derleme) | `0` | `1`: FLAME yoksa derleme durur |
