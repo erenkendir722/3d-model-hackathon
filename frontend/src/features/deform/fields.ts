@@ -2,6 +2,8 @@
 // Her alan: ağırlık w ∈ [0, 1] (düz tepeli çekirdek + C2 yumuşak düşüş, dışında tam 0) × yön.
 // Düşüş genişliği ≥ 2,3 × en büyük hareket: smootherstep'in en dik eğimi 1,875 olduğundan komşu
 // vertex'lerin hareket farkı aralarındaki uzaklığın ~%80'ini aşmaz; yüzey katlanmaz, basamak oluşmaz.
+// Araçlar birlikte kullanılınca eğimler toplanır: araç çiftleri uç değerlerde de katlanmaz (testli); daha çok
+// aracın aynı yerde toplandığı uç birleşimlerde son güvenlik ağı foldGuard.ts'tir.
 // Boyutlar ortalama buruna (45 mm) göre mm yazılır ve frame.scale ile kişinin burnuna ölçeklenir.
 // Simetrik araçlar yalnız |x|'e bağlıdır; yanal yönler x'e göre tektir: sol ve sağ ayna görüntüsüdür.
 
@@ -125,7 +127,7 @@ export function buildToolFields(coords: NoseCoords, frame: NoseFrame): ToolField
 
   // Kanat tabanı genişliği: kanadın yüze birleştiği yer (subnasale hizası, ~15 mm yanda), her taraf değer/2.
   add('alar_base_width', linearField(count, 0.5, MM, (i, v) => {
-    const w = band(dy[i], -mm(2), mm(6), mm(6)) * band(ax(i), mm(11), mm(17), mm(6)) * band(dz[i], -mm(10), mm(8), mm(6));
+    const w = band(dy[i], -mm(2), mm(6), mm(6)) * band(ax(i), mm(11), mm(17), mm(8), mm(6)) * band(dz[i], -mm(10), mm(8), mm(6));
     v[0] = w * envelope(i) * Math.sign(x[i]);
   }));
 
@@ -164,9 +166,10 @@ export function buildToolFields(coords: NoseCoords, frame: NoseFrame): ToolField
     v[2] = w * nb[2];
   }));
 
-  // Kanat açıklığı: kanat lobülünün en dış kısmı, her kanat değer kadar dışa (+) ya da içe (−).
-  add('alar_flare', linearField(count, 1, MM, (i, v) => {
-    const w = band(dy[i], mm(2), mm(9), mm(5)) * band(ax(i), mm(11), mm(17), mm(6), mm(5)) * band(dz[i], -mm(4), mm(10), mm(6));
+  // Kanat açıklığı: kanat lobülünün en dış kısmı dışa (+) ya da içe (−). Genişlik aracıdır: değer toplam
+  // değişimdir, her kanat değer/2 (docs/conventions.md); kanatlar arası genişlik tam değer kadar değişir.
+  add('alar_flare', linearField(count, 0.5, MM, (i, v) => {
+    const w = band(dy[i], mm(2), mm(9), mm(5)) * band(ax(i), mm(11), mm(17), mm(8), mm(5)) * band(dz[i], -mm(4), mm(10), mm(6));
     v[0] = w * envelope(i) * Math.sign(x[i]);
   }));
 
@@ -190,8 +193,11 @@ export function buildToolFields(coords: NoseCoords, frame: NoseFrame): ToolField
 /**
  * Uç kalkıklığı (°). Uç hizası ve altı (lobül, kolumella, kanatlar) subnasale'den geçen yanal eksen etrafında
  * döner (Rodrigues; eksen −X, + = uç yukarı). Kolumella katı döndüğünden burun–dudak açısı tam değer kadar
- * değişir. Uç hizasının üstündeki sırt dönmez, ucun yer değiştirmesini azalarak izler: subnasale'den yüksekteki
- * noktalar döndürülseydi geriye savrulup uç üstünde çentik açarlardı (ameliyatta da tripod döner, sırt yerinde kalır).
+ * değişir. Uç hizasının üstündeki sırt dönmez, ayağının (aynı derinlikte, uç hizasındaki noktanın) yer
+ * değiştirmesini azalarak izler: subnasale'den yüksekteki noktalar döndürülseydi geriye savrulup uç üstünde
+ * çentik açarlardı (ameliyatta da tripod döner, sırt yerinde kalır). Ucun kendi yer değiştirmesi izlenseydi,
+ * subnasale'ye daha yakın olup daha az dönen lobül yanları ile üstlerindeki katman arasında doku sıkışırdı
+ * (−15°'de üçgen alanı %5'e iner; başka bir araçla birlikte katlanır).
  */
 function tipRotationField(
   count: number,
@@ -219,14 +225,12 @@ function tipRotationField(
   const follow = Float64Array.from(following, (w) => w / peak);
   const [, sy, sz] = frame.anchors.subnasale;
   const ty = frame.anchors.pronasale[1] - sy;
-  const tz = frame.anchors.pronasale[2] - sz;
   return {
     indices: idx,
     accumulate(value, source, out) {
       const angle = value * DEG;
-      // Ucun tam dönmedeki yer değiştirmesi; sırt bunu ağırlığı kadar izler.
-      const tipDy = ty * Math.cos(angle) + tz * Math.sin(angle) - ty;
-      const tipDz = tz * Math.cos(angle) - ty * Math.sin(angle) - tz;
+      const fullC = Math.cos(angle);
+      const fullS = Math.sin(angle);
       for (let k = 0; k < idx.length; k++) {
         const o = 3 * idx[k];
         const theta = angle * rotate[k];
@@ -234,8 +238,11 @@ function tipRotationField(
         const s = Math.sin(theta);
         const y = source[o + 1] - sy;
         const z = source[o + 2] - sz;
-        out[o + 1] += y * c + z * s - y + follow[k] * tipDy;
-        out[o + 2] += z * c - y * s - z + follow[k] * tipDz;
+        // Ayak: aynı derinlikte, uç hizasındaki nokta; tam dönmedeki yer değiştirmesi ağırlık kadar izlenir.
+        const footDy = ty * fullC + z * fullS - ty;
+        const footDz = z * fullC - ty * fullS - z;
+        out[o + 1] += y * c + z * s - y + follow[k] * footDy;
+        out[o + 2] += z * c - y * s - z + follow[k] * footDz;
       }
     },
   };
