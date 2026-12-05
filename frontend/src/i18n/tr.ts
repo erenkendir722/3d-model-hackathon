@@ -212,5 +212,16 @@ export const tr = {
       'Fotoğraflar, 3D model ve düzenlemeler sunucudan kalıcı olarak silinir. Bu işlem geri alınamaz; indirmediğiniz dosyalar kaybolur.',
     deleteConfirm: 'Evet, sil',
     deleteFailed: 'Veriler silinemedi. Sunucu bağlantısını kontrol edip tekrar deneyin.',
+    paftaNote: '6 görünüm, öncesi ve sonrası; hazırlanması birkaç saniye sürer.',
+    paftaFailed: 'Pafta oluşturulamadı. Modeli ve değişiklik dosyasını yine indirebilirsiniz.',
+  },
+  /** Karşılaştırma paftası (F17): features/pafta. */
+  pafta: {
+    title: 'öncesi ve sonrası',
+    changes: 'Değişiklikler',
+    noChanges: 'Değişiklik yapılmadı.',
+    measurements: 'Ölçümler',
+    footer: (model: string, seconds: string | null) =>
+      seconds === null ? `Model: ${model}` : `Model: ${model} · Üretim süresi: ${seconds}`,
   },
 } as const;
