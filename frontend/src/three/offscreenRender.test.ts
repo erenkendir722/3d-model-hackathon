@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PerspectiveCamera, Vector3 } from 'three';
-import { VIEW_DISTANCE_M, VIEW_IDS, VIEW_PRESETS, cameraPosition } from './cameraPresets';
+import { VIEW_DISTANCE_M, VIEW_IDS, VIEW_PRESETS } from './cameraPresets';
 import { keyLightPosition } from './lighting';
 import { placeViewCamera } from './offscreenRender';
 
@@ -15,7 +15,15 @@ function camera(view: (typeof VIEW_IDS)[number], distance = VIEW_DISTANCE_M) {
 describe('pafta görünüm kamerası (F17)', () => {
   it.each(VIEW_IDS)('%s: görüntüleyicideki standart görünümle aynı konum, hedefe bakar', (view) => {
     const c = camera(view);
-    const expected = cameraPosition(VIEW_PRESETS[view], VIEW_DISTANCE_M, [TARGET.x, TARGET.y, TARGET.z]);
+    // Beklenen konum küresel koordinatlardan bağımsız hesaplanır (azimut + = kişinin sağı = −X, yükseklik + = yukarı).
+    const az = (VIEW_PRESETS[view].azimuthDeg * Math.PI) / 180;
+    const el = (VIEW_PRESETS[view].elevationDeg * Math.PI) / 180;
+    const d = VIEW_DISTANCE_M;
+    const expected = [
+      TARGET.x - d * Math.cos(el) * Math.sin(az),
+      TARGET.y + d * Math.sin(el),
+      TARGET.z + d * Math.cos(el) * Math.cos(az),
+    ];
     for (let a = 0; a < 3; a++) expect(c.position.getComponent(a)).toBeCloseTo(expected[a], 12);
     const toTarget = TARGET.clone().sub(c.position).normalize();
     expect(c.getWorldDirection(new Vector3()).dot(toTarget)).toBeCloseTo(1, 9);

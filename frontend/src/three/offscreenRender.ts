@@ -49,7 +49,8 @@ export interface PaftaRenderInput {
   height?: number;
   /**
    * Kameranın burnun ortasına uzaklığı, metre. Varsayılan VIEW_DISTANCE_M (0,6): ekrandaki görünümlerle aynı kadraj
-   * (alından çeneye tüm yüz). Burna yakın kadraj için ör. 0,35.
+   * (alından çeneye tüm yüz). Burna yakın kadraj için ör. 0,35. Görüntüleyicinin yakınlaştırma sınırlarına
+   * (0,2–1,5 m) kırpılır.
    */
   distance?: number;
   /** Zemin rengi. Varsayılan beyaz. */
@@ -65,6 +66,9 @@ export interface PaftaTile {
 
 const DEFAULT_SIZE_PX = 800;
 const MAX_SIZE_PX = 4096;
+/** Görüntüleyicideki yakınlaştırma sınırları (HeadViewer MIN/MAX_DISTANCE_M); dışında kafa kadraja sığmaz ya da kırpılır. */
+const MIN_DISTANCE_M = 0.2;
+const MAX_DISTANCE_M = 1.5;
 
 /** Görünümün kamerası: görüntüleyicideki standart görünümle aynı (konum, hedefe bakış, up = +Y). */
 export function placeViewCamera(camera: PerspectiveCamera, view: ViewId, target: Vector3, distance: number): void {
@@ -107,7 +111,8 @@ function deform(model: HeadModel, input: PaftaRenderInput): Deformer | null {
 export async function renderPaftaViews(input: PaftaRenderInput): Promise<PaftaTile[]> {
   const width = pixels(input.width);
   const height = pixels(input.height);
-  const distance = input.distance && input.distance > 0 ? input.distance : VIEW_DISTANCE_M;
+  const requested = input.distance !== undefined && Number.isFinite(input.distance) ? input.distance : VIEW_DISTANCE_M;
+  const distance = Math.min(MAX_DISTANCE_M, Math.max(MIN_DISTANCE_M, requested));
   const views = input.views ?? VIEW_IDS;
 
   const gltf = await loadScene(input.model);
@@ -164,6 +169,8 @@ export async function renderPaftaViews(input: PaftaRenderInput): Promise<PaftaTi
       mesh.geometry = side.geometry;
       mesh.material = side.material;
       renderer!.render(scene, camera);
+      // Bağlam kaybolursa three.js çizmeden geçer: boş kare yerine reject edilir.
+      if (renderer!.getContext().isContextLost()) throw new Error('WebGL bağlamı kayboldu');
       const tile = document.createElement('canvas');
       tile.width = width;
       tile.height = height;
