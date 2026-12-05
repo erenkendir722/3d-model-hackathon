@@ -122,6 +122,18 @@ def test_gomme_etiketi_kalibrasyonla_degisir(monkeypatch):
     monkeypatch.setattr(embedding, "CALIBRATED_TEMPLATE_TARGETS", {4: (0.0, 0.0, 0.1)})
     assert embedding.embedding_tag() != before
     assert embedding.embedding_tag().startswith(f"v{embedding.EMBEDDING_VERSION}-")
+    obl_before = embedding.embedding_tag()
+    monkeypatch.setattr(embedding, "CALIBRATED_OBLIQUE_TARGETS", {19: (0.0, -0.021, 0.069)})
+    assert embedding.embedding_tag() != obl_before
+
+
+def test_capraz_gozlem_secimi_yalniz_mediapipe_ve_acili():
+    assert not embedding.is_oblique_observation(None)
+    assert not embedding.is_oblique_observation(SimpleNamespace(source="mediapipe", yaw=12.0))
+    assert embedding.is_oblique_observation(SimpleNamespace(source="mediapipe", yaw=35.0))
+    assert embedding.is_oblique_observation(SimpleNamespace(source="mediapipe", yaw=-55.0))
+    # YOLO-pose kendi 18 noktasını kullanır: çapraz MP kolumella hedefine girmez
+    assert not embedding.is_oblique_observation(SimpleNamespace(source="yolo_pose", yaw=80.0))
 
 
 # ------------------------------------------------------------------ pivot
@@ -293,3 +305,19 @@ def test_ust_dudak_agirligi_ls_de_tam_stomionda_sifir():
     assert np.all(w[v[:, 1] < ls_y - nr.UPPER_LIP_FADE_M] == 0.0)  # alt dudak / stomion altı
     assert np.all(w[np.abs(v[:, 0]) >= nr.UPPER_LIP_HALF_WIDTH_M[1]] == 0.0)  # ağız köşesine varmaz
     assert np.all(w[v[:, 1] > v[lms["subnasale"], 1]] == 0.0)  # burun bölgesine taşmaz
+
+
+@needs_flame
+def test_capraz_gomme_kolumellada_onde_sirtta_ayni():
+    data = model.load_flame_data()
+    embedding.load_mp_flame_embedding.cache_clear()
+    emb = embedding.load_mp_flame_embedding()
+    pts_f = emb.evaluate_numpy(data.v_template, data.faces, oblique=False)
+    pts_o = emb.evaluate_numpy(data.v_template, data.faces, oblique=True)
+    row_of = {int(m): i for i, m in enumerate(emb.mp_indices)}
+    # Orta kolumella (19, 94) çapraz gömmede subnasale dibinden öne (+Z) taşınır
+    assert pts_o[row_of[19], 2] > pts_f[row_of[19], 2] + 0.004
+    assert pts_o[row_of[94], 2] > pts_f[row_of[94], 2] + 0.003
+    # Burun sırtı (6, 197, 195) ön ve çaprazda aynı kalır
+    for m in (6, 197, 195):
+        assert np.allclose(pts_o[row_of[m]], pts_f[row_of[m]], atol=1e-6)

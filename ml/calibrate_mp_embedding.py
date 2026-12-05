@@ -89,21 +89,35 @@ def symmetrize(targets: dict[int, np.ndarray]) -> dict[int, np.ndarray]:
     return out
 
 
+def triangulate_rays(origins: list[np.ndarray], dirs: list[np.ndarray]) -> np.ndarray:
+    """Işınlara kareler toplamı en yakın 3D nokta: sum (I - d d^T) p = sum (I - d d^T) o."""
+    a = np.zeros((3, 3), dtype=np.float64)
+    b = np.zeros(3, dtype=np.float64)
+    for o, d in zip(origins, dirs, strict=True):
+        d = d / np.linalg.norm(d)
+        m = np.eye(3) - np.outer(d, d)
+        a += m
+        b += m @ o
+    return np.linalg.solve(a + 1e-9 * np.eye(3), b)
+
+
 def run_round(
     subjects: list[Path],
     emb: embedding.LandmarkEmbedding,
     calib: tuple[int, ...],
     targets_now: dict[int, np.ndarray],
-) -> tuple[dict[int, list[np.ndarray]], dict[str, list[float]]]:
+) -> tuple[dict[int, list[np.ndarray]], dict[int, list[np.ndarray]], dict[str, list[float]]]:
     data = load_flame_data()
     faces = data.faces
     v_tmpl = data.v_template.astype(np.float64)
     outer = embedding._outer_skin_vertex_mask()
     valid_faces = np.where(outer[faces].all(axis=1) & (v_tmpl[faces, 2].mean(axis=1) > -0.04))[0]
     row_of = {int(m): i for i, m in enumerate(emb.mp_indices)}
+    obl_col_set = set(embedding.OBLIQUE_COLUMELLA_MP)
 
     multiview_fit.load_mp_flame_embedding = lambda: emb
     samples: dict[int, list[np.ndarray]] = {m: [] for m in calib}
+    obl_samples: dict[int, list[np.ndarray]] = {m: [] for m in embedding.OBLIQUE_COLUMELLA_MP}
     resid: dict[str, list[float]] = {"burun": [], "göz": []}
     for subj in subjects:
         imgs = {s: load_image(subj / f"{s}.jpg") for s in VIEWS if (subj / f"{s}.jpg").is_file()}
@@ -117,10 +131,15 @@ def run_round(
             continue
         v_fit = fit.vertices.astype(np.float64)
         tris = v_fit[faces[valid_faces]]
+        obl_rays: dict[int, tuple[list[np.ndarray], list[np.ndarray]]] = {
+            m: ([], []) for m in embedding.OBLIQUE_COLUMELLA_MP
+        }
         for cam in fit.cameras:
             ob = obs.get(cam["view"])
             if ob is None or ob.source != "mediapipe":
                 continue
+            is_obl = embedding.is_oblique_observation(ob)
+            emb_v = emb.for_view(oblique=is_obl)
             K, R, t = (np.asarray(cam[k], dtype=np.float64) for k in ("K", "R", "t"))
             center = -R.T @ t.reshape(3)
             k_inv = np.linalg.inv(K)
@@ -130,7 +149,7 @@ def run_round(
                     continue
                 # Kalıntı (mm): gömme noktasının izdüşümü ile gözlem farkı
                 r = row_of[m]
-                p3 = emb.bary_coords[r] @ v_fit[faces[emb.face_indices[r]]]
+                p3 = emb_v.bary_coords[r] @ v_fit[faces[emb_v.face_indices[r]]]
                 c = R @ p3 + t.reshape(3)
                 px = (K @ c)[:2] / c[2]
                 ppm = K[0, 0] / c[2] / 1000.0
@@ -138,12 +157,22 @@ def run_round(
                     float(np.linalg.norm(px - ob.landmarks_px[m]) / ppm)
                 )
                 d = R.T @ (k_inv @ np.array([ob.landmarks_px[m][0], ob.landmarks_px[m][1], 1.0]))
-                hit = ray_hit(center, d / np.linalg.norm(d), tris)
+                d_unit = d / np.linalg.norm(d)
+                if is_obl and m in obl_col_set:
+                    obl_rays[m][0].append(center)
+                    obl_rays[m][1].append(d_unit)
+                    continue  # ince kolumellayı sıyıran çapraz ışın uzak yanağa çarpar; ön hedefe karıştırma
+                hit = ray_hit(center, d_unit, tris)
                 if hit is None:
                     continue
                 fi, bary = hit
                 samples[m].append(bary @ v_tmpl[faces[valid_faces[fi]]])
-    return samples, resid
+        for m, (os_, ds_) in obl_rays.items():
+            if len(os_) >= 2:
+                p_st = triangulate_rays(os_, ds_)
+                vi = int(np.argmin(np.linalg.norm(v_fit - p_st[None, :], axis=1)))
+                obl_samples[m].append(v_tmpl[vi] + (p_st - v_fit[vi]))
+    return samples, obl_samples, resid
 
 
 def main() -> None:
@@ -160,18 +189,26 @@ def main() -> None:
     subjects = default_subjects(args.data)
     if args.limit:
         subjects = subjects[: args.limit]
+    heldout = {f"fei{i:03d}" for i in range(1, 11)}
+    assert all(s.name not in heldout and not s.name.startswith("kisi") for s in subjects)
     print(f"kalibrasyon kişisi: {len(subjects)}", flush=True)
     landmarks.warmup()
 
-    mp_idx, targets = embedding.template_targets(calibrated=args.from_current)
+    mp_idx, targets = embedding.template_targets(calibrated=args.from_current, oblique=False)
+    _, obl_init = embedding.template_targets(calibrated=args.from_current, oblique=True)
     calib = tuple(int(m) for m in mp_idx if int(m) in embedding.NOSE_MP_SET or int(m) in EYE_MP)
     tmap = {int(m): targets[i].copy() for i, m in enumerate(mp_idx)}
+    omap = {int(m): obl_init[i].copy() for i, m in enumerate(mp_idx)}
     start = {m: tmap[m].copy() for m in calib}
 
     for it in range(args.iters + 1):
         t0 = time.perf_counter()
-        emb = embedding.embedding_from_targets(mp_idx, np.stack([tmap[int(m)] for m in mp_idx]))
-        samples, resid = run_round(subjects, emb, calib, tmap)
+        emb = embedding.embedding_from_targets(
+            mp_idx,
+            np.stack([tmap[int(m)] for m in mp_idx]),
+            oblique_targets=np.stack([omap[int(m)] for m in mp_idx]),
+        )
+        samples, obl_samples, resid = run_round(subjects, emb, calib, tmap)
         print(
             f"tur {it}: kalıntı ort burun {np.mean(resid['burun']):.2f} mm, göz {np.mean(resid['göz']):.2f} mm "
             f"({time.perf_counter() - t0:.0f} sn)",
@@ -181,10 +218,20 @@ def main() -> None:
             break
         new = {m: np.median(np.asarray(s), axis=0) for m, s in samples.items() if len(s) >= args.min_samples}
         new = symmetrize(new)
+        new_obl = symmetrize(
+            {m: np.median(np.asarray(s), axis=0) for m, s in obl_samples.items() if len(s) >= args.min_samples}
+        )
         moves = {m: 1000 * float(np.linalg.norm(new[m] - tmap[m])) for m in new}
-        print(f"  güncellenen {len(new)}/{len(calib)} nokta, kayma ort {np.mean(list(moves.values())):.2f} mm, "
-              f"en çok {max(moves.values()):.2f} mm", flush=True)
+        print(
+            f"  güncellenen {len(new)}/{len(calib)} ön + {len(new_obl)} çapraz nokta, "
+            f"kayma ort {np.mean(list(moves.values())):.2f} mm, en çok {max(moves.values()):.2f} mm",
+            flush=True,
+        )
         tmap.update(new)
+        for m in calib:
+            if m not in embedding.OBLIQUE_COLUMELLA_MP and m in new:
+                omap[m] = tmap[m].copy()
+        omap.update(new_obl)
 
     print("\nşablondaki toplam kayma (mm, x y z):")
     for m in calib:
@@ -195,9 +242,21 @@ def main() -> None:
         x, y, z = (round(float(c), 5) for c in tmap[m])
         print(f"    {m}: ({x}, {y}, {z}),")
     print("}")
+    print("\nCALIBRATED_OBLIQUE_TARGETS: dict[int, tuple[float, float, float]] = {")
+    for m in embedding.OBLIQUE_COLUMELLA_MP:
+        x, y, z = (round(float(c), 5) for c in omap[m])
+        print(f"    {m}: ({x}, {y}, {z}),")
+    print("}")
     if args.out:
         args.out.write_text(
-            json.dumps({str(m): [float(c) for c in tmap[m]] for m in calib}, indent=1), encoding="utf-8"
+            json.dumps(
+                {
+                    "front": {str(m): [float(c) for c in tmap[m]] for m in calib},
+                    "oblique": {str(m): [float(c) for c in omap[m]] for m in embedding.OBLIQUE_COLUMELLA_MP},
+                },
+                indent=1,
+            ),
+            encoding="utf-8",
         )
 
 
