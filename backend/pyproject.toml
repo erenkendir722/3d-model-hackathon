@@ -23,7 +23,6 @@ pipeline = [
     "scipy>=1.13",
     "trimesh>=4.4",
     "open3d>=0.18",
-    "av>=12",
     "pi-heif>=0.16",
     "xatlas>=0.0.9",
     "onnxruntime>=1.18",
