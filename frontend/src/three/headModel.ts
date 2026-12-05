@@ -182,6 +182,11 @@ export function createClayMaterial(): MeshStandardMaterial {
   return new MeshStandardMaterial({ ...SURFACE, color: CLAY_COLOR, roughness: CLAY_ROUGHNESS });
 }
 
+/** Fark haritası (F16): renk vertex renginden (features/heatmap), ışık kildeki gibi biçimi gösterir. */
+export function createHeatmapMaterial(): MeshStandardMaterial {
+  return new MeshStandardMaterial({ ...SURFACE, vertexColors: true, roughness: CLAY_ROUGHNESS });
+}
+
 /**
  * Görüntüleme malzemesi. Doku modunda doku yoksa vertex rengine, o da yoksa kile düşer.
  * GLB'nin kendi malzemesi kullanılmaz: glTF'te metallic varsayılanı 1'dir ve ortam haritası

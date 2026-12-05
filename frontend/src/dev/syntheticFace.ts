@@ -104,6 +104,7 @@ export function createSyntheticFace(options: SyntheticFaceOptions = {}): Synthet
   }
 
   const index: number[] = [];
+  const middle = (n - 1) / 2;
   for (let j = 0; j < n - 1; j++) {
     for (let i = 0; i < n - 1; i++) {
       // Dikişin sağındaki hücre (i = dikiş sütunu) sol kenarında kopyaları kullanır.
@@ -112,7 +113,9 @@ export function createSyntheticFace(options: SyntheticFaceOptions = {}): Synthet
       const b = useCopy(j * n + i + 1, i + 1);
       const c = useCopy((j + 1) * n + i + 1, i + 1);
       const d = useCopy((j + 1) * n + i, i);
-      index.push(a, b, c, a, c, d);
+      // Köşegen sol yarıda a–c, sağ yarıda b–d: üçgenleme orta hatta göre aynadır, normaller de simetrik olur.
+      if (i < middle) index.push(a, b, c, a, c, d);
+      else index.push(a, b, d, b, c, d);
     }
   }
 
