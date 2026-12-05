@@ -66,7 +66,9 @@ class FaceObservation:
     roll: float = 0.0   # derece; göz hattı eğimi
     face_bbox: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)  # (x1, y1, x2, y2) px
     face_count: int = 1
-    iris_diameter_px: float | None = None
+    iris_diameter_px: float | None = None  # iki gözden büyüğü (geriye uyum)
+    # (kişinin sağ gözü, kişinin sol gözü) iris çapı, px. Oturtma her gözü kendi derinliğiyle karşılaştırır.
+    iris_diameters_px: tuple[float | None, float | None] = (None, None)
     transform_matrix: np.ndarray | None = None  # (4, 4) float32, MediaPipe yüz->kamera matrisi
     source: str = "mediapipe"  # mediapipe | yolo_pose | silhouette
     # (478,) bool: hangi noktalar gerçekten ölçüldü. None = hepsi (MediaPipe). YOLO-pose yalnız 18 nokta verir;
@@ -126,25 +128,27 @@ def _euler_from_mp_matrix(mat4: np.ndarray) -> tuple[float, float, float]:
     return yaw, pitch, roll
 
 
-def _estimate_iris_diameter_px(pts_px: np.ndarray, yaw_deg: float) -> float | None:
-    """Görünür irisin yatay/dikey çap ortalamasını piksel cinsinden hesaplar (478 nokta varsa)."""
+def _estimate_iris_diameters_px(pts_px: np.ndarray, yaw_deg: float) -> tuple[float | None, float | None]:
+    """(kişinin sağ gözü, sol gözü) YATAY iris çapı, px (yaw kosinüsüyle düzeltilmiş). MP 469-472 = kişinin sağı.
+
+    11.7 mm yatay görünür iris çapıdır (MediaPipe'ın da kullandığı). Dikey çap kullanılmaz: üst kapak irisi
+    örttüğü için MediaPipe halkasında dikey/yatay ≈ 0.92 (FEI + takım, ön görünüm); dikeyle ölçek %5-6 sapıyordu.
+    """
     if len(pts_px) < 478:
-        return None
-    # Kişi sağa dönükse (yaw > 0) sağ göz (görüntüde sol, _LEFT_IRIS_RING değil; MP'de 468..472 görüntü solu = kişinin sağı)
-    # Her iki irisin yatay perspektif daralmasından etkilenmeyen DİKEY çapı daha kararlıdır.
-    diams: list[float] = []
+        return None, None
+    cos_yaw = max(math.cos(math.radians(min(abs(yaw_deg), 65.0))), 0.42)
+    out: list[float | None] = []
     for ring in (_LEFT_IRIS_RING, _RIGHT_IRIS_RING):
         ring_pts = pts_px[list(ring)]
-        # Karşılıklı iki çap: (0-2) yatay, (1-3) dikey; perspektif düzeltmeli dikey eksene ağırlık ver
-        d_horiz = float(np.linalg.norm(ring_pts[0] - ring_pts[2]))
-        d_vert = float(np.linalg.norm(ring_pts[1] - ring_pts[3]))
-        cos_yaw = max(math.cos(math.radians(min(abs(yaw_deg), 65.0))), 0.42)
-        d_est = 0.7 * d_vert + 0.3 * (d_horiz / cos_yaw)
-        if d_est > 2.0:
-            diams.append(d_est)
-    if not diams:
-        return None
-    return float(max(diams))
+        d_horiz = float(np.linalg.norm(ring_pts[0] - ring_pts[2])) / cos_yaw
+        out.append(d_horiz if d_horiz > 2.0 else None)
+    return out[0], out[1]
+
+
+def _estimate_iris_diameter_px(pts_px: np.ndarray, yaw_deg: float) -> float | None:
+    """Görünür irislerden büyüğü, px (geriye uyum; oturtma `iris_diameters_px` kullanır)."""
+    diams = [d for d in _estimate_iris_diameters_px(pts_px, yaw_deg) if d is not None]
+    return float(max(diams)) if diams else None
 
 
 def classify_view(yaw: float, pitch: float = 0.0) -> PhotoSlot:
@@ -299,7 +303,8 @@ def detect(image_rgb: np.ndarray) -> FaceObservation | None:
         yaw = float(np.clip(((nose_x - mid_x) / half_w) * 55.0, -90.0, 90.0))
         pitch, roll = 0.0, 0.0
 
-    iris_px = _estimate_iris_diameter_px(landmarks_px, yaw)
+    iris_pair = _estimate_iris_diameters_px(landmarks_px, yaw)
+    iris_px = max((d for d in iris_pair if d is not None), default=None)
 
     return FaceObservation(
         landmarks_px=landmarks_px,
@@ -311,6 +316,7 @@ def detect(image_rgb: np.ndarray) -> FaceObservation | None:
         face_bbox=bboxes[best_idx],
         face_count=face_count,
         iris_diameter_px=iris_px,
+        iris_diameters_px=iris_pair,
         transform_matrix=mat4,
         source="mediapipe",
     )

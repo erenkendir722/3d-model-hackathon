@@ -38,6 +38,11 @@ log = logging.getLogger(__name__)
 # Oturtma ve ince ayar BURUN_DEVICE'tan bağımsız CPU'da koşar: binlerce küçük işlem GPU'da çekirdek başlatma
 # maliyetine boğuluyor. RTX 4060'ta ölçüm (takım, 5 foto + video): oturtma CPU 2,4 sn / CUDA 5,1 sn.
 FITTING_DEVICE = "cpu"
+VIDEO_VIEW_WEIGHT = 0.75  # video karesi görünümünün toplam kayıptaki payı (fotoğraf = 1.0)
+# İris ölçek terimi yalnız öne yakın fotoğraflarda (çaprazda iris kısalır ve kapakla örtülür)
+IRIS_MAX_YAW = 20.0
+# İris düzlemi göz küresi merkezinin (FLAME eklem 3/4) ~9 mm önündedir
+IRIS_PLANE_OFFSET_M = 0.009
 
 # İnsan kornea/iris yatay-dikey ortalama metrik çapı: 11.7 mm (0.0117 m)
 HUMAN_IRIS_DIAMETER_M = 0.0117
@@ -68,6 +73,9 @@ class ViewData:
     tvec_init: np.ndarray  # (3,) float64 OpenCV
     vis_weights: np.ndarray  # (K,) float32 görünürlük maskeli nokta ağırlıkları
     bbox_diag_px: float
+    # Görünümün toplam kayıptaki payı. Nokta ağırlıkları görünüm içinde normalize edildiği için (kayıp kendi
+    # ağırlık toplamına bölünür) görünüm ağırlığı ancak burada, kaybın dışında etkili olur.
+    view_weight: float = 1.0
 
 
 @dataclass
@@ -243,10 +251,16 @@ def _canonicalize_mesh_and_cameras(
     z_axis /= max(float(np.linalg.norm(z_axis)), 1e-9)
     y_axis = np.cross(z_axis, x_axis)
 
+    # Güvence: burun ucu göz ortasının önünde (+Z) olmalı. Göz sırası ters çıkarsa (eklem 3/4 karışırsa) çerçeve
+    # Y etrafında 180° çevrilir: dönme kalır (det = +1), yansıma olmaz.
+    mid_eyes = 0.5 * (eye_left + eye_right)
+    if float((vertices[lms_idx["pronasale"]].astype(np.float64) - mid_eyes) @ z_axis) < 0.0:
+        log.warning("kanonik hizada burun arkada kaldı (göz sırası ters?); çerçeve 180° çevriliyor")
+        x_axis, z_axis = -x_axis, -z_axis
+
     r_align = np.stack([x_axis, y_axis, z_axis], axis=0)  # (3, 3): satırlar yeni eksenler
 
     # Orijin: göz orta noktası X=0'da, kafa merkezi FLAME orijinine yakın
-    mid_eyes = 0.5 * (eye_left + eye_right)
     center = np.array([mid_eyes[0], mid_eyes[1] - 0.032, mid_eyes[2] - 0.038], dtype=np.float64)
 
     v_canon = ((vertices.astype(np.float64) - center[None, :]) @ r_align.T).astype(np.float32)
@@ -342,8 +356,8 @@ def fit_multiview(
             rv, tv, vis_w = pnp
             bx1, by1, bx2, by2 = v_obs.face_bbox
             diag = math.hypot(max(bx2 - bx1, 32.0), max(by2 - by1, 32.0))
-            # Video kareleri yardımcı gözlemdir (ağırlık x0.75)
-            views.append(ViewData(vname, False, vw_px, vh_px, f_v, v_obs, rv, tv, vis_w * 0.75, diag))
+            # Video kareleri yardımcı gözlemdir: toplam kayıpta fotoğrafın 0.75'i
+            views.append(ViewData(vname, False, vw_px, vh_px, f_v, v_obs, rv, tv, vis_w, diag, VIDEO_VIEW_WEIGHT))
             vid_used += 1
 
     # Yedek yol: hiçbir görünümde PnP tutmadıysa ortalama FLAME + ön varsayılan kamera döndür (asla çökmez!)
@@ -410,7 +424,9 @@ def fit_multiview(
         loss = torch.zeros((), dtype=torch.float32, device=device)
         for vi, vd in enumerate(views):
             pred_px, _ = project_points_torch(pts3d_tmpl, rvecs[vi], tvecs[vi], k_init[vi])
-            loss = loss + weighted_huber_reprojection_loss(pred_px, targets_2d[vi], weights_t[vi], vd.bbox_diag_px)
+            loss = loss + vd.view_weight * weighted_huber_reprojection_loss(
+                pred_px, targets_2d[vi], weights_t[vi], vd.bbox_diag_px
+            )
         loss.backward()
         opt1.step()
 
@@ -446,22 +462,25 @@ def fit_multiview(
             f_cur = vd.focal_init * torch.exp(log_f_deltas[vi].clamp(-0.20, 0.20))[0]
             k_t = k_fixed[vi] + f_cur * f_mask
             pred_px, _ = project_points_torch(pts3d, rvecs[vi], tvecs[vi], k_t)
-            reproj_total = reproj_total + weighted_huber_reprojection_loss(
+            reproj_total = reproj_total + vd.view_weight * weighted_huber_reprojection_loss(
                 pred_px, targets_2d[vi], weights_t[vi], vd.bbox_diag_px
             )
 
-            # İris 11.7 mm metrik kalibrasyon terimi (ön ve çapraz fotoğraflarda)
-            if vd.is_photo_slot and vd.obs.iris_diameter_px and abs(vd.obs.yaw) <= 50.0:
+            # İris 11.7 mm metrik ölçek terimi: her göz kendi derinliğiyle (eklem 4 = kişinin sağ gözü, 3 = sol)
+            if vd.is_photo_slot and abs(vd.obs.yaw) <= IRIS_MAX_YAW:
                 _, eye_z = project_points_torch(j_scaled[3:5], rvecs[vi], tvecs[vi], k_t)
-                pred_iris_px = f_cur * HUMAN_IRIS_DIAMETER_M / eye_z.mean().clamp(min=0.15)
-                iris_rel = (pred_iris_px - float(vd.obs.iris_diameter_px)) / float(vd.obs.iris_diameter_px)
-                iris_loss = iris_loss + iris_rel**2
-                iris_terms += 1
+                for meas, z_eye in zip(vd.obs.iris_diameters_px, (eye_z[1], eye_z[0]), strict=True):
+                    if not meas:
+                        continue
+                    pred_iris_px = f_cur * HUMAN_IRIS_DIAMETER_M / (z_eye - IRIS_PLANE_OFFSET_M).clamp(min=0.15)
+                    iris_loss = iris_loss + ((pred_iris_px - float(meas)) / float(meas)) ** 2
+                    iris_terms += 1
 
-        reproj_mean = reproj_total / float(len(views))
+        reproj_mean = reproj_total / sum(vd.view_weight for vd in views)
         reg_shape = 1.2e-3 * (b_masked**2).mean()
         reg_expr = 8.0e-3 * (psi**2).mean() + 2.5e-2 * (jaw**2).mean()
-        reg_scale = 2.0e-2 * (log_scale**2).mean() + 1.5e-2 * torch.stack(log_f_deltas).pow(2).mean()
+        # Ölçeği iris belirler; şablona çekme zayıf (2e-2 iken ölçek 1.00-1.01'de kilitli kalıyordu)
+        reg_scale = 2.0e-3 * (log_scale**2).mean() + 1.5e-2 * torch.stack(log_f_deltas).pow(2).mean()
         reg_iris = (0.08 * iris_loss / float(iris_terms)) if iris_terms > 0 else 0.0
 
         total_loss = reproj_mean + reg_shape + reg_expr + reg_scale + reg_iris

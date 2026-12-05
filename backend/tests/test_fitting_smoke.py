@@ -246,3 +246,30 @@ def test_none_gelen_alan_yeniden_aranmaz_hata_akisi_durdurmaz(monkeypatch):
     fit = multiview_fit.fit_multiview(images, observations={"front": None})
     assert searched == [20]  # yalnız observations'ta olmayan right45 arandı
     assert fit.vertices.shape == (FLAME_VERTEX_COUNT, 3)
+
+
+@needs_flame
+@pytest.mark.parametrize("mirror", [False, True])
+def test_kanonik_hizada_burun_onde_ve_donme(mirror):
+    """Kafa nasıl dönmüş (ya da göz sırası ters) gelirse gelsin: burun ucu +Z'de, hizalama bir dönme (det=+1)."""
+    pytest.importorskip("cv2")
+    from app.pipeline.fitting import multiview_fit
+
+    data = model.load_flame_data()
+    lms = embedding.find_anatomical_flame_vertices()
+    v = data.v_template.astype(np.float64)
+    if mirror:  # eklem 3/4'ün yer değiştirdiği duruma denk: göz sırası ters
+        v = v * np.array([-1.0, 1.0, 1.0])
+    ang = np.radians(35.0)
+    rot = np.array([[np.cos(ang), 0, np.sin(ang)], [0, 1, 0], [-np.sin(ang), 0, np.cos(ang)]])
+    v = v @ rot.T + np.array([0.01, -0.02, 0.4])
+    cam = {"view": "front", "K": np.eye(3).tolist(), "R": np.eye(3).tolist(), "t": [0.0, 0.0, 0.0],
+           "width": 10, "height": 10}
+    v_c, cams = multiview_fit._canonicalize_mesh_and_cameras(v.astype(np.float32), data.j_regressor, lms, {"front": cam})
+    joints = data.j_regressor @ v_c.astype(np.float64)
+    mid = 0.5 * (joints[3] + joints[4])
+    assert v_c[lms["pronasale"], 2] > mid[2] + 0.03  # burun önde
+    assert np.isclose(np.linalg.det(np.asarray(cams["front"]["R"])), 1.0, atol=1e-6)
+    # Kamera değişmezliği: R_yeni @ V_yeni + t_yeni == R_eski @ V_eski + t_eski
+    r_n, t_n = np.asarray(cams["front"]["R"]), np.asarray(cams["front"]["t"])
+    assert np.allclose(v_c.astype(np.float64) @ r_n.T + t_n, v, atol=1e-5)

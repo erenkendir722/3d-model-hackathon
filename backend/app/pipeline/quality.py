@@ -20,7 +20,7 @@ import numpy as np
 from app.api.schemas import Issue, PhotoSlot
 from app.config import get_settings
 from app.core import errors
-from app.pipeline.landmarks import FaceObservation, classify_view, detect
+from app.pipeline.landmarks import FaceObservation, classify_view, detect, detect_pose_fallback
 from app.pipeline.segmentation import Masks, segment
 
 log = logging.getLogger(__name__)
@@ -56,27 +56,6 @@ def _make_issue(code: str, fallback_msg: str) -> Issue:
     if code in errors.MESSAGES:
         return errors.issue(code)
     return Issue(code=code, severity="warning", message=fallback_msg)
-
-
-def _estimate_profile_silhouette_yaw(person_mask: np.ndarray) -> float | None:
-    """MediaPipe tam ±90° profilde yüz bulamazsa kişi silüetinin yatay burun çıkıntısından yaw tahmin eder."""
-    ys, xs = np.where(person_mask)
-    if len(xs) < 400:
-        return None
-    y_top, y_bot = float(np.percentile(ys, 5)), float(np.percentile(ys, 70))
-    head_band = (ys >= y_top) & (ys <= y_bot)
-    if head_band.sum() < 200:
-        return None
-    mid_band = (ys >= y_top + 0.30 * (y_bot - y_top)) & (ys <= y_top + 0.68 * (y_bot - y_top))
-    if mid_band.sum() < 50:
-        return None
-    center_x = float(np.median(xs[head_band]))
-    right_ext = float(np.percentile(xs[mid_band], 98)) - center_x
-    left_ext = center_x - float(np.percentile(xs[mid_band], 2))
-    if abs(right_ext - left_ext) < 6.0:
-        return None
-    # Burun görüntüde sağa (+X) uzanıyorsa kamera kişinin sağındadır (+yaw)
-    return 82.0 if right_ext > left_ext else -82.0
 
 
 def _check_pose(slot: PhotoSlot | None, yaw: float) -> list[Issue]:
@@ -242,24 +221,21 @@ def evaluate(
 ) -> QualityReport:
     """Fotoğrafı denetler; açı tahminini ve F2 uyarı/hata listesini döndürür."""
     obs = observation if observation is not None else detect(image_rgb)
-    # YOLO-pose yedeği (yalnız 18 nokta, diğerleri NaN) MediaPipe denetimlerine uygun değil: MediaPipe yüz
-    # bulamamış sayılır, profil silüet yedeğiyle denetlenir.
-    if obs is not None and obs.source != "mediapipe":
-        obs = None
     seg_masks = masks
 
+    # Profilde MediaPipe yüz bulamazsa YOLO-pose burun doğrultusu açıyı verir. (Kişi silüetinin sağ-sol
+    # asimetrisiyle tahmin kaldırıldı: omuz ve saç yüzünden profili önden ayıramıyordu.)
+    if obs is None and slot in {"right90", "left90", None}:
+        try:
+            obs = detect_pose_fallback(image_rgb)
+        except Exception:
+            log.exception("YOLO-pose profil yedeği başarısız")
+    if obs is not None and obs.source != "mediapipe":
+        # Yalnız 18 nokta var (diğerleri NaN): MediaPipe'a özgü göz/alın/ifade denetimleri yapılmaz
+        return QualityReport(
+            detected_view=classify_view(obs.yaw), yaw=round(obs.yaw, 2), pitch=0.0, issues=_check_pose(slot, obs.yaw)
+        )
     if obs is None:
-        # Profil görünümde MediaPipe başarısız olursa kişi silüetiyle yedek açı kontrolü
-        if slot in {"right90", "left90", None}:
-            try:
-                seg_masks = seg_masks or segment(image_rgb, use_yolo=False)
-                sil_yaw = _estimate_profile_silhouette_yaw(seg_masks.person)
-                if sil_yaw is not None:
-                    det_view = classify_view(sil_yaw)
-                    pose_issues = _check_pose(slot, sil_yaw)
-                    return QualityReport(detected_view=det_view, yaw=sil_yaw, pitch=0.0, issues=pose_issues)
-            except Exception:
-                log.exception("silüet yedek kontrolü başarısız")
         return QualityReport(detected_view=slot, issues=[_make_issue("FACE_NOT_FOUND", "")])
 
     issues: list[Issue] = []

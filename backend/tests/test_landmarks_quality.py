@@ -142,28 +142,6 @@ def test_yolo_yoksa_gozluk_ve_burun_denetlenmez():
     assert _codes(quality._check_occlusions(IMG, "front", _obs(), m)) & {"GLASSES", "NOSE_OCCLUDED"} == set()
 
 
-# ------------------------------------------------------------------ profil silüeti yedeği
-
-
-def _silhouette(nose_side: str | None) -> np.ndarray:
-    yy, xx = np.mgrid[0:H, 0:W]
-    m = ((xx - 100) ** 2 + (yy - 80) ** 2) <= 50**2  # kafa
-    m |= (yy >= 125) & (xx >= 80) & (xx < 120)  # boyun
-    if nose_side == "right":
-        m |= (yy >= 75) & (yy < 95) & (xx >= 145) & (xx < 170)
-    elif nose_side == "left":
-        m |= (yy >= 75) & (yy < 95) & (xx >= 30) & (xx < 55)
-    return m
-
-
-def test_profil_siluet_yaw_isareti():
-    # burun görüntüde sağa uzanıyorsa kamera kişinin sağındadır: yaw +
-    assert quality._estimate_profile_silhouette_yaw(_silhouette("right")) > 60.0
-    assert quality._estimate_profile_silhouette_yaw(_silhouette("left")) < -60.0
-    assert quality._estimate_profile_silhouette_yaw(_silhouette(None)) is None
-    assert quality._estimate_profile_silhouette_yaw(np.zeros((H, W), dtype=bool)) is None
-
-
 # ------------------------------------------------------------------ YOLO-pose profil yedeği
 
 
@@ -236,14 +214,25 @@ def test_yolo_pose_yedegi_uzak_taraf_gecersiz(monkeypatch, nose_to_right, yaw_si
     assert int(ob.valid.sum()) == len(landmarks.POSE_MP_INDICES) - len(far)
 
 
-def test_yolo_pose_gozlemi_kalitede_mediapipe_yerine_gecmez(monkeypatch):
-    """Profilde YOLO-pose gözlemi verilirse NaN noktalarla göz/alın denetimi yapılmaz; silüet yedeği çalışır."""
-    ob = _obs(yaw=80.0)
+@pytest.mark.parametrize("slot, yaw, swapped", [("right90", 80.0, False), ("left90", 80.0, True)])
+def test_profilde_yolo_pose_yedegi_aciyi_verir(monkeypatch, slot, yaw, swapped):
+    """MediaPipe profilde yüz bulamazsa YOLO-pose burun yönü kullanılır; NaN noktalarla göz/alın denetimi yok."""
+    from app.pipeline import landmarks
+
+    ob = _obs(yaw=yaw)
     ob.source = "yolo_pose"
     ob.landmarks_px[:] = np.nan
-    monkeypatch.setattr(quality, "_estimate_profile_silhouette_yaw", lambda person: 75.0)
-    full = np.ones((H, W), dtype=bool)
-    masks = Masks(person=full, hair=~full, face_skin=full)
-    rep = quality.evaluate(np.zeros((H, W, 3), dtype=np.uint8), slot="right90", observation=ob, masks=masks)
-    assert rep.yaw == 75.0  # silüet yedeğinden
+    monkeypatch.setattr(quality, "detect", lambda rgb: None)
+    monkeypatch.setattr(quality, "detect_pose_fallback", lambda rgb: ob)
+    rep = quality.evaluate(np.zeros((H, W, 3), dtype=np.uint8), slot=slot)
+    assert rep.yaw == yaw
+    assert ("SWAPPED_SIDES" in _codes(rep.issues)) is swapped
     assert "FACE_NOT_FOUND" not in _codes(rep.issues)
+    assert landmarks.classify_view(yaw) == rep.detected_view
+
+
+def test_yuz_hic_bulunamazsa_uyari(monkeypatch):
+    monkeypatch.setattr(quality, "detect", lambda rgb: None)
+    monkeypatch.setattr(quality, "detect_pose_fallback", lambda rgb: None)
+    rep = quality.evaluate(np.zeros((H, W, 3), dtype=np.uint8), slot="right90")
+    assert _codes(rep.issues) == {"FACE_NOT_FOUND"}

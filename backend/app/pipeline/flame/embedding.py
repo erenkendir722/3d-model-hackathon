@@ -5,6 +5,7 @@ anatomik nirengi noktaları, simetri eşlemesi ve ince plaka spline (TPS) + en y
 barycentric gömmeyi üretir ve `assets/precomputed/mp_to_flame_embedding.npz` olarak önbelleğe yazar.
 """
 
+import copy
 import logging
 from dataclasses import dataclass
 from functools import lru_cache
@@ -58,42 +59,42 @@ CONTOUR_MP_SET = {
 # fmt: off
 CALIBRATED_TEMPLATE_TARGETS: dict[int, tuple[float, float, float]] = {
     # Burun (orta hat x=0, çiftler aynaya göre simetrik)
-    9: (0.0, 0.03628, 0.04995),
-    168: (0.0, 0.02062, 0.05373),
-    6: (0.0, 0.01308, 0.0596),
-    197: (0.0, 0.0064, 0.0648),
-    195: (0.0, 0.00048, 0.06965),
-    5: (0.0, -0.00543, 0.07367),
-    4: (0.0, -0.01225, 0.07434),
-    1: (0.0, -0.01746, 0.06943),
-    19: (0.0, -0.0204, 0.05792),
-    94: (0.0, -0.02219, 0.05892),
-    2: (0.0, -0.02379, 0.059),
-    98: (-0.01393, -0.02306, 0.05084),
-    327: (0.01393, -0.02306, 0.05084),
-    129: (-0.01762, -0.01697, 0.04766),
-    358: (0.01762, -0.01697, 0.04766),
-    49: (-0.01638, -0.014, 0.05603),
-    279: (0.01638, -0.014, 0.05603),
-    79: (-0.00864, -0.0177, 0.05673),
-    309: (0.00864, -0.0177, 0.05673),
-    114: (-0.01239, 0.00485, 0.04983),
-    343: (0.01239, 0.00485, 0.04983),
-    122: (-0.00476, 0.01179, 0.05831),
-    351: (0.00476, 0.01179, 0.05831),
-    198: (-0.01259, -0.00646, 0.06031),
-    420: (0.01259, -0.00646, 0.06031),
+    9: (0.0, 0.03589, 0.04988),
+    168: (0.0, 0.02051, 0.05387),
+    6: (0.0, 0.01301, 0.05961),
+    197: (0.0, 0.00617, 0.06482),
+    195: (0.0, 7e-05, 0.06959),
+    5: (0.0, -0.00582, 0.07354),
+    4: (0.0, -0.01263, 0.07419),
+    1: (0.0, -0.01781, 0.06843),
+    19: (0.0, -0.0206, 0.05816),
+    94: (0.0, -0.02237, 0.05883),
+    2: (0.0, -0.02388, 0.05896),
+    98: (-0.01378, -0.02322, 0.05099),
+    327: (0.01378, -0.02322, 0.05099),
+    129: (-0.01739, -0.01706, 0.04793),
+    358: (0.01739, -0.01706, 0.04793),
+    49: (-0.01644, -0.01417, 0.05584),
+    279: (0.01644, -0.01417, 0.05584),
+    79: (-0.00862, -0.01788, 0.05644),
+    309: (0.00862, -0.01788, 0.05644),
+    114: (-0.0123, 0.00474, 0.0501),
+    343: (0.0123, 0.00474, 0.0501),
+    122: (-0.0047, 0.01175, 0.05838),
+    351: (0.0047, 0.01175, 0.05838),
+    198: (-0.01249, -0.00673, 0.06135),
+    420: (0.01249, -0.00673, 0.06135),
     # Göz köşeleri ve alt kapak (üst kapak noktaları kalibre edilmedi: ışın göz aralığından çukura düşüyor)
-    33: (-0.04267, 0.01903, 0.03008),
-    263: (0.04267, 0.01903, 0.03008),
-    133: (-0.01563, 0.0172, 0.03578),
-    362: (0.01563, 0.0172, 0.03578),
-    145: (-0.0295, 0.01445, 0.03683),
-    374: (0.0295, 0.01445, 0.03683),
-    153: (-0.02474, 0.01511, 0.03681),
-    380: (0.02474, 0.01511, 0.03681),
-    173: (-0.01708, 0.01927, 0.03513),
-    398: (0.01708, 0.01927, 0.03513),
+    33: (-0.04123, 0.0187, 0.02993),
+    263: (0.04123, 0.0187, 0.02993),
+    133: (-0.01495, 0.01724, 0.03612),
+    362: (0.01495, 0.01724, 0.03612),
+    145: (-0.02878, 0.01441, 0.03686),
+    374: (0.02878, 0.01441, 0.03686),
+    153: (-0.02403, 0.01505, 0.03678),
+    380: (0.02403, 0.01505, 0.03678),
+    173: (-0.01622, 0.01938, 0.03512),
+    398: (0.01622, 0.01938, 0.03512),
 }
 # fmt: on
 
@@ -126,18 +127,35 @@ class LandmarkEmbedding:
         return torch.einsum("bkij,ki->bkj", tri_verts, bary)
 
 
+# Şablona bağlı hesaplar bir kez yapılır (lru_cache). Önbellekten dönen nesneler paylaşılır: diziler salt
+# okunurdur, sözlükler kopya olarak döner.
+
+
+@lru_cache(maxsize=1)
 def _outer_skin_vertex_mask() -> np.ndarray:
     """Göz küresi (eklem 3 ve 4) iç kürelerini dışlayıp yalnız dış yüz derisi vertex'lerini döndürür."""
     data = load_flame_data()
     eye_ball_w = data.weights[:, 3] + data.weights[:, 4]
-    return eye_ball_w < 0.25
+    mask = eye_ball_w < 0.25
+    mask.setflags(write=False)
+    return mask
 
 
 def compute_mirror_map(v_template: np.ndarray | None = None) -> list[int]:
     """FLAME 5023 topolojisi için sol-sağ simetri eşlemesini (-X <-> +X) hesaplar."""
+    if v_template is None:
+        return list(_template_mirror_map())
+    return _mirror_map(v_template)
+
+
+@lru_cache(maxsize=1)
+def _template_mirror_map() -> tuple[int, ...]:
+    return tuple(_mirror_map(load_flame_data().v_template))
+
+
+def _mirror_map(v: np.ndarray) -> list[int]:
     from scipy.spatial import cKDTree
 
-    v = load_flame_data().v_template if v_template is None else v_template
     mirrored = v.copy()
     mirrored[:, 0] *= -1.0
     tree = cKDTree(v)
@@ -147,10 +165,15 @@ def compute_mirror_map(v_template: np.ndarray | None = None) -> list[int]:
 
 def find_anatomical_flame_vertices() -> dict[str, int]:
     """FLAME şablonu üzerinde Anıl'ın ölçüm/deformasyon motoru için 14 anatomik burun/yüz vertex'ini bulur."""
+    return dict(_anatomical_flame_vertices())
+
+
+@lru_cache(maxsize=1)
+def _anatomical_flame_vertices() -> dict[str, int]:
     data = load_flame_data()
     v = data.v_template
     outer = _outer_skin_vertex_mask()
-    mirror = compute_mirror_map(v)
+    mirror = compute_mirror_map()
 
     # Göz merkezleri (eklem 3: sol göz +X, eklem 4: sağ göz -X)
     j_init = data.j_regressor @ v
@@ -282,11 +305,16 @@ def flame_pivot(vertices: np.ndarray) -> dict[str, list[float]]:
 
 def build_nose_regions_proposal() -> dict[str, Any]:
     """shared/flame_regions.json şemasıyla birebir uyumlu burun alt bölgeleri + landmark + mirror_map önerisi."""
+    return copy.deepcopy(_nose_regions_proposal())
+
+
+@lru_cache(maxsize=1)
+def _nose_regions_proposal() -> dict[str, Any]:
     data = load_flame_data()
     v = data.v_template
     outer = _outer_skin_vertex_mask()
     lms = find_anatomical_flame_vertices()
-    mirror = compute_mirror_map(v)
+    mirror = compute_mirror_map()
 
     nas = v[lms["nasion"]]
     tip = v[lms["pronasale"]]
@@ -372,6 +400,7 @@ def build_nose_regions_proposal() -> dict[str, Any]:
     }
 
 
+@lru_cache(maxsize=1)
 def _find_extra_flame_anchors() -> dict[int, np.ndarray]:
     """TPS hizalaması için MediaPipe nokta indeksi -> FLAME 3D koordinatı çapa eşlemesi."""
     data = load_flame_data()
@@ -417,10 +446,13 @@ def _find_extra_flame_anchors() -> dict[int, np.ndarray]:
         0: v[lms["labrale_superius"]],
         17: lip_low,
         152: chin,
-        327: v[lms["alare_left"]],
-        98: v[lms["alare_right"]],
-        358: v[lms["alar_flare_left"]] if "alar_flare_left" in lms else v[lms["alare_left"]],
-        129: v[lms["alare_right"]],
+        # Kanat noktaları gerçek yüzlerde ölçülen konuma göre (kalibrasyon): MP 98/327 kanat tabanı (subalare,
+        # 1.2 mm), MP 129/358 kanat-yanak oluğu (5.6 mm). Eskiden 129/358 de alare'ye, yani 98/327 ile aynı
+        # vertex'e düşüyordu (alar_flare_* anahtarı hiç yoktu).
+        327: v[lms["subalare_left"]],
+        98: v[lms["subalare_right"]],
+        358: v[lms["alar_crease_left"]],
+        129: v[lms["alar_crease_right"]],
         362: eye_inner_l,
         133: mir_xyz(eye_inner_l),
         263: eye_outer_l,

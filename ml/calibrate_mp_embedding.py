@@ -153,6 +153,7 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=0, help="yalnız ilk N kişi (hızlı deneme)")
     ap.add_argument("--min-samples", type=int, default=MIN_SAMPLES)
     ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--from-current", action="store_true", help="mevcut kalibre hedeflerden başla (TPS yerine)")
     args = ap.parse_args()
 
     logging.basicConfig(level=logging.ERROR)
@@ -162,7 +163,7 @@ def main() -> None:
     print(f"kalibrasyon kişisi: {len(subjects)}", flush=True)
     landmarks.warmup()
 
-    mp_idx, targets = embedding.template_targets(calibrated=False)
+    mp_idx, targets = embedding.template_targets(calibrated=args.from_current)
     calib = tuple(int(m) for m in mp_idx if int(m) in embedding.NOSE_MP_SET or int(m) in EYE_MP)
     tmap = {int(m): targets[i].copy() for i, m in enumerate(mp_idx)}
     start = {m: tmap[m].copy() for m in calib}
