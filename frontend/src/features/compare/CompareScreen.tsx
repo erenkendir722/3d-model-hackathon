@@ -1,16 +1,23 @@
-// Karşılaştırma ekranı (F8 yan yana, F9 perde). Sahip: Arda. Görüntüleyici (HeadViewer) Anıl'ın.
+// Karşılaştırma ekranı (F8 yan yana, F9 perde, F10 ortak görünüm, F15 ölçümler, F16 fark haritası). Sahip: Arda.
+// Görüntüleyici (HeadViewer) ve fark haritası Anıl'ın. Görünüm isteği ekranda bir kez tutulur, iki tarafa aynısı gider.
 // İki görüntüleyici iki kipte de aynı sırada kalır: kip değişince yalnız yerleşim değişir, WebGL bağlamları
 // yeniden kurulmaz ve model yeniden yüklenmez.
-import { useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
-import { Alert, Badge, Box, Button, Flex, Group, Paper, SegmentedControl, Stack, Text } from '@mantine/core';
+import { useCallback, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
+import { Alert, Badge, Box, Button, Flex, Group, Paper, SegmentedControl, Stack, Switch, Text, Tooltip } from '@mantine/core';
 import { api } from '../../api/client';
+import { ViewButtons } from '../../components/ViewButtons';
 import { tr } from '../../i18n/tr';
 import { useSessionStore } from '../../state/session';
 import { useEditorStore, type ToolValues } from '../../state/store';
 import { HeadViewer } from '../../three/HeadViewer';
 import type { Vec3 } from '../../three/cameraPresets';
+import type { ViewRequest } from '../../three/cameraMotion';
 import { pivotCenter, type ShadingMode } from '../../three/headModel';
-import { useJobMetadata, vertexMapOf } from '../editor/useJobMetadata';
+import { useViewRequest } from '../../three/useViewRequest';
+import { isFlameModel, useJobMetadata, vertexMapOf } from '../editor/useJobMetadata';
+import { HeatmapLegend } from '../heatmap/HeatmapLegend';
+import { MeasurePanel } from '../measure/MeasurePanel';
+import type { MeasurementRow } from '../measure/measurements';
 import classes from './CompareScreen.module.css';
 import { CURTAIN_START, curtainClipPath, positionFromKey, positionFromPointer, type CompareMode } from './curtain';
 
@@ -39,33 +46,49 @@ interface ViewerPaneProps {
   label: string | null;
   style: CSSProperties;
   onError: () => void;
-  /** SONRASI: onaylı araç değerleri ve motorun metadata'sı. Verilmezse model düzenlenmemiş görünür (ÖNCESİ). */
-  deform?: {
-    values: ToolValues;
-    vertexMap: number[] | null;
-    pivot: Readonly<Record<string, unknown>> | null;
-  };
+  /** Ortak görünüm isteği: iki taraf aynı açıya geçer (F10). */
+  view: ViewRequest;
+  /** Fark haritası (F16): yalnız SONRASI'nda anlamlı. */
+  heatmap?: boolean;
+  /**
+   * metadata.vertex_map ve metadata.pivot: İKİ tarafa da verilir. Burun noktaları ikisinde de aynı yerden
+   * kurulur; yoksa ÖNCESİ noktaları mesh'ten tahmin eder ve ölçümler panelle uyuşmayabilir.
+   */
+  vertexMap: number[] | null;
+  pivot: Readonly<Record<string, unknown>> | null;
+  /** SONRASI: onaylı araç değerleri. Verilmezse model düzenlenmemiş görünür (ÖNCESİ). */
+  values?: ToolValues;
+  /** Ölçüm çizgileri (F15): iki tarafta da; değerler o tarafın modelinden. */
+  measurements?: boolean;
+  /** SONRASI: ölçüm satırları (öncesi → sonrası). */
+  onMeasure?: (rows: MeasurementRow[] | null) => void;
 }
 
-function ViewerPane({ url, target, shading, label, style, onError, deform }: ViewerPaneProps) {
+function ViewerPane(props: ViewerPaneProps) {
+  const { url, target, shading, label, style, onError, view, heatmap, vertexMap, pivot, values, measurements, onMeasure } =
+    props;
   return (
     // Paper'ın zemini opak: perdede üstteki (SONRASI) katmanın boş yerlerinden alttaki model görünmez.
     // Konum yalnız style'dan gelir (yan yana: relative + flex, perde: absolute): Mantine'in pos prop'u style'ı ezer.
     <Paper withBorder style={{ overflow: 'hidden', minWidth: 0, minHeight: 0, ...style }}>
       {/*
         TODO(Anıl): iki görüntüleyici için kamera senkronu (ortak kamera / onCameraChange) gelince
-        rotationLocked (pointer-events: none) kaldırılır ve iki taraf birlikte döner. O zamana kadar
-        döndürme kapalı: iki taraf hep aynı açıda (ön görünüm) kalır.
+        rotationLocked (pointer-events: none) kaldırılır ve iki taraf birlikte döner. O zamana kadar fareyle
+        döndürme kapalı; görünüm düğmeleri iki tarafı birlikte çevirir (aynı view isteği).
       */}
       <Box pos="absolute" inset={0} className={classes.rotationLocked}>
         <HeadViewer
           url={url}
           shading={shading}
           target={target}
+          view={view}
+          heatmap={heatmap}
           onError={onError}
-          values={deform?.values}
-          vertexMap={deform?.vertexMap}
-          pivot={deform?.pivot}
+          values={values}
+          vertexMap={vertexMap}
+          pivot={pivot}
+          measurements={measurements}
+          onMeasure={onMeasure}
         />
       </Box>
       {label && <SideLabel side="left">{label}</SideLabel>}
@@ -171,22 +194,35 @@ export function CompareScreen() {
   const jobId = useSessionStore((s) => s.jobId);
   const metadata = useSessionStore((s) => s.metadata);
   const committed = useEditorStore((s) => s.committed);
+  const setMeasurementRows = useEditorStore((s) => s.setMeasurementRows);
 
   const [mode, setMode] = useState<CompareMode>('sideBySide');
   const [shading, setShading] = useState<ShadingMode>('texture');
   const [position, setPosition] = useState(CURTAIN_START);
   const [loadFailed, setLoadFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [heatmap, setHeatmap] = useState(false);
+  const [showMeasurements, setShowMeasurements] = useState(false);
+  const [rows, setRows] = useState<MeasurementRow[] | null>(null);
+  const [view, goToView] = useViewRequest();
   const stageRef = useRef<HTMLDivElement>(null);
 
   const url = jobId ? api.jobFileUrl(jobId, 'model.glb') : null;
   // pivotCenter her çağrıda yeni dizi döndürür: metadata değişmedikçe aynı hedef kalsın (kamera sıfırlanmasın).
   const target = useMemo(() => pivotCenter(metadata?.pivot), [metadata]);
-  // SONRASI aynı modeli onaylı değerlerle düzenler (her görüntüleyici geometrinin kendi kopyasını kullanır).
-  // vertexMap ve pivot sabit referans: değişirse motor yeniden kurulur.
-  const after = useMemo(
-    () => ({ values: committed, vertexMap: vertexMapOf(metadata), pivot: metadata?.pivot ?? null }),
-    [committed, metadata],
+  // vertexMap ve pivot iki tarafa da (sabit referans: değişirse motor yeniden kurulur). SONRASI aynı modeli onaylı
+  // değerlerle düzenler; her görüntüleyici geometrinin kendi kopyasını kullanır.
+  const vertexMap = useMemo(() => vertexMapOf(metadata), [metadata]);
+  const pivot = metadata?.pivot ?? null;
+  // F15: ölçümler yalnız FLAME modelde. SONRASI'nın satırları hem panele hem store'a (değişiklik JSON'u) gider.
+  const measurable = isFlameModel(metadata);
+  const measuring = measurable && showMeasurements;
+  const onAfterMeasure = useCallback(
+    (next: MeasurementRow[] | null) => {
+      setRows(next);
+      setMeasurementRows(next);
+    },
+    [setMeasurementRows],
   );
   const curtain = mode === 'curtain';
   const layer: CSSProperties = { position: 'absolute', inset: 0 };
@@ -209,56 +245,101 @@ export function CompareScreen() {
             { value: 'curtain', label: tr.compare.curtain },
           ]}
         />
-        <SegmentedControl
-          size="xs"
-          aria-label={tr.editor.shading}
-          value={shading}
-          onChange={(value) => setShading(value === 'clay' ? 'clay' : 'texture')}
-          data={[
-            { value: 'texture', label: tr.editor.textureMode },
-            { value: 'clay', label: tr.editor.clayMode },
-          ]}
-        />
+        <ViewButtons active={view.id} onSelect={goToView} />
+        <Group gap="md" wrap="nowrap">
+          <Tooltip label={tr.measure.unavailable} disabled={measurable}>
+            <div>
+              <Switch
+                size="sm"
+                label={tr.compare.measurements}
+                checked={measuring}
+                disabled={!measurable}
+                onChange={(event) => setShowMeasurements(event.currentTarget.checked)}
+              />
+            </div>
+          </Tooltip>
+          <Switch
+            size="sm"
+            label={tr.compare.heatmap}
+            checked={heatmap}
+            onChange={(event) => setHeatmap(event.currentTarget.checked)}
+          />
+          {/* Fark haritası açıkken renkler doku/kil yerine geçer: mod seçimi o sırada anlamsız. */}
+          <SegmentedControl
+            size="xs"
+            aria-label={tr.editor.shading}
+            value={shading}
+            disabled={heatmap}
+            onChange={(value) => setShading(value === 'clay' ? 'clay' : 'texture')}
+            data={[
+              { value: 'texture', label: tr.editor.textureMode },
+              { value: 'clay', label: tr.editor.clayMode },
+            ]}
+          />
+        </Group>
       </Group>
 
-      <Flex
-        ref={stageRef}
-        key={reloadKey}
-        pos="relative"
-        gap={curtain ? 0 : 'md'}
-        direction={{ base: 'column', sm: 'row' }}
-        style={{ flex: 1, minHeight: 360 }}
-      >
-        <ViewerPane
-          url={url}
-          target={target}
-          shading={shading}
-          label={curtain ? null : tr.common.before}
-          style={curtain ? layer : sideBySide}
-          onError={() => setLoadFailed(true)}
-        />
-        <ViewerPane
-          url={url}
-          deform={after}
-          target={target}
-          shading={shading}
-          label={curtain ? null : tr.common.after}
-          style={curtain ? { ...layer, clipPath: curtainClipPath(position) } : sideBySide}
-          onError={() => setLoadFailed(true)}
-        />
-        {curtain && <SideLabel side="left">{tr.common.before}</SideLabel>}
-        {curtain && <SideLabel side="right">{tr.common.after}</SideLabel>}
-        {curtain && <CurtainHandle position={position} onChange={setPosition} stageRef={stageRef} />}
+      <Flex gap="md" direction={{ base: 'column', md: 'row' }} style={{ flex: 1, minHeight: 0 }}>
+        <Flex
+          ref={stageRef}
+          key={reloadKey}
+          pos="relative"
+          gap={curtain ? 0 : 'md'}
+          direction={{ base: 'column', sm: 'row' }}
+          style={{ flex: 1, minHeight: 360 }}
+        >
+          <ViewerPane
+            url={url}
+            target={target}
+            shading={shading}
+            label={curtain ? null : tr.common.before}
+            style={curtain ? layer : sideBySide}
+            view={view}
+            vertexMap={vertexMap}
+            pivot={pivot}
+            measurements={measuring}
+            onError={() => setLoadFailed(true)}
+          />
+          <ViewerPane
+            url={url}
+            values={committed}
+            vertexMap={vertexMap}
+            pivot={pivot}
+            measurements={measuring}
+            onMeasure={measurable ? onAfterMeasure : undefined}
+            target={target}
+            shading={shading}
+            label={curtain ? null : tr.common.after}
+            style={curtain ? { ...layer, clipPath: curtainClipPath(position) } : sideBySide}
+            view={view}
+            heatmap={heatmap}
+            onError={() => setLoadFailed(true)}
+          />
+          {curtain && <SideLabel side="left">{tr.common.before}</SideLabel>}
+          {curtain && <SideLabel side="right">{tr.common.after}</SideLabel>}
+          {curtain && <CurtainHandle position={position} onChange={setPosition} stageRef={stageRef} />}
+          {/* SONRASI iki kipte de sağda: lejant onun köşesinde. */}
+          {heatmap && (
+            <Box pos="absolute" bottom={LABEL_OFFSET} right={LABEL_OFFSET} style={{ zIndex: 3, pointerEvents: 'none' }}>
+              <HeatmapLegend />
+            </Box>
+          )}
 
-        {loadFailed && (
-          <Alert color="red" pos="absolute" top="40%" left="50%" style={{ transform: 'translate(-50%, -50%)', zIndex: 4 }}>
-            <Stack gap="xs" align="center">
-              <Text size="sm">{tr.viewer.loadFailed}</Text>
-              <Button size="xs" variant="light" color="red" onClick={retry}>
-                {tr.common.retry}
-              </Button>
-            </Stack>
-          </Alert>
+          {loadFailed && (
+            <Alert color="red" pos="absolute" top="40%" left="50%" style={{ transform: 'translate(-50%, -50%)', zIndex: 4 }}>
+              <Stack gap="xs" align="center">
+                <Text size="sm">{tr.viewer.loadFailed}</Text>
+                <Button size="xs" variant="light" color="red" onClick={retry}>
+                  {tr.common.retry}
+                </Button>
+              </Stack>
+            </Alert>
+          )}
+        </Flex>
+        {measuring && (
+          <Box w={{ base: '100%', md: 340 }} style={{ overflowY: 'auto', flexShrink: 0 }}>
+            <MeasurePanel rows={rows} />
+          </Box>
         )}
       </Flex>
 

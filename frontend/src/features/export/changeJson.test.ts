@@ -7,8 +7,10 @@ import {
   isoTurkey,
   isValidSubject,
   serializeChangeJson,
+  toChangeJsonMeasurements,
   type ChangeJsonInput,
 } from './changeJson';
+import { MEASUREMENT_IDS, MEASUREMENTS, type MeasurementId, type MeasurementRow } from '../measure/measurements';
 
 /** Türkiye saatiyle an (ms): ay 1–12. */
 const trTime = (month: number, day: number, h: number, m: number, s: number) =>
@@ -220,5 +222,65 @@ describe('değişiklik JSON\'u', () => {
     const doc = buildChangeJson(input({ committed: editor().committed, changeLog: editor().changeLog }));
     expect(doc.changes).toEqual([]);
     expect(doc.history).toEqual([]);
+  });
+});
+
+describe('ölçümler (F15 → measurements)', () => {
+  const row = (id: MeasurementId, before: number | null, after: number | null): MeasurementRow => ({
+    id,
+    ...MEASUREMENTS[id],
+    before,
+    after,
+    delta: before !== null && after !== null ? after - before : null,
+  });
+
+  it('anahtar = kimlik + birim eki; goode_ratio eksiz, birimi "ratio"', () => {
+    const out = toChangeJsonMeasurements([
+      row('nasofrontal_angle', 128.43, 131.04),
+      row('tip_projection', 28.12, 28.29),
+      row('goode_ratio', 0.5712, 0.5834),
+    ]);
+    expect(out).toEqual({
+      nasofrontal_angle_deg: { before: 128.4, after: 131, unit: 'deg' },
+      tip_projection_mm: { before: 28.1, after: 28.3, unit: 'mm' },
+      goode_ratio: { before: 0.57, after: 0.58, unit: 'ratio' },
+    });
+  });
+
+  it('12 ölçümün anahtarları change_json_schema.md listesiyle aynı (#26 ile kesinleşen liste)', () => {
+    const keys = Object.keys(toChangeJsonMeasurements(MEASUREMENT_IDS.map((id) => row(id, 1, 2))));
+    expect(keys).toEqual([
+      'nasofrontal_angle_deg',
+      'nasolabial_angle_deg',
+      'tip_projection_mm',
+      'goode_ratio',
+      'nose_length_mm',
+      'hump_height_mm',
+      'midline_deviation_mm',
+      'alar_width_mm',
+      'dorsum_width_mm',
+      'tip_width_mm',
+      'alar_base_width_mm',
+      'columella_length_mm',
+    ]);
+  });
+
+  it('ölçülemeyen satır yazılmaz; satır yoksa boş nesne (null değer yok)', () => {
+    const out = toChangeJsonMeasurements([row('hump_height', null, 1.2), row('nose_length', 47.9, null)]);
+    expect(out).toEqual({});
+    expect(toChangeJsonMeasurements(null)).toEqual({});
+  });
+
+  it('buildChangeJson ölçümleri dosyaya yazar', () => {
+    const measurements = toChangeJsonMeasurements([row('nose_length', 47.94, 47.61)]);
+    const json = buildChangeJson({
+      subject: 'kisi1',
+      committed: zeroValues(),
+      changeLog: [],
+      generationSeconds: null,
+      now: 0,
+      measurements,
+    });
+    expect(json.measurements).toEqual({ nose_length_mm: { before: 47.9, after: 47.6, unit: 'mm' } });
   });
 });

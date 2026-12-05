@@ -18,6 +18,11 @@ export function vertexMapOf(metadata: JobMetadata | null): number[] | null {
   return Array.isArray(metadata?.vertex_map) ? metadata.vertex_map : null;
 }
 
+/** Model FLAME ile mi oturtuldu (metadata.topology "FLAME…")? Değilse ölçümler gösterilmez; metadata yoksa false. */
+export function isFlameModel(metadata: JobMetadata | null): boolean {
+  return typeof metadata?.topology === 'string' && metadata.topology.trim().toUpperCase().startsWith('FLAME');
+}
+
 /** Birkaç kez dener; olmazsa null. */
 export async function fetchJobMetadata(
   client: Pick<Api, 'getMetadata'>,

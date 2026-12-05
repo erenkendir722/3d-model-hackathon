@@ -140,6 +140,8 @@ export function createMockApi({ latencyMs = 250, durationS = 8, now = Date.now }
       const metadata: JobMetadata = {
         schema_version: '1.0',
         units: 'm',
+        // Sahte modda GLB yok (yer tutucu kafa): ölçüm yapılamaz.
+        topology: 'PLACEHOLDER',
         pivot: { nasion: [0, 0.03, 0.09], pronasale: [0, 0, 0.11], subnasale: [0, -0.015, 0.095] },
         inputs_used: { front: true, right45: true, left45: true, video_frames: job.videoFrames },
         timings: { total: durationS },

@@ -10,7 +10,14 @@ import { tr } from '../../i18n/tr';
 import { generationSeconds, useSessionStore } from '../../state/session';
 import { useEditorStore } from '../../state/store';
 import { useUploadStore } from '../upload/uploadStore';
-import { buildChangeJson, exportFileName, isValidSubject, serializeChangeJson, toolChanges } from './changeJson';
+import {
+  buildChangeJson,
+  exportFileName,
+  isValidSubject,
+  serializeChangeJson,
+  toChangeJsonMeasurements,
+  toolChanges,
+} from './changeJson';
 
 type DownloadData = () => Promise<Blob | string> | Blob | string;
 
@@ -69,6 +76,7 @@ function changesJsonText(): string {
       changeLog: editor.changeLog,
       generationSeconds: generationSeconds(session),
       now: Date.now(),
+      measurements: toChangeJsonMeasurements(editor.measurementRows),
     }),
   );
 }

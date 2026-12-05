@@ -2,6 +2,7 @@
 import { create } from 'zustand';
 import { TOOL_IDS, TOOLS, type ToolId } from '../config/tools';
 import { sliderRange, type ValueRange } from '../features/editor/sliderMath';
+import type { MeasurementRow } from '../features/measure/measurements';
 
 export type ToolValues = Record<ToolId, number>;
 
@@ -99,6 +100,11 @@ interface EditorState {
   ranges: ToolRanges;
   /** Bu modelde çalışan araçlar. Motor bildirmeden önce hepsi açık. */
   available: ToolAvailability;
+  /**
+   * Son ölçüm satırları (F15): görüntüleyicinin onMeasure'ı yazar, değişiklik JSON'u okur. Model FLAME değilse
+   * ya da burun noktaları bulunamadıysa hiç dolmaz (null).
+   */
+  measurementRows: readonly MeasurementRow[] | null;
   /** Değer aralığa kırpılır; pasif araçta yok sayılır. */
   setValue: (id: ToolId, value: number) => void;
   /**
@@ -106,6 +112,11 @@ interface EditorState {
    * onaylı bir değer değiştiyse bu da kayda yazılır (kayıt son durumla tutarlı kalsın).
    */
   setConstraints: (constraints: ToolConstraints | null) => void;
+  /**
+   * null yok sayılır: görüntüleyici ekrandan kalkarken de null bildirir, ama dışa aktarma her ekrandan açılır.
+   * Satırlar yeni işte (store sıfırlanınca) temizlenir.
+   */
+  setMeasurementRows: (rows: readonly MeasurementRow[] | null) => void;
   /** Kaydırıcı bırakılınca çağır (Mantine Slider onChangeEnd). */
   commit: () => void;
   undo: () => void;
@@ -122,6 +133,11 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   changeLog: [],
   ranges: rangesFor(null),
   available: availabilityFor(null, rangesFor(null)),
+  measurementRows: null,
+
+  setMeasurementRows: (rows) => {
+    if (rows) set({ measurementRows: rows });
+  },
 
   setValue: (id, value) =>
     set((state) => {
