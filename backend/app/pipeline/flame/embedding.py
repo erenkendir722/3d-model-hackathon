@@ -24,7 +24,10 @@ LEGACY_EMBEDDING_SOURCE = "generic_model.pkl"
 # Üretim yöntemi değişince artar. Önbellek etiketi sürüm + kalibrasyon özetidir (embedding_tag()); etiket
 # tutmayan (eski ya da etiketsiz) önbellek yeniden üretilir.
 # 2: burun ve göz noktaları gerçek yüzlerden kalibre edildi (CALIBRATED_TEMPLATE_TARGETS)
-EMBEDDING_VERSION = 2
+# 3: çapraz/profil MediaPipe görünümleri için kolumella ayrı yüzey hedefleri (CALIBRATED_OBLIQUE_TARGETS)
+EMBEDDING_VERSION = 3
+OBLIQUE_MIN_YAW = 20.0  # |yaw| > 20° MediaPipe görünümlerinde çapraz kolumella hedefleri kullanılır
+OBLIQUE_COLUMELLA_MP: tuple[int, ...] = (1, 19, 94, 2)
 
 # fmt: off
 # Çok açılı oturtmada kullanılacak kararlı MediaPipe nokta alt kümesi (burun yoğun + göz + dudak + çene/kontur)
@@ -96,7 +99,27 @@ CALIBRATED_TEMPLATE_TARGETS: dict[int, tuple[float, float, float]] = {
     173: (-0.01622, 0.01938, 0.03512),
     398: (0.01622, 0.01938, 0.03512),
 }
+
+# Çapraz ve profil (|yaw| > 20°) MediaPipe görünümlerinde kolumella noktalarının şablon hedefleri (metre).
+# Ön-çapraz tek medyanda birleştiğinde ince kolumellayı sıyıran çapraz ışınlar uzak yanağa düşüp 19/94'ü
+# subnasale dibine (z≈58 mm) gömüyor; 45°/90° MP noktaları kolumella tabanını +5-8 mm öne çekiyordu.
+# Üreten: ml/calibrate_mp_embedding.py (89 kalibrasyon kişisi, stereo ışın üçgenlemesi; fei001-010 ve takım hariç).
+CALIBRATED_OBLIQUE_TARGETS: dict[int, tuple[float, float, float]] = {
+    1: (0.0, -0.01808, 0.07298),
+    19: (0.0, -0.02143, 0.06916),
+    94: (0.0, -0.02292, 0.06455),
+    2: (0.0, -0.02436, 0.06036),
+}
 # fmt: on
+
+
+def is_oblique_observation(obs: Any) -> bool:
+    """Gözlem çapraz/profil MediaPipe görünümü mü? (YOLO-pose kendi 18 noktasını kullanır, hariçtir)."""
+    return (
+        obs is not None
+        and getattr(obs, "source", "mediapipe") == "mediapipe"
+        and abs(float(getattr(obs, "yaw", 0.0))) > OBLIQUE_MIN_YAW
+    )
 
 
 @dataclass
@@ -107,18 +130,37 @@ class LandmarkEmbedding:
     face_indices: np.ndarray  # (K,) int64: FLAME üçgen indeksleri (0..9975)
     bary_coords: np.ndarray  # (K, 3) float32: üçgen içi barycentric (u, v, w) ağırlıkları
     weights: np.ndarray  # (K,) float32: oturtma kaybı ağırlıkları (burun=3.0, göz/dudak=1.5, kontur=0.5)
+    oblique_face_indices: np.ndarray | None = None
+    oblique_bary_coords: np.ndarray | None = None
 
-    def evaluate_numpy(self, vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    def for_view(self, oblique: bool = False) -> "LandmarkEmbedding":
+        """Görünüm sınıfına göre (ön ya da çapraz) tekil yüzey gömmesi döndürür."""
+        if not oblique or self.oblique_face_indices is None or self.oblique_bary_coords is None:
+            return self
+        return LandmarkEmbedding(
+            mp_indices=self.mp_indices,
+            face_indices=self.oblique_face_indices,
+            bary_coords=self.oblique_bary_coords,
+            weights=self.weights,
+        )
+
+    def evaluate_numpy(self, vertices: np.ndarray, faces: np.ndarray, oblique: bool = False) -> np.ndarray:
         """(5023, 3) FLAME vertex dizisinden (K, 3) gömülü 3D noktaları hesaplar."""
-        tri_verts = vertices[faces[self.face_indices]]  # (K, 3, 3)
-        return np.einsum("kij,ki->kj", tri_verts, self.bary_coords)
+        use_obl = oblique and self.oblique_face_indices is not None and self.oblique_bary_coords is not None
+        f_idx = self.oblique_face_indices if use_obl else self.face_indices
+        bary = self.oblique_bary_coords if use_obl else self.bary_coords
+        tri_verts = vertices[faces[f_idx]]  # (K, 3, 3)
+        return np.einsum("kij,ki->kj", tri_verts, bary)
 
-    def evaluate_torch(self, vertices: Any, faces_tensor: Any) -> Any:
+    def evaluate_torch(self, vertices: Any, faces_tensor: Any, oblique: bool = False) -> Any:
         """Diferansiyellenebilir PyTorch: (B, 5023, 3) veya (5023, 3) -> (B, K, 3) veya (K, 3)."""
         import torch
 
-        f_idx = torch.as_tensor(self.face_indices, dtype=torch.long, device=vertices.device)
-        bary = torch.as_tensor(self.bary_coords, dtype=vertices.dtype, device=vertices.device)
+        use_obl = oblique and self.oblique_face_indices is not None and self.oblique_bary_coords is not None
+        raw_f = self.oblique_face_indices if use_obl else self.face_indices
+        raw_b = self.oblique_bary_coords if use_obl else self.bary_coords
+        f_idx = torch.as_tensor(raw_f, dtype=torch.long, device=vertices.device)
+        bary = torch.as_tensor(raw_b, dtype=vertices.dtype, device=vertices.device)
         tri_v_idx = faces_tensor[f_idx]  # (K, 3)
         if vertices.ndim == 2:
             tri_verts = vertices[tri_v_idx]  # (K, 3, 3)
@@ -563,30 +605,47 @@ def project_targets_to_template_surface(targets: np.ndarray) -> tuple[np.ndarray
     return orig_face_indices, bary
 
 
-def embedding_from_targets(mp_indices: np.ndarray, targets: np.ndarray) -> LandmarkEmbedding:
+def embedding_from_targets(
+    mp_indices: np.ndarray,
+    targets: np.ndarray,
+    oblique_targets: np.ndarray | None = None,
+) -> LandmarkEmbedding:
     """Şablon çerçevesindeki hedef noktalardan gömme kurar (kalibrasyon betiği için)."""
     mp_arr = np.asarray(mp_indices, dtype=np.int64)
     face_idx, bary = project_targets_to_template_surface(targets)
+    obl_face_idx: np.ndarray | None = None
+    obl_bary: np.ndarray | None = None
+    if oblique_targets is not None:
+        obl_face_idx, obl_bary = project_targets_to_template_surface(oblique_targets)
     weights = np.array(
         [3.0 if idx in NOSE_MP_SET else (0.5 if idx in CONTOUR_MP_SET else 1.5) for idx in mp_arr.tolist()],
         dtype=np.float32,
     )
-    return LandmarkEmbedding(mp_indices=mp_arr, face_indices=face_idx, bary_coords=bary, weights=weights)
+    return LandmarkEmbedding(
+        mp_indices=mp_arr,
+        face_indices=face_idx,
+        bary_coords=bary,
+        weights=weights,
+        oblique_face_indices=obl_face_idx,
+        oblique_bary_coords=obl_bary,
+    )
 
 
 def embedding_tag() -> str:
     """Önbellek etiketi: üretim sürümü + kalibre hedeflerin özeti (hedefler değişince önbellek tazelenir)."""
     import hashlib
 
-    digest = hashlib.sha1(repr(sorted(CALIBRATED_TEMPLATE_TARGETS.items())).encode()).hexdigest()[:10]
+    payload = (sorted(CALIBRATED_TEMPLATE_TARGETS.items()), sorted(CALIBRATED_OBLIQUE_TARGETS.items()))
+    digest = hashlib.sha1(repr(payload).encode()).hexdigest()[:10]
     return f"v{EMBEDDING_VERSION}-{digest}"
 
 
-def template_targets(calibrated: bool = True) -> tuple[np.ndarray, np.ndarray]:
+def template_targets(calibrated: bool = True, oblique: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """Gömülecek MediaPipe indeksleri ve şablon çerçevesindeki 3D hedefleri (metre).
 
     Hedefler sentetik FLAME çiziminde MediaPipe'ın bulduğu noktaların anatomik çapalara TPS ile bükülmesidir.
-    `calibrated` ise CALIBRATED_TEMPLATE_TARGETS'taki noktalar gerçek yüzlerde ölçülen konumla değiştirilir.
+    `calibrated` ise CALIBRATED_TEMPLATE_TARGETS'taki noktalar gerçek yüzlerde ölçülen konumla değiştirilir;
+    `oblique` ise çapraz görünüm kolumella hedefleri (CALIBRATED_OBLIQUE_TARGETS) üzerine yazılır.
     """
     from scipy.interpolate import RBFInterpolator
 
@@ -600,30 +659,45 @@ def template_targets(calibrated: bool = True) -> tuple[np.ndarray, np.ndarray]:
         rbf = RBFInterpolator(src_pts, dst_pts, kernel="thin_plate_spline", smoothing=1e-5)
         targets = rbf(mp_canon[mp_idx_arr])
     else:
-        anchor_keys = [k for k in FITTING_MP_INDICES if k in anchors]
+        known = dict(anchors)
+        if calibrated:
+            known.update({k: np.asarray(val, dtype=np.float64) for k, val in CALIBRATED_TEMPLATE_TARGETS.items()})
+        anchor_keys = [k for k in FITTING_MP_INDICES if k in known]
         mp_idx_arr = np.array(anchor_keys, dtype=np.int64)
-        targets = np.stack([anchors[k] for k in anchor_keys], axis=0)
+        targets = np.stack([known[k] for k in anchor_keys], axis=0)
     if calibrated:
         for row, mp_i in enumerate(mp_idx_arr.tolist()):
             if mp_i in CALIBRATED_TEMPLATE_TARGETS:
                 targets[row] = CALIBRATED_TEMPLATE_TARGETS[mp_i]
+            if oblique and mp_i in CALIBRATED_OBLIQUE_TARGETS:
+                targets[row] = CALIBRATED_OBLIQUE_TARGETS[mp_i]
     return mp_idx_arr, np.asarray(targets, dtype=np.float64)
 
 
-def _build_and_save_embedding(out_npz: Path) -> None:
-    mp_idx_arr, targets = template_targets()
-    emb = embedding_from_targets(mp_idx_arr, targets)
+def _build_and_save_embedding(out_npz: Path) -> LandmarkEmbedding:
+    mp_idx_arr, targets = template_targets(calibrated=True, oblique=False)
+    obl_targets = targets.copy()
+    for row, mp_i in enumerate(mp_idx_arr.tolist()):
+        if mp_i in CALIBRATED_OBLIQUE_TARGETS:
+            obl_targets[row] = CALIBRATED_OBLIQUE_TARGETS[mp_i]
+    emb = embedding_from_targets(mp_idx_arr, targets, oblique_targets=obl_targets)
+    if len(emb.mp_indices) < len(FITTING_MP_INDICES):
+        # Testlerde landmarks.detect sahtelendiyse eksik gömmeyi diske yazıp gerçek önbelleği bozma
+        return emb
     out_npz.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
         out_npz,
         mp_indices=emb.mp_indices,
         face_indices=emb.face_indices,
         bary_coords=emb.bary_coords,
+        oblique_face_indices=emb.oblique_face_indices,
+        oblique_bary_coords=emb.oblique_bary_coords,
         weights=emb.weights,
         flame_source=np.array(load_flame_data().source_name),
         embedding_tag=np.array(embedding_tag()),
     )
     log.info("MediaPipe -> FLAME gömmesi üretildi (%d nokta): %s", len(emb.mp_indices), out_npz)
+    return emb
 
 
 @lru_cache(maxsize=1)
@@ -639,11 +713,17 @@ def load_mp_flame_embedding() -> LandmarkEmbedding:
             tag = str(d["embedding_tag"]) if "embedding_tag" in d else ""
         need_build = built_from != load_flame_data().source_name or tag != embedding_tag()
     if need_build:
-        _build_and_save_embedding(npz_path)
+        built = _build_and_save_embedding(npz_path)
+        if built is not None and len(built.mp_indices) < len(FITTING_MP_INDICES):
+            return built
     with np.load(npz_path, allow_pickle=False) as d:
+        obl_f = d["oblique_face_indices"].astype(np.int64) if "oblique_face_indices" in d else None
+        obl_b = d["oblique_bary_coords"].astype(np.float32) if "oblique_bary_coords" in d else None
         return LandmarkEmbedding(
             mp_indices=d["mp_indices"].astype(np.int64),
             face_indices=d["face_indices"].astype(np.int64),
             bary_coords=d["bary_coords"].astype(np.float32),
             weights=d["weights"].astype(np.float32),
+            oblique_face_indices=obl_f,
+            oblique_bary_coords=obl_b,
         )

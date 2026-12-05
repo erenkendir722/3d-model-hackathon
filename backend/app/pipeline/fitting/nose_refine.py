@@ -26,6 +26,7 @@ from app.pipeline.flame.embedding import (
     NOSE_MP_SET,
     build_nose_regions_proposal,
     find_anatomical_flame_vertices,
+    is_oblique_observation,
     load_mp_flame_embedding,
 )
 from app.pipeline.io import LoadedImage
@@ -421,9 +422,12 @@ def refine_nose(
     raw_delta = torch.zeros((n_verts, 3), dtype=torch.float32, device=device, requires_grad=True)
     opt = torch.optim.Adam([raw_delta], lr=0.0008)
 
+    emb_obl = emb.for_view(oblique=True)
     nose_mp_idx = emb.mp_indices[nose_emb_mask]
     nose_f_idx = torch.tensor(emb.face_indices[nose_emb_mask], dtype=torch.long, device=device)
     nose_bary = torch.tensor(emb.bary_coords[nose_emb_mask], dtype=torch.float32, device=device)
+    nose_f_idx_obl = torch.tensor(emb_obl.face_indices[nose_emb_mask], dtype=torch.long, device=device)
+    nose_bary_obl = torch.tensor(emb_obl.bary_coords[nose_emb_mask], dtype=torch.float32, device=device)
     chain_t = torch.tensor(chain_idx_np, dtype=torch.long, device=device)
 
     def cam_tensors(cdict: dict[str, Any]) -> tuple[Any, Any, Any, float]:
@@ -444,7 +448,8 @@ def refine_nose(
             continue
         sel_t = torch.as_tensor(np.flatnonzero(ok), dtype=torch.long, device=device)
         tgt = torch.tensor(ob.landmarks_px[nose_mp_idx][ok], dtype=torch.float32, device=device)
-        obs_cam_cache.append((kt, rt, tt, diag, tgt, sel_t))
+        obs_cam_cache.append((kt, rt, tt, diag, tgt, sel_t, is_oblique_observation(ob)))
+    has_obl_obs = any(item[6] for item in obs_cam_cache)
 
     prof_cache = []
     for _, is_right, cdict, cx_map in profile_targets:
@@ -461,13 +466,19 @@ def refine_nose(
 
         loss = torch.zeros((), dtype=torch.float32, device=device)
 
-        # Terim 1: Çok açılı yoğun burun noktaları
+        # Terim 1: Çok açılı yoğun burun noktaları (çapraz MediaPipe görünümleri ayrı kolumella hedefiyle)
         if obs_cam_cache:
             tri_v = v_cur[faces_t[nose_f_idx]]  # (Kn, 3, 3)
             pts_nose_3d = torch.einsum("kij,ki->kj", tri_v, nose_bary)
+            pts_nose_obl_3d = (
+                torch.einsum("kij,ki->kj", v_cur[faces_t[nose_f_idx_obl]], nose_bary_obl)
+                if has_obl_obs
+                else pts_nose_3d
+            )
             lm_loss = torch.zeros((), dtype=torch.float32, device=device)
-            for kt, rt, tt, diag, tgt, sel_t in obs_cam_cache:
-                c_pts = pts_nose_3d[sel_t] @ rt.T + tt
+            for kt, rt, tt, diag, tgt, sel_t, is_obl in obs_cam_cache:
+                pts_src = pts_nose_obl_3d if is_obl else pts_nose_3d
+                c_pts = pts_src[sel_t] @ rt.T + tt
                 px = (c_pts @ kt.T)[:, :2] / c_pts[:, 2:3].clamp(min=1e-4)
                 lm_loss = lm_loss + f_nn.huber_loss(px / diag, tgt / diag, delta=0.015)
             loss = loss + 1.0 * (lm_loss / float(len(obs_cam_cache)))

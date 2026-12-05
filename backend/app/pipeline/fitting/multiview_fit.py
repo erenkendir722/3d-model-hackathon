@@ -28,6 +28,7 @@ from app.pipeline.flame.embedding import (
     LandmarkEmbedding,
     find_anatomical_flame_vertices,
     flame_pivot,
+    is_oblique_observation,
     load_mp_flame_embedding,
 )
 from app.pipeline.flame.model import load_flame_data, load_flame_model
@@ -307,9 +308,18 @@ def fit_multiview(
     v_temp = flame_data.v_template
     faces = flame_data.faces
     v_normals = export.vertex_normals(v_temp, faces)
+    emb_obl = emb.for_view(oblique=True)
     emb_pts_init = emb.evaluate_numpy(v_temp, faces)
     emb_normals_init = emb.evaluate_numpy(v_normals, faces)
     emb_normals_init /= np.maximum(np.linalg.norm(emb_normals_init, axis=1, keepdims=True), 1e-9)
+    emb_pts_obl_init = emb_obl.evaluate_numpy(v_temp, faces)
+    emb_normals_obl_init = emb_obl.evaluate_numpy(v_normals, faces)
+    emb_normals_obl_init /= np.maximum(np.linalg.norm(emb_normals_obl_init, axis=1, keepdims=True), 1e-9)
+
+    def _pnp_for_obs(ob: landmarks.FaceObservation, w_px: int, h_px: int, focal_px: float) -> Any:
+        if is_oblique_observation(ob):
+            return _solve_view_pnp(emb_pts_obl_init, emb_normals_obl_init, emb_obl, ob, w_px, h_px, focal_px)
+        return _solve_view_pnp(emb_pts_init, emb_normals_init, emb, ob, w_px, h_px, focal_px)
 
     obs_map: dict[str, landmarks.FaceObservation] = {}
     if observations is not None:
@@ -343,7 +353,7 @@ def fit_multiview(
             continue
         h, w = img.rgb.shape[:2]
         f_init = _initial_focal_px(w, h, img.focal_35mm)
-        pnp = _solve_view_pnp(emb_pts_init, emb_normals_init, emb, ob, w, h, f_init)
+        pnp = _pnp_for_obs(ob, w, h, f_init)
         if pnp is None:
             log.warning("PnP başlatılamadı, görünüm atlanıyor: %s", slot)
             continue
@@ -357,7 +367,7 @@ def fit_multiview(
     if video_frames:
         for vname, (vw_px, vh_px), v_obs in select_video_observations(video_frames):
             f_v = _initial_focal_px(vw_px, vh_px, None)
-            pnp = _solve_view_pnp(emb_pts_init, emb_normals_init, emb, v_obs, vw_px, vh_px, f_v)
+            pnp = _pnp_for_obs(v_obs, vw_px, vh_px, f_v)
             if pnp is None:
                 continue
             rv, tv, vis_w = pnp
@@ -421,16 +431,21 @@ def fit_multiview(
     f_mask = torch.tensor([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]], dtype=torch.float32, device=device)
     k_fixed = [k * (1.0 - f_mask) for k in k_init]
 
+    obl_flags = [is_oblique_observation(vd.obs) for vd in views]
+    has_obl = any(obl_flags)
+
     # Aşama 1: Kamera pozlarını (R, t) ortak şablonda oturt (şablon sabit: noktaları bir kez hesaplanır)
     with torch.no_grad():
         v_tmpl, _ = flame_model()
         pts3d_tmpl = emb.evaluate_torch(v_tmpl[0], faces_t)
+        pts3d_tmpl_obl = emb.evaluate_torch(v_tmpl[0], faces_t, oblique=True) if has_obl else pts3d_tmpl
     opt1 = torch.optim.Adam([*rvecs, *tvecs], lr=0.02)
     for _ in range(stage1_iters):
         opt1.zero_grad()
         loss = torch.zeros((), dtype=torch.float32, device=device)
         for vi, vd in enumerate(views):
-            pred_px, _ = project_points_torch(pts3d_tmpl, rvecs[vi], tvecs[vi], k_init[vi])
+            pts_v = pts3d_tmpl_obl if obl_flags[vi] else pts3d_tmpl
+            pred_px, _ = project_points_torch(pts_v, rvecs[vi], tvecs[vi], k_init[vi])
             loss = loss + vd.view_weight * weighted_huber_reprojection_loss(
                 pred_px, targets_2d[vi], weights_t[vi], vd.bbox_diag_px
             )
@@ -460,6 +475,7 @@ def fit_multiview(
         v_scaled = v_raw[0] * scale
         j_scaled = joints_raw[0] * scale
         pts3d = emb.evaluate_torch(v_scaled, faces_t)
+        pts3d_obl = emb.evaluate_torch(v_scaled, faces_t, oblique=True) if has_obl else pts3d
 
         reproj_total = torch.zeros((), dtype=torch.float32, device=device)
         iris_loss = torch.zeros((), dtype=torch.float32, device=device)
@@ -468,7 +484,7 @@ def fit_multiview(
         for vi, vd in enumerate(views):
             f_cur = vd.focal_init * torch.exp(log_f_deltas[vi].clamp(-0.20, 0.20))[0]
             k_t = k_fixed[vi] + f_cur * f_mask
-            pred_px, _ = project_points_torch(pts3d, rvecs[vi], tvecs[vi], k_t)
+            pred_px, _ = project_points_torch(pts3d_obl if obl_flags[vi] else pts3d, rvecs[vi], tvecs[vi], k_t)
             reproj_total = reproj_total + vd.view_weight * weighted_huber_reprojection_loss(
                 pred_px, targets_2d[vi], weights_t[vi], vd.bbox_diag_px
             )
@@ -506,7 +522,9 @@ def fit_multiview(
 
         raw_cams: dict[str, dict[str, Any]] = {}
         err_px_list: list[float] = []
-        pts3d_final = emb.evaluate_torch(torch.tensor(verts_fit, device=device), faces_t)
+        v_fit_t = torch.tensor(verts_fit, device=device)
+        pts3d_final = emb.evaluate_torch(v_fit_t, faces_t)
+        pts3d_final_obl = emb.evaluate_torch(v_fit_t, faces_t, oblique=True) if has_obl else pts3d_final
 
         for vi, vd in enumerate(views):
             f_val = float(vd.focal_init * math.exp(float(log_f_deltas[vi].clamp(-0.20, 0.20).item())))
@@ -516,7 +534,7 @@ def fit_multiview(
             k_np = _camera_matrix(f_val, vd.width, vd.height)
 
             k_t = torch.tensor(k_np, dtype=torch.float32, device=device)
-            p_px, _ = project_points_torch(pts3d_final, rvecs[vi], tvecs[vi], k_t)
+            p_px, _ = project_points_torch(pts3d_final_obl if obl_flags[vi] else pts3d_final, rvecs[vi], tvecs[vi], k_t)
             active = weights_t[vi] > 0
             if active.any():
                 d_px = torch.norm(p_px[active] - targets_2d[vi][active], dim=1).mean().item()
