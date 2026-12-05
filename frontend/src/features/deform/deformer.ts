@@ -7,6 +7,7 @@
 import { BufferAttribute, type BufferGeometry } from 'three';
 import { TOOL_IDS, TOOLS, type ToolId } from '../../config/tools';
 import { computeSeamlessNormals, weldGroups, type WeldGroups } from '../../three/headModel';
+import { measureAlae } from './alae';
 import { buildToolFields, type ToolField, type ToolRange } from './fields';
 import { createFoldGuard } from './foldGuard';
 import {
@@ -17,6 +18,7 @@ import {
   snapToSurface,
   type NoseAnchors,
 } from './noseFrame';
+import { sourceNormals } from './sourceMesh';
 
 export type ToolValueInput = Readonly<Partial<Record<ToolId, number>>>;
 
@@ -149,7 +151,13 @@ export function createDeformer(geometry: BufferGeometry, options: DeformerOption
 
   const anchors = resolveAnchors(options.pivot, base);
   const frame = anchors ? buildNoseFrame(anchors) : null;
-  const built = frame ? buildToolFields(noseCoords(source, frame), frame) : { fields: {}, limits: {} };
+  let built: ReturnType<typeof buildToolFields> = { fields: {}, limits: {} };
+  if (frame) {
+    const coords = noseCoords(source, frame);
+    // Kanat pencereleri ölçülen kanat genişliğine göre (alae.ts); ölçülemezse burun uzunluğuna göre.
+    const normals = sourceNormals(geometry, { anchors: frame.anchors, source, sourceOf: groupOf });
+    built = buildToolFields(coords, frame, measureAlae(coords, normals, frame));
+  }
   const active: [ToolId, ToolField][] = TOOL_IDS.flatMap((id) => {
     const field = built.fields[id];
     return field ? [[id, field] as [ToolId, ToolField]] : [];
