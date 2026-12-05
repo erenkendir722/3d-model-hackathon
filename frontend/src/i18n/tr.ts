@@ -130,6 +130,11 @@ export const tr = {
     heatmap: 'Fark haritası (mm)',
     overlay: 'Fotoğrafla bindir',
     overlayOpacity: 'Fotoğraf saydamlığı',
+    mode: 'Karşılaştırma biçimi',
+    curtainHandle: 'Perde çizgisi: solda öncesi, sağda sonrası',
+    curtainValue: (percent: number) => `%${Math.round(percent)}`,
+    curtainHint: 'Çizgiyi fareyle ya da parmağınızla sürükleyin; ok tuşlarıyla da kaydırabilirsiniz.',
+    rotationLocked: 'İki model hep aynı açıdan görünsün diye döndürme şimdilik kapalı.',
   },
   export: {
     title: 'Dışa aktar',
