@@ -22,7 +22,7 @@ import numpy as np
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 LONG_EDGE = 1600
-IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".heic", ".heif"}
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
 VIDEO_SUFFIXES = {".mp4", ".mov", ".m4v"}
 
 _EXIF_IFD = 0x8769

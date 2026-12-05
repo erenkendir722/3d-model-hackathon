@@ -12,6 +12,7 @@ dependencies = [
     "pydantic-settings>=2.3",
     "numpy>=1.26,<3",
     "pillow>=10.3",
+    "pi-heif>=0.16",  # HEIC (iPhone) temel kurulumda da açılsın: yedek yol test setini reddetmesin
 ]
 
 [project.optional-dependencies]
@@ -23,7 +24,6 @@ pipeline = [
     "scipy>=1.13",
     "trimesh>=4.4",
     "open3d>=0.18",
-    "pi-heif>=0.16",
     "xatlas>=0.0.9",
     "onnxruntime>=1.18",
 ]
