@@ -2,7 +2,7 @@
 // Sahte sunucu: backend olmadan arayüz geliştirmek için `VITE_MOCK_API=1 npm run dev` (ya da kök .env).
 import { ApiError, issuesFromBody } from './errors';
 import { createMockApi } from './mock';
-import type { HealthResponse, JobStatus, PhotoSlot, ReconstructResponse, ValidateResponse } from './types';
+import type { HealthResponse, Issue, JobStatus, PhotoSlot, ReconstructResponse, ValidateResponse } from './types';
 
 /** Boş = aynı köken (Vite proxy ya da make demo). Colab'da .env içindeki VITE_API_BASE = tünel URL'si. */
 export const API_BASE: string = import.meta.env.VITE_API_BASE ?? '';
@@ -17,15 +17,30 @@ export interface ReconstructInput {
 
 export type JobFile = 'model.glb' | 'metadata.json' | 'export.zip';
 
+/**
+ * metadata.json (docs/api.md). Yalnız arayüzün okuduğu alanlar tipli; geri kalanı (vertex_map, cameras…)
+ * olduğu gibi taşınır. Tam tip sözleşmeye eklenince types.ts'ye taşınır.
+ */
+export interface JobMetadata {
+  /** Burun noktaları, metre (kanonik çerçeve). Görüntüleyicinin dönme merkezi: pivotCenter(pivot). */
+  pivot?: Readonly<Record<string, unknown>>;
+  inputs_used?: { video_frames?: number } & Record<string, unknown>;
+  timings?: Record<string, number>;
+  warnings?: Issue[];
+  [field: string]: unknown;
+}
+
 export interface Api {
   getHealth(): Promise<HealthResponse>;
   /** Tek fotoğrafın uygunluk kontrolü. `slot` boşsa açı otomatik tahmin edilir (toplu bırakma). */
   validatePhoto(file: File, slot?: PhotoSlot): Promise<ValidateResponse>;
   reconstruct(input: ReconstructInput): Promise<ReconstructResponse>;
   getJob(jobId: string): Promise<JobStatus>;
+  getMetadata(jobId: string): Promise<JobMetadata>;
   /** İşe ait tüm kişisel veriyi sunucudan siler. */
   deleteJob(jobId: string): Promise<void>;
-  jobFileUrl(jobId: string, file: JobFile): string;
+  /** İndirme adresi; dosya yoksa (sahte sunucu) null. */
+  jobFileUrl(jobId: string, file: JobFile): string | null;
 }
 
 async function send(path: string, init?: RequestInit): Promise<Response> {
@@ -63,6 +78,8 @@ const httpApi: Api = {
   },
 
   getJob: (jobId) => getJson<JobStatus>(jobPath(jobId)),
+
+  getMetadata: (jobId) => getJson<JobMetadata>(`${jobPath(jobId)}/metadata.json`),
 
   deleteJob: async (jobId) => {
     await send(jobPath(jobId), { method: 'DELETE' });

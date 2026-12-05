@@ -1,6 +1,7 @@
 // Oturum durumu: hangi ekrandayız, hangi iş (model) yüklü. Sahip: Arda.
 // Akış: Yükleme → (model hazır) → Düzenleme ↔ Karşılaştırma.
 import { create } from 'zustand';
+import type { JobMetadata } from '../api/client';
 import type { JobStatus } from '../api/types';
 import { useEditorStore } from './store';
 
@@ -14,12 +15,16 @@ interface SessionState {
   startedAt: number | null;
   /** Model hazır olduğu an (ms). */
   finishedAt: number | null;
+  /** metadata.json: dönme merkezi (pivot), video kare sayısı… Model hazır olunca yüklenir. */
+  metadata: JobMetadata | null;
   /** Ekran değiştir. Model hazır değilken düzenleme/karşılaştırmaya geçilmez. */
   goTo: (screen: Screen) => void;
   /** Yeni iş başladı: önceki model ve araç değerleri temizlenir. */
   startJob: (jobId: string, startedAt?: number) => void;
   /** Yoklama sonucu. İş ilk kez "done" olunca düzenleme ekranına geçilir. */
   updateJob: (job: JobStatus) => void;
+  /** Geç gelen (eski işe ait) metadata yok sayılır. */
+  setMetadata: (jobId: string, metadata: JobMetadata) => void;
   /** Başa dön (yeni kişi ya da "Verilerimi sil" sonrası). */
   clearSession: () => void;
 }
@@ -39,6 +44,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
   job: null,
   startedAt: null,
   finishedAt: null,
+  metadata: null,
 
   goTo: (screen) => {
     if (screen !== 'upload' && !isModelReady(get())) return;
@@ -47,7 +53,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
 
   startJob: (jobId, startedAt = Date.now()) => {
     resetEditor();
-    set({ jobId, job: null, screen: 'upload', startedAt, finishedAt: null });
+    set({ jobId, job: null, screen: 'upload', startedAt, finishedAt: null, metadata: null });
   },
 
   updateJob: (job) => {
@@ -57,8 +63,12 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
     set({ job, ...(becameReady ? { screen: 'editor' as const, finishedAt: Date.now() } : {}) });
   },
 
+  setMetadata: (jobId, metadata) => {
+    if (jobId === get().jobId) set({ metadata });
+  },
+
   clearSession: () => {
     resetEditor();
-    set({ screen: 'upload', jobId: null, job: null, startedAt: null, finishedAt: null });
+    set({ screen: 'upload', jobId: null, job: null, startedAt: null, finishedAt: null, metadata: null });
   },
 }));

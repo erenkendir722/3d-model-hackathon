@@ -69,6 +69,16 @@ describe('oturum durumu', () => {
     expect(generationSeconds(session())).toBe(2.5);
   });
 
+  it('metadata yalnız güncel işe yazılır ve yeni işte temizlenir', () => {
+    session().startJob('j1');
+    session().setMetadata('eski', { pivot: {} });
+    expect(session().metadata).toBeNull();
+    session().setMetadata('j1', { pivot: { nasion: [0, 0, 0] } });
+    expect(session().metadata?.pivot).toEqual({ nasion: [0, 0, 0] });
+    session().startJob('j2');
+    expect(session().metadata).toBeNull();
+  });
+
   it('clearSession başa döner', () => {
     session().startJob('j1');
     session().updateJob(job('j1', 'done'));

@@ -3,7 +3,7 @@
 // SWAPPED_SIDES yalnız sağ alanlarda döner (dosya "aslında sol" sayılır): "Yerlerini değiştir" ile
 // sol alana geçince uyarı kalkar.
 import { tr } from '../i18n/tr';
-import type { Api } from './client';
+import type { Api, JobMetadata } from './client';
 import { ApiError } from './errors';
 import type { Issue, IssueCode, JobStage, JobStatus, PhotoSlot, Severity } from './types';
 
@@ -49,7 +49,7 @@ export interface MockOptions {
 }
 
 export function createMockApi({ latencyMs = 250, durationS = 8, now = Date.now }: MockOptions = {}): Api {
-  const jobs = new Map<string, number>(); // job_id → başlangıç (ms)
+  const jobs = new Map<string, { startedAt: number; videoFrames: number }>();
   let counter = 0;
   const wait = () => (latencyMs > 0 ? new Promise<void>((r) => setTimeout(r, latencyMs)) : Promise.resolve());
 
@@ -99,22 +99,37 @@ export function createMockApi({ latencyMs = 250, durationS = 8, now = Date.now }
       return { detected_view: view, yaw: SLOT_YAW[view], pitch: 0, issues };
     },
 
-    async reconstruct({ photos }) {
+    async reconstruct({ photos, video }) {
       await wait();
       if (REQUIRED_SLOTS.some((slot) => !photos[slot])) {
         throw new ApiError(400, '/api/reconstruct', [issue('MISSING_PHOTO')]);
       }
       counter += 1;
       const jobId = `mock-${counter}`;
-      jobs.set(jobId, now());
+      jobs.set(jobId, { startedAt: now(), videoFrames: video ? 9 : 0 });
       return { job_id: jobId };
     },
 
     async getJob(jobId) {
       await wait();
-      const startedAt = jobs.get(jobId);
-      if (startedAt === undefined) throw new ApiError(404, `/api/jobs/${jobId}`);
-      return jobStatus(jobId, startedAt);
+      const job = jobs.get(jobId);
+      if (job === undefined) throw new ApiError(404, `/api/jobs/${jobId}`);
+      return jobStatus(jobId, job.startedAt);
+    },
+
+    async getMetadata(jobId) {
+      await wait();
+      const job = jobs.get(jobId);
+      if (job === undefined) throw new ApiError(404, `/api/jobs/${jobId}/metadata.json`);
+      const metadata: JobMetadata = {
+        schema_version: '1.0',
+        units: 'm',
+        pivot: { nasion: [0, 0.03, 0.09], pronasale: [0, 0, 0.11], subnasale: [0, -0.015, 0.095] },
+        inputs_used: { front: true, right45: true, left45: true, video_frames: job.videoFrames },
+        timings: { total: durationS },
+        warnings: [],
+      };
+      return metadata;
     },
 
     async deleteJob(jobId) {
@@ -122,8 +137,7 @@ export function createMockApi({ latencyMs = 250, durationS = 8, now = Date.now }
       jobs.delete(jobId);
     },
 
-    // Sahte modda model yok: yerelde frontend/public/sample/ altına bir GLB koyarsanız buradan okunur
-    // (pre-commit kancası model dosyalarının commit edilmesini engeller).
-    jobFileUrl: (_jobId, file) => `/sample/${file}`,
+    // Sahte modda dosya yok: görüntüleyici yer tutucu kafayı gösterir, indirme düğmeleri kapalı kalır.
+    jobFileUrl: () => null,
   };
 }
