@@ -201,14 +201,25 @@ interface MeasureSnapshot {
   rows: MeasurementRow[];
 }
 
-interface HeadMeshProps extends Pick<HeadViewerProps, 'values' | 'vertexMap' | 'pivot' | 'onDeformer' | 'heatmap'> {
+interface HeadMeshProps
+  extends Pick<HeadViewerProps, 'values' | 'vertexMap' | 'pivot' | 'onDeformer' | 'heatmap' | 'onHeatmapMax'> {
   url: string;
   shading: ShadingMode;
   /** Verilirse ölçümler her değer değişiminde hesaplanır ve buraya bildirilir (noktalar bulunamazsa null). */
   onMeasured?: (snapshot: MeasureSnapshot | null) => void;
 }
 
-function HeadMesh({ url, shading, values, vertexMap, pivot, onDeformer, heatmap = false, onMeasured }: HeadMeshProps) {
+function HeadMesh({
+  url,
+  shading,
+  values,
+  vertexMap,
+  pivot,
+  onDeformer,
+  heatmap = false,
+  onHeatmapMax,
+  onMeasured,
+}: HeadMeshProps) {
   const gltf = useLoader(GLTFLoader, url);
   const model = useMemo(() => extractHeadModel(gltf.scene), [gltf]);
   const material = useMemo(() => (model ? createHeadMaterial(model, shading) : null), [model, shading]);
@@ -230,12 +241,15 @@ function HeadMesh({ url, shading, values, vertexMap, pivot, onDeformer, heatmap 
   useEffect(() => () => heat?.dispose(), [heat]);
   useEffect(() => () => heatMaterial?.dispose(), [heatMaterial]);
   useEffect(() => {
+    let heatMax: number | null = null;
     try {
       deformer?.apply(values ?? NO_VALUES);
       heat?.update();
+      heatMax = heat ? heat.maxAbsMm : null;
     } catch (error) {
       console.error('Deformasyon uygulanamadı', error);
     }
+    onHeatmapMax?.(heatMax);
     if (!onMeasured) return;
     try {
       if (landmarks && before && deformer) {
@@ -248,8 +262,9 @@ function HeadMesh({ url, shading, values, vertexMap, pivot, onDeformer, heatmap 
       console.error('Ölçüm yapılamadı', error);
       onMeasured(null);
     }
-  }, [deformer, values, heat, landmarks, before, onMeasured]);
+  }, [deformer, values, heat, onHeatmapMax, landmarks, before, onMeasured]);
   useEffect(() => () => onMeasured?.(null), [onMeasured]);
+  useEffect(() => () => onHeatmapMax?.(null), [onHeatmapMax]);
   useEffect(() => {
     onDeformer?.(deformer);
     return () => onDeformer?.(null);
@@ -330,6 +345,12 @@ export interface HeadViewerProps {
    */
   heatmap?: boolean;
   /**
+   * Fark haritası açıkken her değer değişiminde en büyük sapma (mm, mutlak; +/− ayırmaz); kapalıysa, harita
+   * kurulamadıysa ya da model kalkınca null. Lejant: `<HeatmapLegend maxMm={...} />`. Sabit referans olmalı
+   * (useState'in set fonksiyonu ya da useCallback).
+   */
+  onHeatmapMax?: (maxAbsMm: number | null) => void;
+  /**
    * Ölçüm çizgileri (F15): profil görünümünde açılar ve uzunluklar, önde genişlikler ve orta hat, altta kanat
    * tabanı ve kolumella. Kamera bu görünümlerden birine yakınken çizilir; değerler o anki (düzenlenmiş) modelden.
    */
@@ -364,6 +385,7 @@ export function HeadViewer({
   pivot,
   onDeformer,
   heatmap = false,
+  onHeatmapMax,
   measurements = false,
   onMeasure,
   cameraLink = null,
@@ -411,6 +433,7 @@ export function HeadViewer({
                 pivot={pivot}
                 onDeformer={onDeformer}
                 heatmap={heatmap}
+                onHeatmapMax={onHeatmapMax}
                 onMeasured={measuring ? handleMeasured : undefined}
               />
             </Suspense>
