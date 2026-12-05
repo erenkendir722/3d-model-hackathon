@@ -22,6 +22,7 @@ MESSAGES: dict[str, tuple[Severity, str]] = {
 }
 
 
-def issue(code: str) -> Issue:
-    severity, message = MESSAGES[code]
-    return Issue(code=code, severity=severity, message=message)
+def issue(code: str, severity: Severity | None = None) -> Issue:
+    """`severity` önem derecesini ezer: iş sırasında bulunan sorun üretimi durdurmaz, `warning` döner."""
+    default_severity, message = MESSAGES[code]
+    return Issue(code=code, severity=severity or default_severity, message=message)

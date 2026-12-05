@@ -3,8 +3,14 @@
 Kural: Kişi 1'in modeli MUTLAKA çıkar. Her aşama kendi try/except'iyle yedeğe düşer; en kötü durumda
 ön fotoğraf dokulu yer tutucu kafa yazılır. Gri mesh asla çıkmaz.
 
-Durum: landmarks / fitting / nose_refine Ayhan'ın modülleri gelince _run_* içinde bağlanacak.
-O zamana kadar akış yer tutucu kafayla uçtan uca çalışır (Arda ve Anıl gerçek API'ye karşı geliştirir).
+Yedek zinciri:
+    landmarks    başarısızsa oturtma noktaları kendisi arar; ön fotoğrafta yüz yoksa FACE_NOT_FOUND uyarısı döner
+    fitting      başarısızsa, sonucu akla yatkın değilse, kapalıysa (BURUN_ENABLE_FITTING=false) ya da
+                 modül veya FLAME dosyası yoksa → yer tutucu kafa
+    nose_refine  başarısızsa ya da profil kontur hatasını büyütürse → oturtmanın burnu kalır
+    texture      başarısızsa → ön fotoğraf izdüşümü
+Ayhan'ın modülleri (landmarks, fitting, flame) fonksiyon içinde içe aktarılır: temel kurulumda ve FLAME
+dosyası yokken akış yer tutucu kafayla uçtan uca çalışır.
 
 Oturtmanın dolduracağı alanlar: ctx.vertices (5023, 3) metre, ctx.faces, ctx.topology = "FLAME2023",
 ctx.cameras = [{view, K, R, t, width, height}] (OpenCV). Görünüm adı fotoğraf alanı (front, right45, …)
@@ -15,6 +21,7 @@ metadata.cameras yalnız fotoğraf alanlarını taşır (bindirme görünümü).
 import hashlib
 import io
 import logging
+import math
 import time
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -39,6 +46,11 @@ log = logging.getLogger(__name__)
 REQUIRED_SLOTS = ("front", "right45", "left45")
 OPTIONAL_SLOTS = ("right90", "left90")
 FALLBACK_TEXTURE_LONG_EDGE = 1024  # son yedek: ön fotoğrafın kendisi doku olur
+PIVOT_KEYS = ("nasion", "pronasale", "subnasale")  # metadata.pivot (docs/api.md)
+# Oturtma sonucunun akla yatkınlık sınırı: kafanın en uzun ekseni (m). Dışındaysa sonuç bozuk sayılır.
+FIT_EXTENT_RANGE_M = (0.10, 0.45)
+# Burun ince ayarı profil kontur hatasını bundan fazla büyütürse oturtmanın burnu kalır (mm).
+REFINE_MAX_WORSENING_MM = 0.5
 
 # Aşama bittiğinde ulaşılan ilerleme (bütçe oranlarına yakın: docs/architecture.md).
 PROGRESS: dict[str, float] = {
@@ -103,16 +115,160 @@ def _stage_io(ctx: Context) -> None:
             log.exception("video okunamadı, videosuz devam ediliyor")
 
 
+def _warn(ctx: Context, code: str) -> None:
+    """İş sırasında bulunan sorun üretimi durdurmaz: uyarı olarak bir kez eklenir."""
+    if all(w.code != code for w in ctx.warnings):
+        ctx.warnings.append(issue(code, severity="warning"))
+
+
 def _run_landmarks(ctx: Context) -> None:
-    """TODO(Ayhan entegrasyonu): her görünümde landmarks.detect → ctx.observations[slot]."""
+    """Her fotoğrafta yüz noktaları (Ayhan: landmarks.detect) → ctx.observations[slot].
+
+    Bir görünümde hata olursa oturtma o görünümün noktalarını kendisi arar. Ön fotoğrafta yüz yoksa
+    üretim sürer (yedek yol), FACE_NOT_FOUND uyarısı döner.
+    """
+    if not get_settings().enable_fitting:
+        return
+    try:
+        from app.pipeline.landmarks import detect
+    except ImportError:
+        log.warning("landmarks modülü yok (make setup-pipeline?); oturtma atlanacak")
+        return
+    for slot, img in ctx.images.items():
+        try:
+            observation = detect(img.rgb)
+        except Exception:
+            log.exception("yüz noktaları çıkarılamadı: %s", slot)
+            ctx.observations[slot] = None  # gözlemsiz: kamerası tahmini sayılır (_observed_cameras)
+            continue
+        ctx.observations[slot] = observation
+        if observation is None and slot == "front":
+            _warn(ctx, "FACE_NOT_FOUND")
 
 
 def _run_fitting(ctx: Context) -> None:
-    """TODO(Ayhan entegrasyonu): çok açılı FLAME oturtma → ctx.fit (vertices + cameras)."""
+    """Çok açılı FLAME oturtma (Ayhan: fit_multiview). Başarısızsa ctx.vertices boş kalır → yer tutucu kafa."""
+    if not get_settings().enable_fitting:
+        return
+    try:
+        from app.pipeline.fitting import fit_multiview
+
+        fit = fit_multiview(ctx.images, ctx.observations, ctx.video_frames)
+        _check_geometry(fit.vertices, fit.faces)
+    except (ImportError, FileNotFoundError) as exc:  # kurulum eksik: her işte uzun hata izi basılmasın
+        log.warning("FLAME oturtma kullanılamıyor (%s); yer tutucu kafaya geçiliyor", exc)
+        return
+    except Exception:
+        log.exception("FLAME oturtma başarısız; yer tutucu kafaya geçiliyor")
+        return
+    ctx.fit = fit
+    ctx.vertices, ctx.faces = fit.vertices, fit.faces
+    ctx.topology = "FLAME2023"
+    ctx.cameras = _with_video_cameras(_observed_cameras(ctx, fit.cameras), fit.all_cameras)
+    ctx.pivot = _valid_pivot(fit.pivot)
+    log.info(
+        "oturtma: %d kamera (%d video), yeniden izdüşüm hatası %.2f px",
+        len(ctx.cameras),
+        fit.video_views_used,
+        fit.reproj_error_px,
+    )
 
 
 def _run_nose_refine(ctx: Context) -> None:
-    """TODO(Ayhan entegrasyonu): profil silüetiyle burun ince ayarı → ctx.fit.vertices güncellenir."""
+    """Profil silüeti ve burun noktalarıyla ince ayar (Ayhan: refine_nose). Pivot son burundan tazelenir.
+
+    Başarısızsa ya da profil kontur hatasını büyütürse oturtmanın burnu kalır.
+    """
+    if ctx.fit is None or ctx.vertices is None or not get_settings().enable_nose_refine:
+        return
+    try:
+        from app.pipeline.fitting import refine_nose
+        from app.pipeline.flame import flame_pivot
+
+        refined = refine_nose(ctx.fit, _observed_images(ctx), ctx.observations)
+        if np.shape(refined.vertices) != np.shape(ctx.vertices):
+            raise ValueError(f"ince ayar vertex sayısını değiştirdi: {np.shape(refined.vertices)}")
+        _check_geometry(refined.vertices, ctx.faces)
+        before, after = refined.contour_error_before_mm, refined.contour_error_after_mm
+        if before is not None and after is not None and after > before + REFINE_MAX_WORSENING_MM:
+            log.warning(
+                "ince ayar profil hatasını büyüttü (%.2f → %.2f mm); oturtmanın burnu kalıyor", before, after
+            )
+            return
+        pivot = _valid_pivot(flame_pivot(refined.vertices))
+    except Exception:
+        log.exception("burun ince ayarı başarısız; oturtmanın burnu kalıyor")
+        return
+    ctx.vertices = refined.vertices
+    ctx.cameras = _with_video_cameras(_observed_cameras(ctx, refined.cameras), ctx.fit.all_cameras)
+    if pivot:
+        ctx.pivot = pivot
+
+
+def _check_geometry(vertices: np.ndarray, faces: np.ndarray) -> None:
+    """Oturtma çıktısı akla yatkın mı? Değilse ValueError: çağıran yedeğe düşer, bozuk GLB çıkmaz."""
+    v, f = np.asarray(vertices), np.asarray(faces)
+    if v.ndim != 2 or v.shape[1] != 3 or f.ndim != 2 or f.shape[1] != 3 or len(f) == 0:
+        raise ValueError(f"beklenmeyen biçim: vertices {v.shape}, faces {f.shape}")
+    if not np.isfinite(v).all():
+        raise ValueError("vertex'lerde NaN ya da sonsuz değer var")
+    if f.min() < 0 or f.max() >= len(v):
+        raise ValueError("yüz indeksleri vertex aralığının dışında")
+    extent = float((v.max(axis=0) - v.min(axis=0)).max())
+    lo, hi = FIT_EXTENT_RANGE_M
+    if not lo <= extent <= hi:
+        raise ValueError(f"kafa boyutu akla yatkın değil: {extent:.3f} m")
+
+
+def _observed_cameras(ctx: Context, cameras: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Yalnız yüz noktaları bulunan fotoğrafların kameraları.
+
+    MediaPipe bir profilde yüz bulamazsa oturtma o kamerayı varsayımla kurar (uzaklık, ortalama, tam 90°);
+    izdüşüm onlarca piksel kayar ve n·v ağırlığı yüzünden burnun yan duvarında dokuya baskın çıkar.
+    Bu kameralar doku ve bindirmeden çıkarılır. Hiç gözlem yoksa (beklenmez) liste olduğu gibi kalır.
+    """
+    kept = [c for c in cameras if ctx.observations.get(c["view"]) is not None]
+    if not kept:
+        return list(cameras)
+    dropped = [c["view"] for c in cameras if c not in kept]
+    if dropped:
+        log.info("tahmini kameralar doku ve bindirmeden çıkarıldı: %s", dropped)
+    return kept
+
+
+def _observed_images(ctx: Context) -> dict[str, LoadedImage]:
+    """İnce ayara giden fotoğraflar: yüz noktaları bulunanlar.
+
+    Gözlemsiz profilin kamerası yalnız yatayda hizalanıyor; silüet terimi burnu alın ya da dudak satırlarına
+    göre itebilir ve profil hatası aynı yanlış kamerayla ölçüldüğü için REFINE_MAX_WORSENING_MM bunu yakalamaz.
+    Oturtma profil kamerasını dikeyde ve ölçekte de hizalayınca bu süzgeç kalkar.
+    """
+    return {slot: img for slot, img in ctx.images.items() if ctx.observations.get(slot) is not None}
+
+
+def _with_video_cameras(
+    photo_cameras: list[dict[str, Any]], all_cameras: dict[str, dict[str, Any]] | None
+) -> list[dict[str, Any]]:
+    """Fotoğraf kameraları + video kameraları (video_<i>). Doku hepsini, metadata yalnız fotoğrafları kullanır."""
+    cameras = [dict(c) for c in photo_cameras]
+    seen = {c["view"] for c in cameras}
+    for cam in (all_cameras or {}).values():
+        view = str(cam.get("view", ""))
+        if view.startswith("video_") and view not in seen:
+            cameras.append(dict(cam))
+            seen.add(view)
+    return cameras
+
+
+def _valid_pivot(pivot: Any) -> dict[str, list[float]]:
+    """{nasion, pronasale, subnasale} → [x, y, z] metre. Bozuksa boş: arayüz burnu mesh'ten tahmin eder."""
+    try:
+        points = {name: [float(c) for c in pivot[name]] for name in PIVOT_KEYS}
+    except (KeyError, TypeError, ValueError):
+        return {}
+    if any(len(p) != 3 or not all(math.isfinite(c) for c in p) for p in points.values()):
+        return {}
+    return points
 
 
 def _stage_texture(ctx: Context) -> None:
@@ -312,20 +468,55 @@ def _placeholder_geometry(ctx: Context) -> None:
 
 
 def warmup() -> None:
-    """Açılışta ağır içe aktarmalar ve UV raster (süre ölçümüne girmez). Hata akışı durdurmaz."""
+    """Açılışta ağır içe aktarmalar, modeller ve UV raster (süre ölçümüne girmez). Hata akışı durdurmaz."""
     t0 = time.perf_counter()
+    settings = get_settings()
     try:
         import cv2  # noqa: F401
         import open3d  # noqa: F401
 
-        _placeholder_atlas().raster(get_settings().texture_size)
-        # TODO(Eren, CP1): FLAME şablonu gelince
-        #   prepare_topology(şablon_vertex, flame_faces[, assets/flame/<UV'li şablon>.obj]).raster(boyut)
-        # TODO(Ayhan): MediaPipe ve torch ısınması
+        _placeholder_atlas().raster(settings.texture_size)
     except Exception:
         log.exception("ısınma tamamlanamadı (pipeline bağımlılıkları kurulu mu? make setup-pipeline)")
         return
+    if settings.enable_fitting:
+        _warmup_flame(settings.texture_size)
+        _warmup_landmarks()
     log.info("ısınma bitti: %.2f sn", time.perf_counter() - t0)
+
+
+def _warmup_flame(texture_size: int) -> None:
+    """FLAME şablonu, LBS katmanı, MediaPipe gömmesi ve FLAME atlası (xatlas + raster) bir kez hazırlanır.
+
+    Atlas xatlas'tır: FLAME'in kendi UV düzeni ticari kullanıma kapalı pakette (THIRD_PARTY_LICENSES.md).
+    """
+    try:
+        from app.config import resolve_device
+        from app.pipeline.flame.embedding import flame_pivot, load_mp_flame_embedding
+        from app.pipeline.flame.model import load_flame_data, load_flame_model
+
+        data = load_flame_data()
+        prepare_topology(data.v_template, data.faces).raster(texture_size)
+        load_mp_flame_embedding()  # yoksa şablondan üretilir: ilk işe değil açılışa yük
+        flame_pivot(data.v_template)  # pivot indeksleri önbelleğe
+        load_flame_model(device=resolve_device(get_settings().device))
+    except ImportError:
+        log.warning("FLAME modülü yok; akış yer tutucu kafayla çalışır")
+    except FileNotFoundError:
+        log.warning("FLAME modeli yok (assets/flame/, kayıtlı indirme); akış yer tutucu kafayla çalışır")
+    except Exception:
+        log.exception("FLAME ısınması tamamlanamadı; ilk iş yavaş olabilir")
+
+
+def _warmup_landmarks() -> None:
+    try:
+        from app.pipeline.landmarks import warmup as warmup_landmarks
+
+        warmup_landmarks()
+    except ImportError:
+        log.warning("landmarks modülü yok; ısınması atlandı")
+    except Exception:
+        log.exception("landmarks ısınması tamamlanamadı")
 
 
 def _metadata(ctx: Context, timings: dict[str, float]) -> dict[str, Any]:

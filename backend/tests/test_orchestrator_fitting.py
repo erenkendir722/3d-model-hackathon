@@ -1,0 +1,322 @@
+"""Orkestratörün oturtma bağlantısı ve yedek zinciri. Yüz verisi KULLANMAZ: Ayhan'ın modülleri sahteyle değiştirilir.
+
+Gerçek oturtma (FLAME dosyası, MediaPipe) burada çalışmaz; yalnız orkestratörün sözleşmesi sınanır:
+hangi sonuçta hangi geometri, kamera, pivot ve uyarı çıkar, hangi hatada hangi yedeğe düşülür.
+"""
+
+import sys
+import types
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+import pytest
+
+from app.config import get_settings
+from app.pipeline import orchestrator
+from app.pipeline.io import LoadedImage
+from app.pipeline.orchestrator import Context, JobInputs
+
+PIVOT = {"nasion": [0.0, 0.03, 0.09], "pronasale": [0.0, 0.0, 0.11], "subnasale": [0.0, -0.015, 0.095]}
+
+
+@pytest.fixture(autouse=True)
+def _settings(monkeypatch) -> Iterator[None]:
+    for name in ("BURUN_ENABLE_FITTING", "BURUN_ENABLE_NOSE_REFINE"):
+        monkeypatch.delenv(name, raising=False)
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+def _head(scale: float = 1.0) -> tuple[np.ndarray, np.ndarray]:
+    """Kafa boyutunda küçük bir mesh (yer tutucu elipsoit); oturtma çıktısı yerine."""
+    verts, faces = orchestrator._ellipsoid_head(12, 16)
+    return np.array(verts) * scale, np.array(faces)
+
+
+def _camera(view: str) -> dict[str, Any]:
+    return {
+        "view": view,
+        "K": [[1000, 0, 400], [0, 1000, 500], [0, 0, 1]],
+        "R": np.eye(3).tolist(),
+        "t": [0, 0, 0.5],
+        "width": 800,
+        "height": 1000,
+    }
+
+
+def _context(*slots: str) -> Context:
+    rgb = np.zeros((40, 30, 3), dtype=np.uint8)
+    ctx = Context(inputs=JobInputs(photos={s: Path(f"{s}.jpg") for s in slots}))
+    ctx.images = {s: LoadedImage(rgb=rgb, focal_35mm=None, original_size=(30, 40)) for s in slots}
+    return ctx
+
+
+def _fit(**overrides: Any) -> SimpleNamespace:
+    """fit_multiview'in FitResult'ı gibi; `overrides` alanları ezer."""
+    v, f = _head()
+    fields: dict[str, Any] = {
+        "vertices": v,
+        "faces": f,
+        "cameras": [_camera("front"), _camera("right45")],
+        "all_cameras": {
+            "front": _camera("front"),
+            "right45": _camera("right45"),
+            "video_3": _camera("video_3"),
+        },
+        "pivot": PIVOT,
+        "video_views_used": 1,
+        "reproj_error_px": 1.5,
+    }
+    return SimpleNamespace(**{**fields, **overrides})
+
+
+def _install(
+    monkeypatch,
+    *,
+    detect: Callable[[np.ndarray], Any] | None = None,
+    fit: Callable[..., Any] | None = None,
+    refine: Callable[..., Any] | None = None,
+    pivot: Callable[[np.ndarray], dict] | None = None,
+) -> None:
+    """Ayhan'ın modüllerini sahteleriyle değiştirir (verilmeyen fonksiyon modülde yoktur → ImportError)."""
+    modules = {
+        "app.pipeline.landmarks": {"detect": detect},
+        "app.pipeline.fitting": {"fit_multiview": fit, "refine_nose": refine},
+        "app.pipeline.flame": {"flame_pivot": pivot},
+    }
+    for name, functions in modules.items():
+        module = types.ModuleType(name)
+        for attr, fn in functions.items():
+            if fn is not None:
+                setattr(module, attr, fn)
+        monkeypatch.setitem(sys.modules, name, module)
+
+
+def _boom(*_: Any, **__: Any) -> Any:
+    raise RuntimeError("sahte hata")
+
+
+# ------------------------------------------------------------------ landmarks
+
+
+def test_on_fotografta_yuz_yoksa_uyari_doner_akis_surer(monkeypatch):
+    _install(monkeypatch, detect=lambda rgb: None)
+    ctx = _context("front", "right45")
+    orchestrator._run_landmarks(ctx)
+    assert [(w.code, w.severity) for w in ctx.warnings] == [("FACE_NOT_FOUND", "warning")]
+    assert ctx.observations == {"front": None, "right45": None}
+
+
+def test_landmarks_hatasi_yuz_yok_sayilmaz(monkeypatch):
+    _install(monkeypatch, detect=_boom)
+    ctx = _context("front")
+    orchestrator._run_landmarks(ctx)
+    # hata "yüz yok" sayılmaz (uyarı yok); görünüm gözlemsiz işaretlenir
+    assert ctx.warnings == [] and ctx.observations == {"front": None}
+
+
+def test_modul_yoksa_landmarks_ve_oturtma_atlanir(monkeypatch):
+    _install(monkeypatch)  # detect / fit_multiview yok (temel kurulum ya da Ayhan'ın kodu henüz yok)
+    ctx = _context("front")
+    orchestrator._run_landmarks(ctx)
+    orchestrator._run_fitting(ctx)
+    orchestrator._run_nose_refine(ctx)
+    assert ctx.vertices is None and ctx.topology == "PLACEHOLDER" and ctx.warnings == []
+
+
+# ------------------------------------------------------------------ oturtma
+
+
+def test_oturtma_basarili_flame_geometri_kamera_pivot(monkeypatch):
+    seen: dict[str, Any] = {}
+
+    def fit(images, observations, video_frames):
+        seen.update(images=images, observations=observations, video_frames=video_frames)
+        return _fit()
+
+    _install(monkeypatch, fit=fit)
+    ctx = _context("front", "right45")
+    ctx.observations = {"front": "gözlem", "right45": "gözlem"}
+    orchestrator._run_fitting(ctx)
+
+    assert seen["images"] is ctx.images and seen["observations"] == ctx.observations
+    assert ctx.topology == "FLAME2023" and ctx.vertices is not None and ctx.fit is not None
+    # fotoğraf kameraları sırasıyla, ardından yalnız video kameraları (fotoğraflar iki kez girmez)
+    assert [c["view"] for c in ctx.cameras] == ["front", "right45", "video_3"]
+    assert ctx.pivot == PIVOT
+
+
+def test_tahmini_profil_kamerasi_doku_ve_bindirmeden_cikar(monkeypatch):
+    cameras = [_camera("front"), _camera("right45"), _camera("right90")]
+    _install(monkeypatch, fit=lambda *a: _fit(cameras=cameras))
+    ctx = _context("front", "right45", "right90")
+    ctx.observations = {"front": "gözlem", "right45": "gözlem", "right90": None}  # profilde yüz yok
+    orchestrator._run_fitting(ctx)
+    assert [c["view"] for c in ctx.cameras] == ["front", "right45", "video_3"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"vertices": np.full((10, 3), np.nan)},  # NaN
+        {"vertices": _head(10.0)[0]},  # 2 m'lik kafa: ölçek kaçmış
+        {"vertices": _head(0.1)[0]},  # 2 cm'lik kafa
+        {"faces": np.array([[0, 1, 99999]])},  # indeks taşması
+        {"vertices": np.zeros((5, 2))},  # biçim
+    ],
+)
+def test_akla_yatkin_olmayan_oturtma_yer_tutucuya_duser(monkeypatch, bad):
+    _install(monkeypatch, fit=lambda *a: _fit(**bad))
+    ctx = _context("front")
+    orchestrator._run_fitting(ctx)
+    assert ctx.vertices is None and ctx.fit is None and ctx.topology == "PLACEHOLDER"
+
+
+@pytest.mark.parametrize("error", [RuntimeError("çöktü"), FileNotFoundError("FLAME yok")])
+def test_oturtma_hatasi_yer_tutucuya_duser(monkeypatch, error):
+    def fit(*_):
+        raise error
+
+    _install(monkeypatch, fit=fit)
+    ctx = _context("front")
+    orchestrator._run_fitting(ctx)
+    assert ctx.vertices is None and ctx.topology == "PLACEHOLDER"
+
+
+def test_bozuk_pivot_bos_doner(monkeypatch):
+    _install(monkeypatch, fit=lambda *a: _fit(pivot={"nasion": [0, 0]}))
+    ctx = _context("front")
+    orchestrator._run_fitting(ctx)
+    assert ctx.topology == "FLAME2023" and ctx.pivot == {}
+
+
+def test_acil_durum_anahtari_oturtmayi_kapatir(monkeypatch):
+    monkeypatch.setenv("BURUN_ENABLE_FITTING", "false")
+    get_settings.cache_clear()
+    called = []
+    _install(monkeypatch, detect=lambda rgb: called.append("detect"), fit=lambda *a: called.append("fit"))
+    ctx = _context("front")
+    orchestrator._run_landmarks(ctx)
+    orchestrator._run_fitting(ctx)
+    assert called == [] and ctx.vertices is None
+
+
+# ------------------------------------------------------------------ burun ince ayarı
+
+
+def _fitted(monkeypatch, refine: Callable[..., Any] | None, pivot: Callable | None = None) -> Context:
+    _install(
+        monkeypatch,
+        fit=lambda *a: _fit(),
+        refine=refine,
+        pivot=pivot or (lambda v: {**PIVOT, "nasion": [0, 1e-3, 0.1]}),
+    )
+    ctx = _context("front", "right45", "right90")
+    ctx.observations = {"front": "gözlem", "right45": "gözlem", "right90": None}  # profilde yüz yok
+    orchestrator._run_fitting(ctx)
+    assert ctx.fit is not None
+    return ctx
+
+
+def _refined(vertices: np.ndarray, before: float | None = 2.0, after: float | None = 1.0) -> SimpleNamespace:
+    return SimpleNamespace(
+        vertices=vertices,
+        cameras=[_camera("front"), _camera("right90")],
+        contour_error_before_mm=before,
+        contour_error_after_mm=after,
+    )
+
+
+def test_ince_ayar_burnu_ve_pivotu_gunceller(monkeypatch):
+    moved = _head()[0] + [0, 0, 0.001]
+    seen: dict[str, Any] = {}
+
+    def refine(fit, images, observations):
+        seen["slots"] = sorted(images)
+        return _refined(moved)
+
+    ctx = _fitted(monkeypatch, refine=refine)
+    orchestrator._run_nose_refine(ctx)
+    np.testing.assert_allclose(ctx.vertices, moved)
+    assert ctx.pivot["nasion"] == [0, 1e-3, 0.1]  # son burundan tazelendi
+    # gözlemsiz profil ince ayara verilmez: kamerası yalnız yatayda hizalanıyor, silüet terimi burnu yanlış iter
+    assert seen["slots"] == ["front", "right45"]
+    # ince ayarın fotoğraf kameraları (tahmini right90 çıkar) + oturtmanın video kameraları
+    assert [c["view"] for c in ctx.cameras] == ["front", "video_3"]
+
+
+@pytest.mark.parametrize(
+    "refine",
+    [
+        _boom,
+        lambda *a: _refined(_head()[0][:10]),  # vertex sayısı değişti
+        lambda *a: _refined(np.full_like(_head()[0], np.nan)),
+        lambda *a: _refined(_head()[0] + 0.001, before=1.0, after=2.0),  # profil hatası büyüdü
+    ],
+)
+def test_ince_ayar_basarisizsa_oturtmanin_burnu_kalir(monkeypatch, refine):
+    ctx = _fitted(monkeypatch, refine=refine)
+    fitted_vertices, fitted_cameras = ctx.vertices.copy(), list(ctx.cameras)
+    orchestrator._run_nose_refine(ctx)
+    np.testing.assert_array_equal(ctx.vertices, fitted_vertices)
+    assert ctx.cameras == fitted_cameras and ctx.pivot == PIVOT
+
+
+def test_ince_ayar_kapaliysa_calismaz(monkeypatch):
+    monkeypatch.setenv("BURUN_ENABLE_NOSE_REFINE", "false")
+    get_settings.cache_clear()
+    calls = []
+    ctx = _fitted(monkeypatch, refine=lambda *a: calls.append(1))
+    orchestrator._run_nose_refine(ctx)
+    assert calls == []
+
+
+def test_oturtma_yoksa_ince_ayar_calismaz(monkeypatch):
+    calls = []
+    _install(monkeypatch, refine=lambda *a: calls.append(1))
+    ctx = _context("front")
+    orchestrator._run_nose_refine(ctx)
+    assert calls == []
+
+
+# ------------------------------------------------------------------ hata kodu
+
+
+def test_issue_onem_derecesi_ezilebilir():
+    from app.core.errors import issue
+
+    # sözleşmede error kalan kod: uyarı politikası değişse de test geçerli kalır
+    assert issue("UNSUPPORTED_FILE").severity == "error"
+    assert issue("UNSUPPORTED_FILE", severity="warning").severity == "warning"
+
+
+# ------------------------------------------------------------------ Ayhan'ın modülleriyle ad sözleşmesi
+
+
+def test_orkestratorun_kullandigi_adlar_gercek_modullerde_var():
+    """Sahteler adları doğrulamaz: Ayhan'ın modülleri kuruluysa orkestratörün içe aktardığı her ad var olmalı."""
+    import importlib
+
+    pytest.importorskip("torch")
+    try:
+        importlib.import_module("app.pipeline.flame.model")
+    except ImportError:
+        pytest.skip("Ayhan'ın FLAME modülleri bu dalda yok")
+    expected = {
+        "app.pipeline.landmarks": ["detect", "warmup"],
+        "app.pipeline.fitting": ["fit_multiview", "refine_nose"],
+        "app.pipeline.flame": ["flame_pivot"],
+        "app.pipeline.flame.embedding": ["flame_pivot", "load_mp_flame_embedding"],
+        "app.pipeline.flame.model": ["load_flame_data", "load_flame_model"],
+    }
+    missing = [
+        f"{module}.{name}"
+        for module, names in expected.items()
+        for name in names
+        if not hasattr(importlib.import_module(module), name)
+    ]
+    assert missing == []
