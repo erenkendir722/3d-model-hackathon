@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '../../api/client';
 import { ApiError } from '../../api/errors';
+import type { JobStatus } from '../../api/types';
 import { useSessionStore } from '../../state/session';
-import { hasBlockingErrors, missingRequired, useUploadStore } from './uploadStore';
+import { hasBlockingErrors, MAX_GENERATE_MS, missingRequired, useUploadStore } from './uploadStore';
 
 // Gerçek ağ yerine hızlı sahte sunucu (gecikme yok, üretim 50 ms).
 const mocked = vi.hoisted(() => ({ api: null as unknown as Api }));
@@ -14,6 +15,16 @@ vi.mock('../../api/client', async () => {
 
 const upload = () => useUploadStore.getState();
 const photo = (name: string) => new File([new Uint8Array([1, 2, 3])], name, { type: 'image/jpeg' });
+const running = (job_id: string): JobStatus => ({
+  job_id,
+  status: 'running',
+  stage: 'fitting',
+  progress: 0.5,
+  elapsed_s: 0,
+  timings: {},
+  warnings: [],
+  error: null,
+});
 
 async function fillRequired() {
   await upload().setFile('front', photo('on.jpg'));
@@ -132,6 +143,52 @@ describe('yükleme durumu', () => {
     await upload().generate();
     expect(upload().generateIssues[0].code).toBe('FACE_NOT_FOUND');
     expect(useSessionStore.getState().screen).toBe('upload');
+  });
+
+  it('üretim üst süre sınırında bitmezse yoklama bırakılır, zaman aşımı gösterilir', async () => {
+    await fillRequired();
+    vi.useFakeTimers();
+    try {
+      const getJob = vi.spyOn(mocked.api, 'getJob').mockImplementation(async (jobId) => running(jobId));
+      const done = upload().generate();
+      await vi.advanceTimersByTimeAsync(MAX_GENERATE_MS - 1_000);
+      expect(upload().generating).toBe(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await done;
+      expect(upload().generating).toBe(false);
+      expect(upload().generateFailed).toBe(true);
+      expect(upload().generateTimedOut).toBe(true);
+      expect(useSessionStore.getState().screen).toBe('upload');
+
+      const calls = getJob.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(getJob.mock.calls.length).toBe(calls); // yoklama gerçekten durdu
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cevap vermeyen yoklama isteği de süre dolunca kesilir', async () => {
+    await fillRequired();
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(mocked.api, 'getJob').mockImplementation(() => new Promise<JobStatus>(() => {}));
+      const done = upload().generate();
+      await vi.advanceTimersByTimeAsync(MAX_GENERATE_MS);
+      await done;
+      expect(upload().generateTimedOut).toBe(true);
+      expect(upload().generating).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('yeni üretim önceki zaman aşımı bayrağını temizler', async () => {
+    useUploadStore.setState({ generateFailed: true, generateTimedOut: true });
+    await fillRequired();
+    await upload().generate();
+    expect(upload().generateTimedOut).toBe(false);
+    expect(useSessionStore.getState().screen).toBe('editor');
   });
 });
 

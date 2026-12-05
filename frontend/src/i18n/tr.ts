@@ -63,6 +63,8 @@ export const tr = {
     forceGenerate: 'Uyarılara rağmen oluştur',
     uploading: 'Fotoğraflar gönderiliyor…',
     generateFailed: 'Model oluşturulamadı. Sunucu bağlantısını kontrol edip tekrar deneyin.',
+    generateTimeout: (seconds: number) =>
+      `Model ${seconds} saniye içinde hazır olmadı, bekleme durduruldu. Tekrar deneyin; sorun sürerse sunucuyu kontrol edin.`,
   },
   issues: {
     MISSING_PHOTO: 'Zorunlu fotoğraflardan biri eksik. Ön, sağ çapraz ve sol çapraz fotoğrafları gerekli.',
