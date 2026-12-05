@@ -9,6 +9,13 @@ export const tr = {
     subtitle: 'Fotoğraflardan kişiye özgü 3D burun düzenleme',
     clockLabel: 'Saat',
   },
+  nav: {
+    label: 'Ekranlar',
+    upload: 'Fotoğraflar',
+    editor: 'Düzenleme',
+    compare: 'Karşılaştırma',
+    needsModel: 'Önce 3D model oluşturun',
+  },
   common: {
     before: 'ÖNCESİ',
     after: 'SONRASI',
@@ -53,6 +60,7 @@ export const tr = {
     connecting: 'Sunucuya bağlanılıyor…',
     healthOk: (device: string) => `Sunucu hazır (${device.toUpperCase()})`,
     healthDown: 'Sunucuya ulaşılamıyor',
+    mockMode: 'Deneme modu (sahte sunucu)',
     stages: {
       queued: 'Sırada',
       io: 'Fotoğraflar hazırlanıyor',

@@ -1,0 +1,124 @@
+// Sahte sunucu: backend hazır olmadan arayüzü uçtan uca denemek için. Sahip: Arda.
+// Uyarı denemesi: dosya adına bir uyarı kodu yazın (örn. "on_BLURRY.jpg"), validate o uyarıyı döndürür.
+import { tr } from '../i18n/tr';
+import type { Api } from './client';
+import { ApiError } from './errors';
+import type { Issue, IssueCode, JobStage, JobStatus, PhotoSlot, Severity } from './types';
+
+const SLOT_YAW: Record<PhotoSlot, number> = { front: 0, right45: 45, left45: -45, right90: 90, left90: -90 };
+const REQUIRED_SLOTS: readonly PhotoSlot[] = ['front', 'right45', 'left45'];
+
+const ISSUE_SEVERITY: Record<IssueCode, Severity> = {
+  MISSING_PHOTO: 'error',
+  UNSUPPORTED_FILE: 'error',
+  FACE_NOT_FOUND: 'error',
+  MULTIPLE_FACES: 'error',
+  WRONG_POSE: 'error',
+  SWAPPED_SIDES: 'error',
+  BLURRY: 'warning',
+  BAD_LIGHTING: 'warning',
+  FACE_TOO_SMALL: 'warning',
+  NOT_NEUTRAL: 'warning',
+  GLASSES: 'warning',
+  FOREHEAD_COVERED: 'warning',
+};
+const ISSUE_CODES = Object.keys(ISSUE_SEVERITY) as IssueCode[];
+
+/** Aşamalar ve toplam sürenin hangi payını aldıkları (≈ PLAN.md §3 süre bütçesi). */
+const STAGE_SHARES: readonly (readonly [JobStage, number])[] = [
+  ['io', 0.08],
+  ['landmarks', 0.12],
+  ['fitting', 0.25],
+  ['nose_refine', 0.17],
+  ['texture', 0.25],
+  ['export', 0.13],
+];
+
+const issue = (code: IssueCode): Issue => ({ code, severity: ISSUE_SEVERITY[code], message: tr.issues[code] });
+
+export interface MockOptions {
+  /** Her isteğin yapay gecikmesi (ms). */
+  latencyMs?: number;
+  /** Sahte üretimin toplam süresi (sn). */
+  durationS?: number;
+  /** Saat (testlerde sabitlenir). */
+  now?: () => number;
+}
+
+export function createMockApi({ latencyMs = 250, durationS = 8, now = Date.now }: MockOptions = {}): Api {
+  const jobs = new Map<string, number>(); // job_id → başlangıç (ms)
+  let counter = 0;
+  const wait = () => (latencyMs > 0 ? new Promise<void>((r) => setTimeout(r, latencyMs)) : Promise.resolve());
+
+  const jobStatus = (jobId: string, startedAt: number): JobStatus => {
+    const elapsed = Math.max(0, (now() - startedAt) / 1000);
+    const progress = Math.min(1, elapsed / durationS);
+    const timings: Record<string, number> = {};
+    let stage: JobStage = 'done';
+    let cumulative = 0;
+    for (const [name, share] of STAGE_SHARES) {
+      if (progress < 1 && progress < cumulative + share) {
+        stage = name;
+        break;
+      }
+      cumulative += share;
+      timings[name] = Number((share * durationS).toFixed(2));
+    }
+    const done = stage === 'done';
+    if (done) timings.total = durationS;
+    return {
+      job_id: jobId,
+      status: done ? 'done' : 'running',
+      stage,
+      progress,
+      elapsed_s: Number((done ? durationS : elapsed).toFixed(1)),
+      timings,
+      warnings: [],
+      error: null,
+    };
+  };
+
+  return {
+    async getHealth() {
+      await wait();
+      return { status: 'ok', device: 'mock', version: 'mock' };
+    },
+
+    async validatePhoto(file, slot) {
+      await wait();
+      if (!file.type.startsWith('image/') && !/\.(heic|heif)$/i.test(file.name)) {
+        return { detected_view: null, yaw: null, pitch: null, issues: [issue('UNSUPPORTED_FILE')] };
+      }
+      const view = slot ?? 'front';
+      const issues = ISSUE_CODES.filter((code) => file.name.toUpperCase().includes(code)).map(issue);
+      return { detected_view: view, yaw: SLOT_YAW[view], pitch: 0, issues };
+    },
+
+    async reconstruct({ photos }) {
+      await wait();
+      if (REQUIRED_SLOTS.some((slot) => !photos[slot])) {
+        throw new ApiError(400, '/api/reconstruct', [issue('MISSING_PHOTO')]);
+      }
+      counter += 1;
+      const jobId = `mock-${counter}`;
+      jobs.set(jobId, now());
+      return { job_id: jobId };
+    },
+
+    async getJob(jobId) {
+      await wait();
+      const startedAt = jobs.get(jobId);
+      if (startedAt === undefined) throw new ApiError(404, `/api/jobs/${jobId}`);
+      return jobStatus(jobId, startedAt);
+    },
+
+    async deleteJob(jobId) {
+      await wait();
+      jobs.delete(jobId);
+    },
+
+    // Sahte modda model yok: yerelde frontend/public/sample/ altına bir GLB koyarsanız buradan okunur
+    // (pre-commit kancası model dosyalarının commit edilmesini engeller).
+    jobFileUrl: (_jobId, file) => `/sample/${file}`,
+  };
+}
