@@ -48,7 +48,7 @@ def test_flame_pkl_yok_ya_da_yarim(tmp_path):
 # ------------------------------------------------------------------ gömme önbelleği
 
 
-def _write_embedding(path: Path, source: str | None) -> None:
+def _write_embedding(path: Path, source: str | None, tag: str | None = "guncel") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     arrays = {
         "mp_indices": np.array([4], dtype=np.int64),
@@ -58,6 +58,8 @@ def _write_embedding(path: Path, source: str | None) -> None:
     }
     if source is not None:
         arrays["flame_source"] = np.array(source)
+    if tag is not None:
+        arrays["embedding_tag"] = np.array(embedding.embedding_tag() if tag == "guncel" else tag)
     np.savez(path, **arrays)
 
 
@@ -103,6 +105,23 @@ def test_etiketsiz_eski_gomme_generic_model_sayilir(emb_env):
     emb_env.state["source"] = "flame2023_Open.pkl"
     emb_env.load()
     assert emb_env.builds == ["flame2023_Open.pkl"]
+
+
+@pytest.mark.parametrize("tag", [None, "v1-eskiozet", "v2-baskaozet"])
+def test_eski_surum_ya_da_kalibrasyon_gomme_yeniden_uretilir(emb_env, tag):
+    """Etiketsiz (kalibrasyon öncesi), eski sürüm ya da farklı kalibrasyon özetli önbellek yeniden üretilir."""
+    _write_embedding(emb_env.npz, source="flame2023_Open.pkl", tag=tag)
+    emb_env.load()
+    assert emb_env.builds == ["flame2023_Open.pkl"]
+    emb_env.load()  # artık güncel etiket: önbellekten
+    assert emb_env.builds == ["flame2023_Open.pkl"]
+
+
+def test_gomme_etiketi_kalibrasyonla_degisir(monkeypatch):
+    before = embedding.embedding_tag()
+    monkeypatch.setattr(embedding, "CALIBRATED_TEMPLATE_TARGETS", {4: (0.0, 0.0, 0.1)})
+    assert embedding.embedding_tag() != before
+    assert embedding.embedding_tag().startswith(f"v{embedding.EMBEDDING_VERSION}-")
 
 
 # ------------------------------------------------------------------ pivot
@@ -180,3 +199,50 @@ def test_video_kameralari_video_i_adini_tasir(monkeypatch):
     monkeypatch.setattr(multiview_fit.landmarks, "detect", fake_detect)
     names = sorted(name for name, _, _ in multiview_fit.select_video_observations(frames))
     assert names == ["video_1", "video_2", "video_4"]  # önde en net kare 1; ±45 tek aday
+
+
+@needs_flame
+def test_hicbir_gorunum_oturmazsa_ortalama_flame_ve_on_kamera(monkeypatch):
+    """Yedek yol: ortalama FLAME + varsayılan ön kamera. Doku kameraları all_cameras'tan aldığı için o da dolu."""
+    pytest.importorskip("torch")
+    pytest.importorskip("cv2")
+    from app.pipeline.fitting import multiview_fit
+    from app.pipeline.io import LoadedImage
+
+    monkeypatch.setattr(multiview_fit.landmarks, "detect", lambda rgb: None)
+    gray = np.full((160, 120, 3), 128, dtype=np.uint8)
+    images = {
+        s: LoadedImage(rgb=gray, focal_35mm=None, original_size=(120, 160)) for s in ("front", "right45")
+    }
+    fit = multiview_fit.fit_multiview(images, observations={"front": None, "right45": None})
+    assert fit.vertices.shape == (FLAME_VERTEX_COUNT, 3)
+    assert [c["view"] for c in fit.cameras] == ["front"]
+    assert fit.estimated_views == ["front"]  # varsayılan kamera: doku buna güvenmemeli
+    assert list(fit.all_cameras) == ["front"]
+    assert set(fit.pivot) == {"nasion", "pronasale", "subnasale"}
+
+
+def test_none_gelen_alan_yeniden_aranmaz_hata_akisi_durdurmaz(monkeypatch):
+    """Orkestratör hata alan alanı None gönderir: yeniden aranmaz. Hiç verilmeyen alan aranır; arama
+    hata atarsa görünüm atlanır, oturtma çökmez."""
+    pytest.importorskip("torch")
+    pytest.importorskip("cv2")
+    from app.pipeline.fitting import multiview_fit
+    from app.pipeline.io import LoadedImage
+
+    searched: list[int] = []
+
+    def boom(rgb):
+        searched.append(int(rgb[0, 0, 0]))
+        raise RuntimeError("model yüklenemedi")
+
+    monkeypatch.setattr(multiview_fit.landmarks, "detect_with_fallback", boom)
+    images = {
+        s: LoadedImage(rgb=np.full((160, 120, 3), v, dtype=np.uint8), focal_35mm=None, original_size=(120, 160))
+        for s, v in (("front", 10), ("right45", 20))
+    }
+    if not HAS_FLAME:
+        pytest.skip("FLAME .pkl yok")
+    fit = multiview_fit.fit_multiview(images, observations={"front": None})
+    assert searched == [20]  # yalnız observations'ta olmayan right45 arandı
+    assert fit.vertices.shape == (FLAME_VERTEX_COUNT, 3)

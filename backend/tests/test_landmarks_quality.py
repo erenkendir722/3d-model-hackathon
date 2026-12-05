@@ -162,3 +162,88 @@ def test_profil_siluet_yaw_isareti():
     assert quality._estimate_profile_silhouette_yaw(_silhouette("left")) < -60.0
     assert quality._estimate_profile_silhouette_yaw(_silhouette(None)) is None
     assert quality._estimate_profile_silhouette_yaw(np.zeros((H, W), dtype=bool)) is None
+
+
+# ------------------------------------------------------------------ YOLO-pose profil yedeği
+
+
+class _Arr:
+    """torch tensörünün .cpu().numpy() zincirini taklit eder."""
+
+    def __init__(self, a):
+        self.a = np.asarray(a, dtype=np.float32)
+
+    def cpu(self):
+        return self
+
+    def numpy(self):
+        return self.a
+
+    def argmax(self):
+        return int(self.a.argmax())
+
+    def __getitem__(self, i):
+        return _Arr(self.a[i])
+
+    def __gt__(self, other):
+        return _Arr(self.a > other)
+
+    def sum(self):
+        return float(self.a.sum())
+
+    def __len__(self):
+        return len(self.a)
+
+
+class _Boxes:
+    def __init__(self):
+        self.conf = _Arr([0.95])
+        self.xyxy = _Arr([[40.0, 30.0, 170.0, 190.0]])
+
+    def __len__(self):
+        return 1
+
+
+def _fake_pose_model(nose_to_right: bool):
+    """18 nokta: burun kökü (0) ve menton (17) x=100'de; burun ucu (4) sağa ya da sola çıkık."""
+    from types import SimpleNamespace
+
+    kxy = np.tile(np.array([[100.0, 100.0]], dtype=np.float32), (18, 1))
+    kxy[:, 1] = np.linspace(50, 180, 18)
+    kxy[4, 0] = 130.0 if nose_to_right else 70.0
+    res = SimpleNamespace(keypoints=SimpleNamespace(xy=_Arr(kxy[None])), boxes=_Boxes())
+    return SimpleNamespace(predict=lambda *a, **k: [res])
+
+
+@pytest.mark.parametrize("nose_to_right, yaw_sign", [(True, 1.0), (False, -1.0)])
+def test_yolo_pose_yedegi_uzak_taraf_gecersiz(monkeypatch, nose_to_right, yaw_sign):
+    from app.pipeline import landmarks
+
+    model = _fake_pose_model(nose_to_right)
+    monkeypatch.setattr(landmarks, "_get_yolo_pose", lambda: model)
+    ob = landmarks.detect_pose_fallback(np.zeros((200, 200, 3), dtype=np.uint8))
+    assert ob is not None and ob.source == "yolo_pose"
+    assert np.sign(ob.yaw) == yaw_sign
+    near, far = (
+        (landmarks.POSE_PERSON_RIGHT_MP, landmarks.POSE_PERSON_LEFT_MP)
+        if yaw_sign > 0
+        else (landmarks.POSE_PERSON_LEFT_MP, landmarks.POSE_PERSON_RIGHT_MP)
+    )
+    assert ob.valid[list(near)].all() and not ob.valid[list(far)].any()
+    assert np.isnan(ob.landmarks_px[list(far)]).all()
+    # Orta hat noktaları (nasion, pronasale, subnasale, menton) her zaman geçerli
+    assert ob.valid[[168, 4, 2, 152]].all()
+    assert int(ob.valid.sum()) == len(landmarks.POSE_MP_INDICES) - len(far)
+
+
+def test_yolo_pose_gozlemi_kalitede_mediapipe_yerine_gecmez(monkeypatch):
+    """Profilde YOLO-pose gözlemi verilirse NaN noktalarla göz/alın denetimi yapılmaz; silüet yedeği çalışır."""
+    ob = _obs(yaw=80.0)
+    ob.source = "yolo_pose"
+    ob.landmarks_px[:] = np.nan
+    monkeypatch.setattr(quality, "_estimate_profile_silhouette_yaw", lambda person: 75.0)
+    full = np.ones((H, W), dtype=bool)
+    masks = Masks(person=full, hair=~full, face_skin=full)
+    rep = quality.evaluate(np.zeros((H, W, 3), dtype=np.uint8), slot="right90", observation=ob, masks=masks)
+    assert rep.yaw == 75.0  # silüet yedeğinden
+    assert "FACE_NOT_FOUND" not in _codes(rep.issues)

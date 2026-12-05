@@ -69,6 +69,18 @@ class FaceObservation:
     iris_diameter_px: float | None = None
     transform_matrix: np.ndarray | None = None  # (4, 4) float32, MediaPipe yüz->kamera matrisi
     source: str = "mediapipe"  # mediapipe | yolo_pose | silhouette
+    # (478,) bool: hangi noktalar gerçekten ölçüldü. None = hepsi (MediaPipe). YOLO-pose yalnız 18 nokta verir;
+    # geçersiz noktaların landmarks_px değeri NaN'dır, kullanan kod bu maskeyle süzmelidir.
+    valid: np.ndarray | None = None
+
+
+# YOLO-pose (assets/weights/best_pose.pt) 18 burun/yüz noktasının MediaPipe karşılıkları (ml/build_rhinoplasty_18kpt_pose.py)
+POSE_MP_INDICES: tuple[int, ...] = (168, 6, 197, 195, 4, 1, 2, 98, 327, 129, 358, 79, 309, 33, 263, 61, 291, 152)
+POSE_FALLBACK_YAW = 80.0  # YOLO-pose açı vermez; yalnız profilde kullanıldığı için yönü burun doğrultusundan alınır
+# YOLO-pose görünürlük öğrenmedi, kameradan uzak taraftaki noktaları da uydurur; profilde bunlar 10-14 mm şaşar.
+# Kişinin sağı / solu (kanat tabanı, kanat kavisi, burun deliği, göz dış köşesi, dudak köşesi)
+POSE_PERSON_RIGHT_MP: tuple[int, ...] = (98, 129, 79, 33, 61)
+POSE_PERSON_LEFT_MP: tuple[int, ...] = (327, 358, 309, 263, 291)
 
 
 @lru_cache(maxsize=1)
@@ -145,11 +157,79 @@ def classify_view(yaw: float, pitch: float = 0.0) -> PhotoSlot:
     return "left90" if yaw <= -68.0 else "left45"
 
 
+@lru_cache(maxsize=1)
+def _get_yolo_pose() -> Any | None:
+    """assets/weights/best_pose.pt varsa ve YOLO bileşenleri açıksa (AGPL) pose modelini yükler."""
+    settings = get_settings()
+    weights = settings.assets_dir / "weights" / "best_pose.pt"
+    if not settings.enable_classifiers or not weights.is_file():
+        return None
+    try:
+        from ultralytics import YOLO
+
+        return YOLO(str(weights))
+    except Exception:
+        log.exception("YOLO-pose yüklenemedi, profil yedeği kapalı")
+        return None
+
+
+def detect_pose_fallback(image_rgb: np.ndarray) -> FaceObservation | None:
+    """YOLO-pose ile 18 burun/yüz noktası (MediaPipe indeksleriyle). MediaPipe'ın yüz bulamadığı profiller için.
+
+    Dönen gözlemde yalnız POSE_MP_INDICES'in kameraya bakan taraftakiler geçerlidir (valid maskesi);
+    yaw, burun doğrultusundan ±80° atanır.
+    """
+    model = _get_yolo_pose()
+    if model is None or image_rgb is None or image_rgb.ndim != 3:
+        return None
+    with _LOCK:
+        res = model.predict(np.ascontiguousarray(image_rgb[:, :, ::-1]), imgsz=512, conf=0.25, verbose=False)[0]
+    if res.keypoints is None or len(res.boxes) == 0:
+        return None
+    best = int(res.boxes.conf.argmax())
+    kxy = res.keypoints.xy[best].cpu().numpy().astype(np.float32)  # (18, 2)
+    if kxy.shape != (len(POSE_MP_INDICES), 2) or not np.isfinite(kxy).all():
+        return None
+    # Burun ucu, burun kökü-menton hattının sağındaysa burun görüntüde sağa bakar: kamera kişinin sağında (yaw +)
+    side = float(kxy[4, 0] - 0.5 * (kxy[0, 0] + kxy[17, 0]))
+    landmarks_px = np.full((478, 2), np.nan, dtype=np.float32)
+    landmarks_px[list(POSE_MP_INDICES)] = kxy
+    valid = np.zeros(478, dtype=bool)
+    valid[list(POSE_MP_INDICES)] = True
+    # Uzak taraf görünmez: kamera kişinin sağındaysa sol taraf noktaları hedef olmaz (ve tersi)
+    hidden = list(POSE_PERSON_LEFT_MP if side >= 0 else POSE_PERSON_RIGHT_MP)
+    valid[hidden] = False
+    landmarks_px[hidden] = np.nan
+    x1, y1, x2, y2 = (float(c) for c in res.boxes.xyxy[best].cpu().numpy())
+    return FaceObservation(
+        landmarks_px=landmarks_px,
+        landmarks_3d=np.zeros((478, 3), dtype=np.float32),
+        yaw=POSE_FALLBACK_YAW if side >= 0 else -POSE_FALLBACK_YAW,
+        face_bbox=(x1, y1, x2, y2),
+        face_count=int((res.boxes.conf > 0.5).sum()) or 1,
+        source="yolo_pose",
+        valid=valid,
+    )
+
+
+def detect_with_fallback(image_rgb: np.ndarray) -> FaceObservation | None:
+    """Önce MediaPipe; yüz bulamazsa (çoğunlukla gerçek profil) YOLO-pose'un 18 noktası. Oturtma bunu kullanır."""
+    obs = detect(image_rgb)
+    if obs is not None:
+        return obs
+    try:
+        return detect_pose_fallback(image_rgb)
+    except Exception:
+        log.exception("YOLO-pose yedeği başarısız")
+        return None
+
+
 def warmup() -> None:
-    """Sunucu açılışında modeli belleğe alır ve küçük boş görüntüyle ısıtır."""
+    """Sunucu açılışında modelleri (MediaPipe + varsa YOLO-pose) belleğe alır ve küçük boş görüntüyle ısıtır."""
     dummy = np.zeros((128, 128, 3), dtype=np.uint8)
     try:
         detect(dummy)
+        detect_pose_fallback(dummy)
     except Exception:
         log.exception("landmarks ısınması başarısız")
 

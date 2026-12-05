@@ -242,6 +242,10 @@ def evaluate(
 ) -> QualityReport:
     """Fotoğrafı denetler; açı tahminini ve F2 uyarı/hata listesini döndürür."""
     obs = observation if observation is not None else detect(image_rgb)
+    # YOLO-pose yedeği (yalnız 18 nokta, diğerleri NaN) MediaPipe denetimlerine uygun değil: MediaPipe yüz
+    # bulamamış sayılır, profil silüet yedeğiyle denetlenir.
+    if obs is not None and obs.source != "mediapipe":
+        obs = None
     seg_masks = masks
 
     if obs is None:

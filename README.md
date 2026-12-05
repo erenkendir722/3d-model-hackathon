@@ -69,16 +69,17 @@ Ayrıntılar: [docs/architecture.md](docs/architecture.md) · API: [docs/api.md]
 | MediaPipe Image Segmenter (selfie multiclass) | kişi / saç / ten maskesi | Apache-2.0 | ✔ |
 | FLAME 2023 Open | kafa şablonu (5023 vertex, sabit topoloji) | CC-BY-4.0 (atıf) | ✔ |
 | FLAME doku uzayı / UV (`FLAME_texture`; kullanılırsa) | UV düzeni | CC BY-NC-SA 4.0 | ✖ |
-| MediaPipe→FLAME nokta gömmesi (hazır alınırsa) | nokta eşlemesi | kaynağına göre, doğrulanacak | ✖ (doğrulanana kadar) |
-| Ultralytics YOLO (sınıflandırma) | gözlük / alın kapalı uyarısı | AGPL-3.0 | ✖ (Enterprise lisansı gerekir) |
-| CelebA | sınıflandırıcı eğitim verisi | yalnız ticari olmayan araştırma | ✖ |
+| MediaPipe→FLAME nokta gömmesi (kendi ürettiğimiz; FEI + AxonData ile kalibre) | nokta eşlemesi | CC-BY-4.0 (FLAME türevi) + kalibrasyon verisi | ✖ |
+| Ultralytics YOLO26s-seg / YOLO26s-pose | ten, burun, gözlük maskesi; profilde burun noktaları | AGPL-3.0 | ✖ (Enterprise lisansı gerekir) |
+| CelebAMask-HQ · AFLW2000-3D · FEI · AxonData örnek seti | YOLO eğitim verisi, gömme kalibrasyonu | ticari olmayan araştırma · AxonData: CC BY-NC 4.0 | ✖ |
+| BIWI Kinect Head Pose (+ DirectMHP etiketleri) | yalnız geliştirmede yaw eşiği ölçümü | yalnız araştırma | ✖ |
 | PyTorch · NumPy · SciPy | optimizasyon, hesap | BSD-3-Clause | ✔ |
 | OpenCV · onnxruntime | görüntü işleme, çıkarım | Apache-2.0 · MIT | ✔ |
 | Open3D · trimesh · xatlas | görünürlük, GLB/OBJ, UV | MIT | ✔ |
 | FastAPI · Uvicorn · Pydantic | API | MIT · BSD-3-Clause · MIT | ✔ |
 | three.js · React · R3F · drei · Mantine · zustand · jsPDF · Vite | arayüz | MIT | ✔ |
 
-Sınıflandırıcılar `BURUN_ENABLE_CLASSIFIERS=false` ile kapatılabilir. Çekirdek akış onlara bağlı değildir. Ücretli ya da kapalı bir 3D üretim/rekonstrüksiyon API'si kullanılmaz.
+YOLO modelleri `BURUN_ENABLE_CLASSIFIERS=false` ile kapatılabilir; akış MediaPipe ile sürer. Ücretli ya da kapalı bir 3D üretim/rekonstrüksiyon API'si kullanılmaz.
 
 ## Kişisel veri
 

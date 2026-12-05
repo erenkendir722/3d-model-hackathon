@@ -22,7 +22,6 @@ from typing import Any
 
 import numpy as np
 
-from app.config import get_settings, resolve_device
 from app.pipeline import export, landmarks
 from app.pipeline.flame.embedding import (
     CONTOUR_MP_SET,
@@ -35,6 +34,10 @@ from app.pipeline.flame.model import load_flame_data, load_flame_model
 from app.pipeline.io import LoadedImage
 
 log = logging.getLogger(__name__)
+
+# Oturtma ve ince ayar BURUN_DEVICE'tan bağımsız CPU'da koşar: binlerce küçük işlem GPU'da çekirdek başlatma
+# maliyetine boğuluyor. RTX 4060'ta ölçüm (takım, 5 foto + video): oturtma CPU 2,4 sn / CUDA 5,1 sn.
+FITTING_DEVICE = "cpu"
 
 # İnsan kornea/iris yatay-dikey ortalama metrik çapı: 11.7 mm (0.0117 m)
 HUMAN_IRIS_DIAMETER_M = 0.0117
@@ -79,6 +82,8 @@ class FitResult:
     scale_factor: float = 1.0
     reproj_error_px: float = 0.0
     video_views_used: int = 0
+    # Kamerası yüz noktasıyla değil varsayımla (kanonik ±90°) kurulan görünümler: doku bunlara güvenmemeli
+    estimated_views: list[str] = field(default_factory=list)
 
 
 def _initial_focal_px(width: int, height: int, focal_35mm: float | None) -> float:
@@ -108,14 +113,18 @@ def _solve_view_pnp(
     """Tek görünüm için cv2.solvePnP ile başlangıç (rvec, tvec) ve görünürlük ağırlıklarını bulur."""
     import cv2
 
-    pts_2d = obs.landmarks_px[emb.mp_indices].astype(np.float64)
+    # YOLO-pose gözleminde yalnız 18 nokta geçerli (geri kalanı NaN): PnP ve ağırlıklar bu maskeyle süzülür
+    valid = obs.valid[emb.mp_indices] if obs.valid is not None else np.ones(len(emb.mp_indices), dtype=bool)
+    if int(valid.sum()) < 6:
+        return None
+    pts_2d = np.nan_to_num(obs.landmarks_px[emb.mp_indices].astype(np.float64))
     pts_3d = template_pts_3d.astype(np.float64)
     k_mat = _camera_matrix(focal, width, height)
 
-    # İlk PnP çözümü (tüm gömülü noktalarla)
+    # İlk PnP çözümü (tüm geçerli gömülü noktalarla)
     ok, rvec, tvec = cv2.solvePnP(
-        pts_3d,
-        pts_2d,
+        pts_3d[valid],
+        pts_2d[valid],
         k_mat,
         None,
         flags=cv2.SOLVEPNP_EPNP,
@@ -123,8 +132,8 @@ def _solve_view_pnp(
     if not ok:
         return None
     ok, rvec, tvec = cv2.solvePnP(
-        pts_3d,
-        pts_2d,
+        pts_3d[valid],
+        pts_2d[valid],
         k_mat,
         None,
         rvec=rvec,
@@ -146,10 +155,11 @@ def _solve_view_pnp(
     for i, mp_idx in enumerate(emb.mp_indices):
         if (int(mp_idx) in CONTOUR_MP_SET and ndotv[i] < 0.10) or ndotv[i] < -0.15:
             vis_w[i] = 0.0
+    vis_w[~valid] = 0.0
 
     # Görünür noktalarla PnP'yi bir kez daha cilala
     active = vis_w > 0.0
-    if int(active.sum()) >= 12:
+    if int(active.sum()) >= 8:
         ok2, rvec2, tvec2 = cv2.solvePnP(
             pts_3d[active],
             pts_2d[active],
@@ -274,7 +284,7 @@ def fit_multiview(
 
     from app.pipeline.fitting.losses import project_points_torch, weighted_huber_reprojection_loss
 
-    device_str = resolve_device(get_settings().device)
+    device_str = FITTING_DEVICE
     flame_data = load_flame_data()
     flame_model = load_flame_model(device=device_str)
     emb = load_mp_flame_embedding()
@@ -292,11 +302,18 @@ def fit_multiview(
         for k, ob in observations.items():
             if ob is not None:
                 obs_map[k] = ob
+    # Yalnız hiç aranmamış alanlar aranır: observations'ta anahtarı olan alan (değeri None olsa bile) zaten
+    # arandı ya da hata aldı (orkestratör sözleşmesi); yeniden aramak süreyi boşa harcar.
     for slot, img in images.items():
-        if slot not in obs_map:
-            det = landmarks.detect(img.rgb)
-            if det is not None:
-                obs_map[slot] = det
+        if slot in obs_map or (observations is not None and slot in observations):
+            continue
+        try:
+            det = landmarks.detect_with_fallback(img.rgb)
+        except Exception:
+            log.exception("yüz noktası araması başarısız, görünüm atlanıyor: %s", slot)
+            continue
+        if det is not None:
+            obs_map[slot] = det
 
     views: list[ViewData] = []
     for slot, img in images.items():
@@ -343,8 +360,14 @@ def fit_multiview(
             "width": fw,
             "height": fh,
         }
+        # all_cameras da dolu olmalı: doku kameraları buradan alır (yedek yolda yalnız ön kamera)
         return FitResult(
-            vertices=v_temp.copy(), faces=faces, cameras=[fallback_cam], pivot=flame_pivot(v_temp)
+            vertices=v_temp.copy(),
+            faces=faces,
+            cameras=[fallback_cam],
+            all_cameras={"front": fallback_cam},
+            pivot=flame_pivot(v_temp),
+            estimated_views=["front"],
         )
 
     device = torch.device(device_str)
@@ -363,20 +386,30 @@ def fit_multiview(
     ]
 
     targets_2d = [
-        torch.tensor(vd.obs.landmarks_px[emb.mp_indices], dtype=torch.float32, device=device) for vd in views
+        torch.tensor(np.nan_to_num(vd.obs.landmarks_px[emb.mp_indices]), dtype=torch.float32, device=device)
+        for vd in views
     ]
     weights_t = [torch.tensor(vd.vis_weights, dtype=torch.float32, device=device) for vd in views]
 
-    # Aşama 1: Kamera pozlarını (R, t) ortak şablonda oturt
+    # Döngüde değişmeyen tensörler bir kez kurulur (GPU'da her iterasyonda küçük kopya/çekirdek maliyeti olmasın).
+    # K = k_fixed + f · f_mask: odak türevlenebilir kalır, cx/cy sabit.
+    k_init = [
+        torch.tensor(_camera_matrix(vd.focal_init, vd.width, vd.height), dtype=torch.float32, device=device)
+        for vd in views
+    ]
+    f_mask = torch.tensor([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]], dtype=torch.float32, device=device)
+    k_fixed = [k * (1.0 - f_mask) for k in k_init]
+
+    # Aşama 1: Kamera pozlarını (R, t) ortak şablonda oturt (şablon sabit: noktaları bir kez hesaplanır)
+    with torch.no_grad():
+        v_tmpl, _ = flame_model()
+        pts3d_tmpl = emb.evaluate_torch(v_tmpl[0], faces_t)
     opt1 = torch.optim.Adam([*rvecs, *tvecs], lr=0.02)
     for _ in range(stage1_iters):
         opt1.zero_grad()
-        v_cur, _ = flame_model()
-        pts3d = emb.evaluate_torch(v_cur[0], faces_t)
         loss = torch.zeros((), dtype=torch.float32, device=device)
         for vi, vd in enumerate(views):
-            k_t = torch.tensor(_camera_matrix(vd.focal_init, vd.width, vd.height), dtype=torch.float32, device=device)
-            pred_px, _ = project_points_torch(pts3d, rvecs[vi], tvecs[vi], k_t)
+            pred_px, _ = project_points_torch(pts3d_tmpl, rvecs[vi], tvecs[vi], k_init[vi])
             loss = loss + weighted_huber_reprojection_loss(pred_px, targets_2d[vi], weights_t[vi], vd.bbox_diag_px)
         loss.backward()
         opt1.step()
@@ -411,15 +444,7 @@ def fit_multiview(
 
         for vi, vd in enumerate(views):
             f_cur = vd.focal_init * torch.exp(log_f_deltas[vi].clamp(-0.20, 0.20))[0]
-            cx, cy = vd.width * 0.5, vd.height * 0.5
-            z0, o1 = torch.zeros((), device=device), torch.ones((), device=device)
-            k_t = torch.stack(
-                [
-                    torch.stack([f_cur, z0, torch.tensor(cx, device=device)]),
-                    torch.stack([z0, f_cur, torch.tensor(cy, device=device)]),
-                    torch.stack([z0, z0, o1]),
-                ]
-            )
+            k_t = k_fixed[vi] + f_cur * f_mask
             pred_px, _ = project_points_torch(pts3d, rvecs[vi], tvecs[vi], k_t)
             reproj_total = reproj_total + weighted_huber_reprojection_loss(
                 pred_px, targets_2d[vi], weights_t[vi], vd.bbox_diag_px
@@ -484,9 +509,12 @@ def fit_multiview(
         verts_fit, flame_data.j_regressor, lms_idx, raw_cams
     )
 
-    # Profil fotoğraflarında MediaPipe yüz bulamadıysa (±90°), kanonik çerçevede profil kamerasını başlat
+    # Profilde yüz noktası yoksa (MediaPipe ve YOLO-pose bulamadı), kanonik çerçevede ±90° kamera varsay.
+    # Bu kamera tahminidir: estimated_views'e yazılır; ince ayar silüete ölçek + öteleme ile hizalar.
+    estimated_views: list[str] = []
     for p_slot, az_deg in (("right90", 90.0), ("left90", -90.0)):
         if p_slot in images and p_slot not in all_cams_canon:
+            estimated_views.append(p_slot)
             pim = images[p_slot]
             ph, pw = pim.rgb.shape[:2]
             pf = _initial_focal_px(pw, ph, pim.focal_35mm)
@@ -534,4 +562,5 @@ def fit_multiview(
         scale_factor=scale_val,
         reproj_error_px=mean_err,
         video_views_used=vid_used,
+        estimated_views=estimated_views,
     )

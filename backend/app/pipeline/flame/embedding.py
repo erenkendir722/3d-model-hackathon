@@ -20,6 +20,10 @@ log = logging.getLogger(__name__)
 
 # `flame_source` etiketi eklenmeden önce üretilen gömmeler bu dosyadan üretilmişti
 LEGACY_EMBEDDING_SOURCE = "generic_model.pkl"
+# Üretim yöntemi değişince artar. Önbellek etiketi sürüm + kalibrasyon özetidir (embedding_tag()); etiket
+# tutmayan (eski ya da etiketsiz) önbellek yeniden üretilir.
+# 2: burun ve göz noktaları gerçek yüzlerden kalibre edildi (CALIBRATED_TEMPLATE_TARGETS)
+EMBEDDING_VERSION = 2
 
 # fmt: off
 # Çok açılı oturtmada kullanılacak kararlı MediaPipe nokta alt kümesi (burun yoğun + göz + dudak + çene/kontur)
@@ -44,6 +48,52 @@ NOSE_MP_SET = {
 CONTOUR_MP_SET = {
     152, 377, 400, 378, 379, 365, 397, 288, 361, 454,
     148, 176, 149, 150, 136, 172, 58, 132, 234,
+}
+# fmt: on
+
+# Gerçek yüzlerden ölçülmüş şablon konumları (FLAME 2023 Open şablon çerçevesi, metre): MediaPipe'ın gerçek
+# fotoğraflarda koyduğu yer, sentetik çizimdeki TPS tahmininden burun sırtında ~7 mm sapıyordu (14 kişide ±1 mm).
+# Üreten: ml/calibrate_mp_embedding.py (89 kişi, ön + iki çapraz görünüm, 3 tur). Kişi verisi içermez: yalnız
+# kişiler arası medyan konumlar.
+# fmt: off
+CALIBRATED_TEMPLATE_TARGETS: dict[int, tuple[float, float, float]] = {
+    # Burun (orta hat x=0, çiftler aynaya göre simetrik)
+    9: (0.0, 0.03628, 0.04995),
+    168: (0.0, 0.02062, 0.05373),
+    6: (0.0, 0.01308, 0.0596),
+    197: (0.0, 0.0064, 0.0648),
+    195: (0.0, 0.00048, 0.06965),
+    5: (0.0, -0.00543, 0.07367),
+    4: (0.0, -0.01225, 0.07434),
+    1: (0.0, -0.01746, 0.06943),
+    19: (0.0, -0.0204, 0.05792),
+    94: (0.0, -0.02219, 0.05892),
+    2: (0.0, -0.02379, 0.059),
+    98: (-0.01393, -0.02306, 0.05084),
+    327: (0.01393, -0.02306, 0.05084),
+    129: (-0.01762, -0.01697, 0.04766),
+    358: (0.01762, -0.01697, 0.04766),
+    49: (-0.01638, -0.014, 0.05603),
+    279: (0.01638, -0.014, 0.05603),
+    79: (-0.00864, -0.0177, 0.05673),
+    309: (0.00864, -0.0177, 0.05673),
+    114: (-0.01239, 0.00485, 0.04983),
+    343: (0.01239, 0.00485, 0.04983),
+    122: (-0.00476, 0.01179, 0.05831),
+    351: (0.00476, 0.01179, 0.05831),
+    198: (-0.01259, -0.00646, 0.06031),
+    420: (0.01259, -0.00646, 0.06031),
+    # Göz köşeleri ve alt kapak (üst kapak noktaları kalibre edilmedi: ışın göz aralığından çukura düşüyor)
+    33: (-0.04267, 0.01903, 0.03008),
+    263: (0.04267, 0.01903, 0.03008),
+    133: (-0.01563, 0.0172, 0.03578),
+    362: (0.01563, 0.0172, 0.03578),
+    145: (-0.0295, 0.01445, 0.03683),
+    374: (0.0295, 0.01445, 0.03683),
+    153: (-0.02474, 0.01511, 0.03681),
+    380: (0.02474, 0.01511, 0.03681),
+    173: (-0.01708, 0.01927, 0.03513),
+    398: (0.01708, 0.01927, 0.03513),
 }
 # fmt: on
 
@@ -444,30 +494,16 @@ def _canonical_mp_points_from_flame_render() -> np.ndarray | None:
     return pts3d
 
 
-def _build_and_save_embedding(out_npz: Path) -> None:
+def project_targets_to_template_surface(targets: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """3D hedefleri (şablon çerçevesi, metre) şablonun dış deri üçgenlerine izdüşürür: (üçgen, barycentric)."""
     import trimesh.triangles as tri_ops
-    from scipy.interpolate import RBFInterpolator
     from scipy.spatial import cKDTree
 
     data = load_flame_data()
     v = data.v_template.astype(np.float64)
     faces = data.faces
     outer = _outer_skin_vertex_mask()
-
-    mp_canon = _canonical_mp_points_from_flame_render()
-    anchors = _find_extra_flame_anchors()
-    mp_idx_arr = np.array(FITTING_MP_INDICES, dtype=np.int64)
-
-    if mp_canon is not None:
-        anchor_keys = sorted(anchors.keys())
-        src_pts = mp_canon[anchor_keys]
-        dst_pts = np.stack([anchors[k] for k in anchor_keys], axis=0)
-        rbf = RBFInterpolator(src_pts, dst_pts, kernel="thin_plate_spline", smoothing=1e-5)
-        warped_targets = rbf(mp_canon[mp_idx_arr])
-    else:
-        anchor_keys = [k for k in FITTING_MP_INDICES if k in anchors]
-        mp_idx_arr = np.array(anchor_keys, dtype=np.int64)
-        warped_targets = np.stack([anchors[k] for k in anchor_keys], axis=0)
+    warped_targets = np.asarray(targets, dtype=np.float64).reshape(-1, 3)
 
     # Sadece dış yüz derisi üçgenlerine izdüşür (rtree gerektirmeden cKDTree + trimesh.triangles.closest_point)
     valid_face_mask = outer[faces].all(axis=1) & (v[faces, 2].mean(axis=1) > -0.04)
@@ -492,22 +528,70 @@ def _build_and_save_embedding(out_npz: Path) -> None:
     bary = tri_ops.points_to_barycentric(tri_vertices, closest_pts).astype(np.float32)
     bary = np.clip(bary, 0.0, 1.0)
     bary /= np.maximum(bary.sum(axis=1, keepdims=True), 1e-8)
+    return orig_face_indices, bary
 
+
+def embedding_from_targets(mp_indices: np.ndarray, targets: np.ndarray) -> LandmarkEmbedding:
+    """Şablon çerçevesindeki hedef noktalardan gömme kurar (kalibrasyon betiği için)."""
+    mp_arr = np.asarray(mp_indices, dtype=np.int64)
+    face_idx, bary = project_targets_to_template_surface(targets)
     weights = np.array(
-        [3.0 if idx in NOSE_MP_SET else (0.5 if idx in CONTOUR_MP_SET else 1.5) for idx in mp_idx_arr],
+        [3.0 if idx in NOSE_MP_SET else (0.5 if idx in CONTOUR_MP_SET else 1.5) for idx in mp_arr.tolist()],
         dtype=np.float32,
     )
+    return LandmarkEmbedding(mp_indices=mp_arr, face_indices=face_idx, bary_coords=bary, weights=weights)
 
+
+def embedding_tag() -> str:
+    """Önbellek etiketi: üretim sürümü + kalibre hedeflerin özeti (hedefler değişince önbellek tazelenir)."""
+    import hashlib
+
+    digest = hashlib.sha1(repr(sorted(CALIBRATED_TEMPLATE_TARGETS.items())).encode()).hexdigest()[:10]
+    return f"v{EMBEDDING_VERSION}-{digest}"
+
+
+def template_targets(calibrated: bool = True) -> tuple[np.ndarray, np.ndarray]:
+    """Gömülecek MediaPipe indeksleri ve şablon çerçevesindeki 3D hedefleri (metre).
+
+    Hedefler sentetik FLAME çiziminde MediaPipe'ın bulduğu noktaların anatomik çapalara TPS ile bükülmesidir.
+    `calibrated` ise CALIBRATED_TEMPLATE_TARGETS'taki noktalar gerçek yüzlerde ölçülen konumla değiştirilir.
+    """
+    from scipy.interpolate import RBFInterpolator
+
+    mp_canon = _canonical_mp_points_from_flame_render()
+    anchors = _find_extra_flame_anchors()
+    mp_idx_arr = np.array(FITTING_MP_INDICES, dtype=np.int64)
+    if mp_canon is not None:
+        anchor_keys = sorted(anchors.keys())
+        src_pts = mp_canon[anchor_keys]
+        dst_pts = np.stack([anchors[k] for k in anchor_keys], axis=0)
+        rbf = RBFInterpolator(src_pts, dst_pts, kernel="thin_plate_spline", smoothing=1e-5)
+        targets = rbf(mp_canon[mp_idx_arr])
+    else:
+        anchor_keys = [k for k in FITTING_MP_INDICES if k in anchors]
+        mp_idx_arr = np.array(anchor_keys, dtype=np.int64)
+        targets = np.stack([anchors[k] for k in anchor_keys], axis=0)
+    if calibrated:
+        for row, mp_i in enumerate(mp_idx_arr.tolist()):
+            if mp_i in CALIBRATED_TEMPLATE_TARGETS:
+                targets[row] = CALIBRATED_TEMPLATE_TARGETS[mp_i]
+    return mp_idx_arr, np.asarray(targets, dtype=np.float64)
+
+
+def _build_and_save_embedding(out_npz: Path) -> None:
+    mp_idx_arr, targets = template_targets()
+    emb = embedding_from_targets(mp_idx_arr, targets)
     out_npz.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
         out_npz,
-        mp_indices=mp_idx_arr,
-        face_indices=orig_face_indices,
-        bary_coords=bary,
-        weights=weights,
-        flame_source=np.array(data.source_name),
+        mp_indices=emb.mp_indices,
+        face_indices=emb.face_indices,
+        bary_coords=emb.bary_coords,
+        weights=emb.weights,
+        flame_source=np.array(load_flame_data().source_name),
+        embedding_tag=np.array(embedding_tag()),
     )
-    log.info("MediaPipe -> FLAME gömmesi üretildi (%d nokta): %s", len(mp_idx_arr), out_npz)
+    log.info("MediaPipe -> FLAME gömmesi üretildi (%d nokta): %s", len(emb.mp_indices), out_npz)
 
 
 @lru_cache(maxsize=1)
@@ -516,11 +600,12 @@ def load_mp_flame_embedding() -> LandmarkEmbedding:
     npz_path = get_settings().assets_dir / "precomputed" / "mp_to_flame_embedding.npz"
     need_build = not npz_path.is_file()
     if not need_build:
-        # Gömme şablon geometrisinden üretilir: FLAME kaynağı değiştiyse yeniden üret.
+        # Gömme şablon geometrisinden üretilir: FLAME kaynağı ya da üretim sürümü değiştiyse yeniden üret.
         # Etiketsiz eski dosyalar generic_model.pkl ile üretilmişti.
         with np.load(npz_path, allow_pickle=False) as d:
             built_from = str(d["flame_source"]) if "flame_source" in d else LEGACY_EMBEDDING_SOURCE
-        need_build = built_from != load_flame_data().source_name
+            tag = str(d["embedding_tag"]) if "embedding_tag" in d else ""
+        need_build = built_from != load_flame_data().source_name or tag != embedding_tag()
     if need_build:
         _build_and_save_embedding(npz_path)
     with np.load(npz_path, allow_pickle=False) as d:
