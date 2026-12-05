@@ -6,6 +6,7 @@ import { ApiError } from '../../api/errors';
 import type { Issue, PhotoSlot } from '../../api/types';
 import { tr } from '../../i18n/tr';
 import { useSessionStore } from '../../state/session';
+import { isVideoFile, moveEntry, planBulkAssignment, type BulkItem } from './bulkAssign';
 import { downscaleImage } from './downscale';
 
 export type MediaSlot = PhotoSlot | 'video';
@@ -38,7 +39,15 @@ interface UploadState {
   /** Üretim başarısız olduysa true; ayrıntı `generateIssues` içinde (boşsa genel bağlantı hatası). */
   generateFailed: boolean;
   generateIssues: Issue[];
+  /** Toplu bırakma: açılar tanınırken true. */
+  bulkChecking: boolean;
+  /** Toplu bırakmada yer kalmayan dosyaların adları. */
+  bulkLeftovers: string[];
   setFile: (slot: MediaSlot, file: File) => Promise<void>;
+  /** Toplu bırakma: video video alanına; fotoğraf tanınan açıya, tanınmazsa sıradaki boş alana (bulkAssign.ts). */
+  addFiles: (files: File[]) => Promise<void>;
+  /** Kartın "Taşı" menüsü: hedef doluysa yer değiştirir; taşınanlar yeni alana göre yeniden kontrol edilir. */
+  moveFile: (from: PhotoSlot, to: PhotoSlot) => Promise<void>;
   removeFile: (slot: MediaSlot) => void;
   /** Sağ ve sol çaprazı (ve profilleri) yer değiştirir; SWAPPED_SIDES önerisi. */
   swapSides: () => Promise<void>;
@@ -95,30 +104,80 @@ export const useUploadStore = create<UploadState>()((set, get) => {
     }
   };
 
+  /**
+   * Dosyayı alana koyar. `prepared.file`: önceden küçültülmüş dosya; `prepared.issues`: bu alan için
+   * bilinen kontrol sonucu (toplu bırakmada tanınan açı) — verilirse yeniden kontrol edilmez.
+   */
+  const place = async (slot: MediaSlot, original: File, prepared?: { file: File; issues?: Issue[] }) => {
+    revoke(get().slots[slot]);
+    const isVideo = slot === 'video';
+    const known = isVideo ? [] : prepared?.issues;
+    const entry: SlotEntry = {
+      original,
+      file: prepared?.file ?? original,
+      previewUrl: objectUrl(original),
+      status: isVideo ? 'ok' : known ? statusFromIssues(known) : 'checking',
+      issues: known ?? [],
+    };
+    set({ slots: { ...get().slots, [slot]: entry }, generateFailed: false, generateIssues: [] });
+    if (isVideo || known) return;
+
+    if (!prepared) patchIfCurrent(slot, original, { file: await downscaleImage(original) });
+    const current = get().slots[slot];
+    if (current && current.original === original) await validate(slot, current);
+  };
+
   return {
     slots: {},
     generating: false,
     startedAt: null,
     generateFailed: false,
     generateIssues: [],
+    bulkChecking: false,
+    bulkLeftovers: [],
 
-    setFile: async (slot, original) => {
-      revoke(get().slots[slot]);
-      const isVideo = slot === 'video';
-      const entry: SlotEntry = {
-        original,
-        file: original,
-        previewUrl: objectUrl(original),
-        status: isVideo ? 'ok' : 'checking',
-        issues: [],
-      };
-      set({ slots: { ...get().slots, [slot]: entry }, generateFailed: false, generateIssues: [] });
-      if (isVideo) return;
+    setFile: (slot, original) => place(slot, original),
 
-      const file = await downscaleImage(original);
-      patchIfCurrent(slot, original, { file });
-      const current = get().slots[slot];
-      if (current && current.original === original) await validate(slot, current);
+    addFiles: async (files) => {
+      if (files.length === 0 || get().generating || get().bulkChecking) return;
+      set({ bulkChecking: true, bulkLeftovers: [] });
+      try {
+        // Açı tahmini küçültülmüş dosyayla yapılır (gönderilecek dosya da bu); istek düşerse açı "tanınmadı" sayılır.
+        const prepared = await Promise.all(
+          files.map(async (original) => {
+            if (isVideoFile(original)) return { original, file: original, kind: 'video' as const, result: null };
+            const file = await downscaleImage(original);
+            const result = await api.validatePhoto(file).catch(() => null);
+            return { original, file, kind: 'photo' as const, result };
+          }),
+        );
+        const items: BulkItem<(typeof prepared)[number]>[] = prepared.map((p) => ({
+          item: p,
+          kind: p.kind,
+          detectedView: p.result?.detected_view ?? null,
+        }));
+        const occupied = new Set(Object.keys(get().slots) as MediaSlot[]);
+        const plan = planBulkAssignment(items, occupied);
+        set({ bulkLeftovers: plan.leftovers.map((p) => p.original.name) });
+        await Promise.all(
+          plan.assignments.map(({ slot, item, via }) =>
+            place(slot, item.original, { file: item.file, issues: via === 'detected' ? item.result?.issues : undefined }),
+          ),
+        );
+      } finally {
+        set({ bulkChecking: false });
+      }
+    },
+
+    moveFile: async (from, to) => {
+      const { slots } = get();
+      const next = moveEntry(slots, from, to);
+      if (next === slots) return;
+      // Açı kontrolü alana bağlı: taşınanları yeni alanlarına göre yeniden kontrol et.
+      const moved = [from, to].filter((slot) => next[slot]);
+      for (const slot of moved) next[slot] = { ...next[slot]!, status: 'checking', issues: [] };
+      set({ slots: next, generateFailed: false, generateIssues: [] });
+      await Promise.all(moved.map((slot) => validate(slot, get().slots[slot]!)));
     },
 
     removeFile: (slot) => {
@@ -185,7 +244,15 @@ export const useUploadStore = create<UploadState>()((set, get) => {
 
     clear: () => {
       Object.values(get().slots).forEach(revoke);
-      set({ slots: {}, generating: false, startedAt: null, generateFailed: false, generateIssues: [] });
+      set({
+        slots: {},
+        generating: false,
+        startedAt: null,
+        generateFailed: false,
+        generateIssues: [],
+        bulkChecking: false,
+        bulkLeftovers: [],
+      });
     },
   };
 });

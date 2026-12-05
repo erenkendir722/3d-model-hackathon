@@ -134,3 +134,64 @@ describe('yükleme durumu', () => {
     expect(useSessionStore.getState().screen).toBe('upload');
   });
 });
+
+describe('toplu bırakma', () => {
+  const video = () => new File([new Uint8Array([0])], 'cekim.MOV', { type: 'video/quicktime' });
+
+  it('açısı tanınan alanına, tanınmayan sıradaki boş alana, video video alanına', async () => {
+    const validate = vi.spyOn(mocked.api, 'validatePhoto');
+    await upload().addFiles([photo('IMG_1.jpg'), video(), photo('sol45.jpg'), photo('kisi_on_BLURRY.jpg'), photo('IMG_2.jpg')]);
+    const { slots, bulkChecking, bulkLeftovers } = upload();
+    expect(slots.front!.original.name).toBe('kisi_on_BLURRY.jpg');
+    expect(slots.left45!.original.name).toBe('sol45.jpg');
+    expect(slots.right45!.original.name).toBe('IMG_1.jpg');
+    expect(slots.right90!.original.name).toBe('IMG_2.jpg');
+    expect(slots.video!.original.name).toBe('cekim.MOV');
+    expect(slots.left90).toBeUndefined();
+    // Tanınan açıda ilk kontrolün sonucu kullanılır (uyarı korunur); sıraya düşenler alanıyla yeniden kontrol edilir.
+    expect(slots.front!.status).toBe('warning');
+    expect(slots.right45!.status).toBe('ok');
+    const slotted = validate.mock.calls.filter(([, slot]) => slot !== undefined).map(([file, slot]) => [file.name, slot]);
+    expect(slotted.sort()).toEqual([
+      ['IMG_1.jpg', 'right45'],
+      ['IMG_2.jpg', 'right90'],
+    ]);
+    expect(bulkChecking).toBe(false);
+    expect(bulkLeftovers).toEqual([]);
+  });
+
+  it('dolu alanlar korunur; yer kalmayan dosyalar adlarıyla bildirilir', async () => {
+    await upload().setFile('front', photo('eski_on.jpg'));
+    await upload().addFiles([photo('a.jpg'), photo('b.jpg'), photo('c.jpg'), photo('d.jpg'), photo('e.jpg')]);
+    const { slots, bulkLeftovers } = upload();
+    expect(slots.front!.original.name).toBe('eski_on.jpg');
+    expect([slots.right45, slots.left45, slots.right90, slots.left90].map((e) => e!.original.name)).toEqual([
+      'a.jpg',
+      'b.jpg',
+      'c.jpg',
+      'd.jpg',
+    ]);
+    expect(bulkLeftovers).toEqual(['e.jpg']);
+  });
+
+  it('açı tahmini isteği düşerse fotoğraf yine yerleşir ve alanıyla kontrol edilir', async () => {
+    vi.spyOn(mocked.api, 'validatePhoto').mockRejectedValueOnce(new Error('ağ yok'));
+    await upload().addFiles([photo('on.jpg')]);
+    expect(upload().slots.front!.status).toBe('ok');
+  });
+
+  it('"Taşı": boş alana taşır, dolu alanla yer değiştirir ve yeniden kontrol eder', async () => {
+    await upload().setFile('front', photo('a.jpg'));
+    await upload().setFile('right45', photo('ters_SWAPPED_SIDES.jpg'));
+    expect(upload().slots.right45!.status).toBe('error');
+
+    await upload().moveFile('right45', 'left45');
+    expect(upload().slots.right45).toBeUndefined();
+    expect(upload().slots.left45!.original.name).toBe('ters_SWAPPED_SIDES.jpg');
+    expect(upload().slots.left45!.status).toBe('ok'); // sol alanda uyarı yok
+
+    await upload().moveFile('front', 'left45');
+    expect(upload().slots.front!.original.name).toBe('ters_SWAPPED_SIDES.jpg');
+    expect(upload().slots.left45!.original.name).toBe('a.jpg');
+  });
+});
