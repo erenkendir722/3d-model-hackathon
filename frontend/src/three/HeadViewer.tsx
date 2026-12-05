@@ -29,7 +29,9 @@ import { findLandmarks, type Landmarks } from '../features/measure/landmarks';
 import {
   compareMeasurements,
   measure,
+  plausibleMeasurements,
   pointsOf,
+  restrictMeasurements,
   type MeasurementRow,
   type MeasurementSet,
 } from '../features/measure/measurements';
@@ -199,10 +201,11 @@ function HeadMesh({ url, shading, values, vertexMap, pivot, onDeformer, heatmap 
   const heat = useMemo(() => (heatmap ? safeHeatmap(model, deformer) : null), [heatmap, model, deformer]);
   const heatMaterial = useMemo(() => (heat ? createHeatmapMaterial() : null), [heat]);
   // Ölçüm noktaları yalnız ölçüm istenince, motor kurulunca bir kez bulunur (~10 ms); öncesi değerleri de bir kez.
+  // Öncesinde akla yatkın olmayan ölçüm (noktalar yanlış bulunmuş) panelde, çizimde ve satırlarda yer almaz.
   const measuring = onMeasured !== undefined;
   const landmarks = useMemo(() => (measuring ? safeLandmarks(model, deformer) : null), [measuring, model, deformer]);
   const before = useMemo(
-    () => (landmarks && deformer ? measure(landmarks, pointsOf(deformer.source)) : null),
+    () => (landmarks && deformer ? plausibleMeasurements(measure(landmarks, pointsOf(deformer.source))) : null),
     [landmarks, deformer],
   );
   useEffect(() => () => model?.geometry.dispose(), [model]);
@@ -219,7 +222,7 @@ function HeadMesh({ url, shading, values, vertexMap, pivot, onDeformer, heatmap 
     if (!onMeasured) return;
     try {
       if (landmarks && before && deformer) {
-        const after = measure(landmarks, pointsOf(deformer.source, deformer.displacement));
+        const after = restrictMeasurements(measure(landmarks, pointsOf(deformer.source, deformer.displacement)), before);
         onMeasured({ after, rows: compareMeasurements(before, after) });
       } else {
         onMeasured(null);

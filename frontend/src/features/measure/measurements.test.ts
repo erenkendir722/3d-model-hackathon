@@ -6,11 +6,15 @@ import { LANDMARK_IDS, findLandmarks, type LandmarkId } from './landmarks';
 import {
   MEASUREMENT_IDS,
   MEASUREMENTS,
+  PLAUSIBLE_RANGES,
   compareMeasurements,
   formatMeasurement,
   measure,
+  plausibleMeasurements,
   pointsOf,
+  restrictMeasurements,
   type MeasurementId,
+  type MeasurementSet,
 } from './measurements';
 
 function setup(options: SyntheticFaceOptions = {}) {
@@ -202,5 +206,60 @@ describe('ölçümler', () => {
     console.info(`noktalar ${findMs.toFixed(1)} ms, ölçüm ${measureMs.toFixed(3)} ms (${deformer.source.length / 3} vertex)`);
     expect(findMs).toBeLessThan(150);
     expect(measureMs).toBeLessThan(1);
+  });
+});
+
+describe('akla yatkınlık sınırları (öncesi)', () => {
+  /** Yalnız değeri olan ölçüm kümesi (çizim bu testlerde önemsiz). */
+  const setOf = (values: Partial<Record<MeasurementId, number>>): MeasurementSet =>
+    Object.fromEntries(Object.entries(values).map(([id, value]) => [id, { value, figure: null }]));
+  const valuesOf = (set: MeasurementSet) => Object.fromEntries(Object.entries(set).map(([id, m]) => [id, m?.value]));
+
+  it('sentetik yüzde 12 ölçümün hepsi akla yatkın', () => {
+    expect(Object.keys(plausibleMeasurements(flat.before)).sort()).toEqual([...MEASUREMENT_IDS].sort());
+  });
+
+  it('FLAME şablonunun değerleri sınırların içinde (yerel doğrulamadan; alın–burun eski glabellayla 167,9°)', () => {
+    const flame = setOf({
+      nasofrontal_angle: 167.9,
+      nasolabial_angle: 120.9,
+      tip_projection: 23.5,
+      goode_ratio: 0.6,
+      nose_length: 39,
+      hump_height: 1.9,
+      midline_deviation: 0.2,
+      alar_width: 33.7,
+      dorsum_width: 13,
+      tip_width: 8.2,
+      alar_base_width: 22.9,
+      columella_length: 19.7,
+    });
+    expect(Object.keys(plausibleMeasurements(flame))).toHaveLength(12);
+  });
+
+  it('yer tutucu kafanın olanaksız açıları ayıklanır (alın–burun 173,7°, burun–dudak 177,9°); ötekiler kalır', () => {
+    const placeholder = setOf({ nasofrontal_angle: 173.69, nasolabial_angle: 177.89, nose_length: 42.02, tip_projection: 24.9, goode_ratio: 0.59 });
+    expect(valuesOf(plausibleMeasurements(placeholder))).toEqual({ nose_length: 42.02, tip_projection: 24.9, goode_ratio: 0.59 });
+  });
+
+  it('Goode oranı, dayandığı ölçümlerden biri ayıklanınca o da çıkar', () => {
+    const odd = setOf({ tip_projection: 60, nose_length: 70, goode_ratio: 0.86 });
+    expect(valuesOf(plausibleMeasurements(odd))).toEqual({ nose_length: 70 });
+  });
+
+  it('sayı olmayan değer ayıklanır; sınırların kendisi kabul edilir', () => {
+    const [low, high] = PLAUSIBLE_RANGES.nasofrontal_angle;
+    expect(Object.keys(plausibleMeasurements(setOf({ nasofrontal_angle: Number.NaN })))).toEqual([]);
+    expect(plausibleMeasurements(setOf({ nasofrontal_angle: low })).nasofrontal_angle?.value).toBe(low);
+    expect(plausibleMeasurements(setOf({ nasofrontal_angle: high })).nasofrontal_angle?.value).toBe(high);
+  });
+
+  it('sonrası sınırlanmaz, yalnız öncesinde ölçülebilenlerle kısıtlanır; ayıklanan satır "ölçülemedi" (null)', () => {
+    const before = plausibleMeasurements(setOf({ nasofrontal_angle: 168, nasolabial_angle: 177.9, nose_length: 40 }));
+    const after = restrictMeasurements(setOf({ nasofrontal_angle: 171, nasolabial_angle: 170, nose_length: 44 }), before);
+    expect(valuesOf(after)).toEqual({ nasofrontal_angle: 171, nose_length: 44 }); // 171° araçla gelen gerçek değişim
+    const rows = compareMeasurements(before, after);
+    expect(rows.find((r) => r.id === 'nasolabial_angle')).toMatchObject({ before: null, after: null, delta: null });
+    expect(rows.find((r) => r.id === 'nasofrontal_angle')?.delta).toBeCloseTo(3, 9);
   });
 });

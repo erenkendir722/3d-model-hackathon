@@ -54,6 +54,28 @@ export const MEASUREMENTS: Readonly<Record<MeasurementId, MeasurementDef>> = {
   columella_length: { unit: 'mm', view: 'bottom' },
 };
 
+/**
+ * Düzenlenmemiş modelde akla yatkın aralık (arayüz birimi). Dışındaki değer anatomik olarak olanaksızdır: noktalar
+ * yanlış bulunmuştur (ör. yer tutucu kafada alın–burun 173,7°, burun–dudak 177,9°). O ölçüm "bu modelde
+ * ölçülemedi" olur; yanlış bir sayı gösterilmez. Sınırlar bilerek geniş: gerçek yüzlerin uç değerlerini, sentetik
+ * yüzü ve FLAME şablonunu (alın–burun 157–168°, burun–dudak 121°) kapsar; yalnız olanaksızı ayıklar. Yalnız öncesine
+ * uygulanır: araçlar bir değeri sınırın dışına taşıyabilir, o gerçek bir değişimdir.
+ */
+export const PLAUSIBLE_RANGES: Readonly<Record<MeasurementId, readonly [number, number]>> = {
+  nasofrontal_angle: [100, 170],
+  nasolabial_angle: [60, 150],
+  tip_projection: [8, 45],
+  goode_ratio: [0.3, 0.9],
+  nose_length: [25, 75],
+  hump_height: [-6, 10],
+  midline_deviation: [0, 15],
+  alar_width: [20, 60],
+  dorsum_width: [5, 35],
+  tip_width: [4, 30],
+  alar_base_width: [15, 55],
+  columella_length: [3, 30],
+};
+
 /** Etiketin, bağlandığı noktaya göre ekrandaki yeri; 'right': sol kenarı noktanın hemen sağında. */
 export type LabelSide = 'above' | 'below' | 'center' | 'right';
 
@@ -304,6 +326,32 @@ export interface MeasurementRow {
   readonly after: number | null;
   /** Sonrası − öncesi; ikisinden biri yoksa null. */
   readonly delta: number | null;
+}
+
+/**
+ * Öncesinin akla yatkın ölçümleri (PLAUSIBLE_RANGES); ötekiler çıkarılır ve "ölçülemedi" görünür. Goode oranı,
+ * dayandığı uç çıkıklığı ile burun uzunluğu da akla yatkınsa kalır.
+ */
+export function plausibleMeasurements(set: MeasurementSet): MeasurementSet {
+  const out: Partial<Record<MeasurementId, Measurement>> = {};
+  for (const id of MEASUREMENT_IDS) {
+    const item = set[id];
+    if (!item || !Number.isFinite(item.value)) continue;
+    const [low, high] = PLAUSIBLE_RANGES[id];
+    if (item.value >= low && item.value <= high) out[id] = item;
+  }
+  if (out.goode_ratio && (!out.tip_projection || !out.nose_length)) delete out.goode_ratio;
+  return out;
+}
+
+/** Sonrasını, öncesinde ölçülebilen ölçümlerle sınırlar: öncesi ölçülemeyenin sonrası da gösterilmez ve çizilmez. */
+export function restrictMeasurements(set: MeasurementSet, to: MeasurementSet): MeasurementSet {
+  const out: Partial<Record<MeasurementId, Measurement>> = {};
+  for (const id of MEASUREMENT_IDS) {
+    const item = set[id];
+    if (item && to[id]) out[id] = item;
+  }
+  return out;
 }
 
 /** "Öncesi → Sonrası (Δ)" satırları, MEASUREMENT_IDS sırasıyla. */
