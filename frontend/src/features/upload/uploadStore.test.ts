@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '../../api/client';
 import { ApiError } from '../../api/errors';
+import type { JobStatus } from '../../api/types';
 import { useSessionStore } from '../../state/session';
-import { hasBlockingErrors, missingRequired, useUploadStore } from './uploadStore';
+import { hasBlockingErrors, MAX_GENERATE_MS, missingRequired, useUploadStore } from './uploadStore';
 
 // Gerçek ağ yerine hızlı sahte sunucu (gecikme yok, üretim 50 ms).
 const mocked = vi.hoisted(() => ({ api: null as unknown as Api }));
@@ -14,6 +15,16 @@ vi.mock('../../api/client', async () => {
 
 const upload = () => useUploadStore.getState();
 const photo = (name: string) => new File([new Uint8Array([1, 2, 3])], name, { type: 'image/jpeg' });
+const running = (job_id: string): JobStatus => ({
+  job_id,
+  status: 'running',
+  stage: 'fitting',
+  progress: 0.5,
+  elapsed_s: 0,
+  timings: {},
+  warnings: [],
+  error: null,
+});
 
 async function fillRequired() {
   await upload().setFile('front', photo('on.jpg'));
@@ -132,5 +143,112 @@ describe('yükleme durumu', () => {
     await upload().generate();
     expect(upload().generateIssues[0].code).toBe('FACE_NOT_FOUND');
     expect(useSessionStore.getState().screen).toBe('upload');
+  });
+
+  it('üretim üst süre sınırında bitmezse yoklama bırakılır, zaman aşımı gösterilir', async () => {
+    await fillRequired();
+    vi.useFakeTimers();
+    try {
+      const getJob = vi.spyOn(mocked.api, 'getJob').mockImplementation(async (jobId) => running(jobId));
+      const done = upload().generate();
+      await vi.advanceTimersByTimeAsync(MAX_GENERATE_MS - 1_000);
+      expect(upload().generating).toBe(true);
+      await vi.advanceTimersByTimeAsync(2_000);
+      await done;
+      expect(upload().generating).toBe(false);
+      expect(upload().generateFailed).toBe(true);
+      expect(upload().generateTimedOut).toBe(true);
+      expect(useSessionStore.getState().screen).toBe('upload');
+
+      const calls = getJob.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(getJob.mock.calls.length).toBe(calls); // yoklama gerçekten durdu
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cevap vermeyen yoklama isteği de süre dolunca kesilir', async () => {
+    await fillRequired();
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(mocked.api, 'getJob').mockImplementation(() => new Promise<JobStatus>(() => {}));
+      const done = upload().generate();
+      await vi.advanceTimersByTimeAsync(MAX_GENERATE_MS);
+      await done;
+      expect(upload().generateTimedOut).toBe(true);
+      expect(upload().generating).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('yeni üretim önceki zaman aşımı bayrağını temizler', async () => {
+    useUploadStore.setState({ generateFailed: true, generateTimedOut: true });
+    await fillRequired();
+    await upload().generate();
+    expect(upload().generateTimedOut).toBe(false);
+    expect(useSessionStore.getState().screen).toBe('editor');
+  });
+});
+
+describe('toplu bırakma', () => {
+  const video = () => new File([new Uint8Array([0])], 'cekim.MOV', { type: 'video/quicktime' });
+
+  it('açısı tanınan alanına, tanınmayan sıradaki boş alana, video video alanına', async () => {
+    const validate = vi.spyOn(mocked.api, 'validatePhoto');
+    await upload().addFiles([photo('IMG_1.jpg'), video(), photo('sol45.jpg'), photo('kisi_on_BLURRY.jpg'), photo('IMG_2.jpg')]);
+    const { slots, bulkChecking, bulkLeftovers } = upload();
+    expect(slots.front!.original.name).toBe('kisi_on_BLURRY.jpg');
+    expect(slots.left45!.original.name).toBe('sol45.jpg');
+    expect(slots.right45!.original.name).toBe('IMG_1.jpg');
+    expect(slots.right90!.original.name).toBe('IMG_2.jpg');
+    expect(slots.video!.original.name).toBe('cekim.MOV');
+    expect(slots.left90).toBeUndefined();
+    // Tanınan açıda ilk kontrolün sonucu kullanılır (uyarı korunur); sıraya düşenler alanıyla yeniden kontrol edilir.
+    expect(slots.front!.status).toBe('warning');
+    expect(slots.right45!.status).toBe('ok');
+    const slotted = validate.mock.calls.filter(([, slot]) => slot !== undefined).map(([file, slot]) => [file.name, slot]);
+    expect(slotted.sort()).toEqual([
+      ['IMG_1.jpg', 'right45'],
+      ['IMG_2.jpg', 'right90'],
+    ]);
+    expect(bulkChecking).toBe(false);
+    expect(bulkLeftovers).toEqual([]);
+  });
+
+  it('dolu alanlar korunur; yer kalmayan dosyalar adlarıyla bildirilir', async () => {
+    await upload().setFile('front', photo('eski_on.jpg'));
+    await upload().addFiles([photo('a.jpg'), photo('b.jpg'), photo('c.jpg'), photo('d.jpg'), photo('e.jpg')]);
+    const { slots, bulkLeftovers } = upload();
+    expect(slots.front!.original.name).toBe('eski_on.jpg');
+    expect([slots.right45, slots.left45, slots.right90, slots.left90].map((e) => e!.original.name)).toEqual([
+      'a.jpg',
+      'b.jpg',
+      'c.jpg',
+      'd.jpg',
+    ]);
+    expect(bulkLeftovers).toEqual(['e.jpg']);
+  });
+
+  it('açı tahmini isteği düşerse fotoğraf yine yerleşir ve alanıyla kontrol edilir', async () => {
+    vi.spyOn(mocked.api, 'validatePhoto').mockRejectedValueOnce(new Error('ağ yok'));
+    await upload().addFiles([photo('on.jpg')]);
+    expect(upload().slots.front!.status).toBe('ok');
+  });
+
+  it('"Taşı": boş alana taşır, dolu alanla yer değiştirir ve yeniden kontrol eder', async () => {
+    await upload().setFile('front', photo('a.jpg'));
+    await upload().setFile('right45', photo('ters_SWAPPED_SIDES.jpg'));
+    expect(upload().slots.right45!.status).toBe('error');
+
+    await upload().moveFile('right45', 'left45');
+    expect(upload().slots.right45).toBeUndefined();
+    expect(upload().slots.left45!.original.name).toBe('ters_SWAPPED_SIDES.jpg');
+    expect(upload().slots.left45!.status).toBe('ok'); // sol alanda uyarı yok
+
+    await upload().moveFile('front', 'left45');
+    expect(upload().slots.front!.original.name).toBe('ters_SWAPPED_SIDES.jpg');
+    expect(upload().slots.left45!.original.name).toBe('a.jpg');
   });
 });

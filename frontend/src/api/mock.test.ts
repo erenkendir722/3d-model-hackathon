@@ -28,6 +28,15 @@ describe('sahte sunucu', () => {
     expect(onLeft.issues).toEqual([]);
   });
 
+  it('validate: slot yoksa açı dosya adından tahmin edilir (toplu bırakma)', async () => {
+    const { api } = clockApi();
+    expect((await api.validatePhoto(photo('kisi1_on.jpg'))).detected_view).toBe('front');
+    expect((await api.validatePhoto(photo('IMG_sag45.jpg'))).detected_view).toBe('right45');
+    expect((await api.validatePhoto(photo('left90.png'))).detected_view).toBe('left90');
+    const unknown = await api.validatePhoto(photo('IMG_0042.jpg'));
+    expect(unknown).toMatchObject({ detected_view: null, yaw: null });
+  });
+
   it('validate: fotoğraf olmayan dosyada UNSUPPORTED_FILE', async () => {
     const { api } = clockApi();
     const res = await api.validatePhoto(photo('not.txt', 'text/plain'));

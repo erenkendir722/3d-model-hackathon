@@ -41,6 +41,11 @@ export interface Api {
   deleteJob(jobId: string): Promise<void>;
   /** İndirme adresi; dosya yoksa (sahte sunucu) null. */
   jobFileUrl(jobId: string, file: JobFile): string | null;
+  /**
+   * Dosyayı Blob olarak indirir (dışa aktarma). Adres yerine Blob kullanılır: tarayıcı başka kökenden
+   * (Colab tüneli) gelen dosyada `download` adını yok sayar, Blob ile ad her zaman kisiN_… olur.
+   */
+  fetchJobFile(jobId: string, file: JobFile): Promise<Blob>;
 }
 
 async function send(path: string, init?: RequestInit): Promise<Response> {
@@ -86,6 +91,8 @@ const httpApi: Api = {
   },
 
   jobFileUrl: (jobId, file) => `${API_BASE}${jobPath(jobId)}/${file}`,
+
+  fetchJobFile: async (jobId, file) => (await send(`${jobPath(jobId)}/${file}`)).blob(),
 };
 
 export const api: Api = USE_MOCK_API ? createMockApi() : httpApi;

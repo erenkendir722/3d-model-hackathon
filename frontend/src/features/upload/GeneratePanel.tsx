@@ -3,7 +3,7 @@ import { Alert, Button, Card, Group, Progress, Stack, Text } from '@mantine/core
 import { tr } from '../../i18n/tr';
 import { useSessionStore } from '../../state/session';
 import { issueText } from './issueText';
-import { hasBlockingErrors, isChecking, missingRequired, useUploadStore } from './uploadStore';
+import { hasBlockingErrors, isChecking, MAX_GENERATE_MS, missingRequired, useUploadStore } from './uploadStore';
 
 /** "Oluştur"dan bu yana geçen süre (sn), 10 Hz güncellenir. */
 function useElapsedSeconds(startedAt: number | null, active: boolean): number {
@@ -22,6 +22,7 @@ export function GeneratePanel() {
   const startedAt = useUploadStore((s) => s.startedAt);
   const generateFailed = useUploadStore((s) => s.generateFailed);
   const generateIssues = useUploadStore((s) => s.generateIssues);
+  const generateTimedOut = useUploadStore((s) => s.generateTimedOut);
   const generate = useUploadStore((s) => s.generate);
   const job = useSessionStore((s) => s.job);
   const elapsed = useElapsedSeconds(startedAt, generating);
@@ -70,7 +71,9 @@ export function GeneratePanel() {
 
         {generateFailed && (
           <Alert color="red">
-            {generateIssues.length > 0 ? (
+            {generateTimedOut ? (
+              <Text size="sm">{tr.upload.generateTimeout(MAX_GENERATE_MS / 1000)}</Text>
+            ) : generateIssues.length > 0 ? (
               generateIssues.map((issue) => (
                 <Text key={issue.code} size="sm">
                   {issueText(issue)}

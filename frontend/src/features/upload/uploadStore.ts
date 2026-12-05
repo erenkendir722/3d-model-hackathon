@@ -6,6 +6,7 @@ import { ApiError } from '../../api/errors';
 import type { Issue, PhotoSlot } from '../../api/types';
 import { tr } from '../../i18n/tr';
 import { useSessionStore } from '../../state/session';
+import { isVideoFile, moveEntry, planBulkAssignment, type BulkItem } from './bulkAssign';
 import { downscaleImage } from './downscale';
 
 export type MediaSlot = PhotoSlot | 'video';
@@ -19,6 +20,24 @@ export const PHOTO_SLOTS: readonly PhotoSlot[] = [...REQUIRED_SLOTS, ...OPTIONAL
 export const POLL_MS = 250;
 /** Art arda bu kadar yoklama hatasından sonra (≈10 sn) vazgeçilir. */
 const MAX_POLL_FAILURES = 40;
+/**
+ * "Oluştur"dan bu yana üst süre sınırı (hız bütçesi ≤30 sn, sınır 60 sn; üstüne pay). Aşılırsa yoklama bırakılır.
+ * Asılı kalan istek de bu anda kesilir (fetch'in kendi zaman aşımı yok).
+ */
+export const MAX_GENERATE_MS = 90_000;
+
+class GenerateTimeout extends Error {}
+
+/** `promise`, `deadline` anına (Date.now, ms) kadar bitmezse GenerateTimeout ile reddedilir. */
+function beforeDeadline<T>(promise: Promise<T>, deadline: number): Promise<T> {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return Promise.reject(new GenerateTimeout());
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new GenerateTimeout()), remaining);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 
 export interface SlotEntry {
   /** Kullanıcının seçtiği dosya (önizleme bundan). */
@@ -38,7 +57,17 @@ interface UploadState {
   /** Üretim başarısız olduysa true; ayrıntı `generateIssues` içinde (boşsa genel bağlantı hatası). */
   generateFailed: boolean;
   generateIssues: Issue[];
+  /** Üretim MAX_GENERATE_MS içinde bitmedi; yoklama bırakıldı (`generateFailed` da true). */
+  generateTimedOut: boolean;
+  /** Toplu bırakma: açılar tanınırken true. */
+  bulkChecking: boolean;
+  /** Toplu bırakmada yer kalmayan dosyaların adları. */
+  bulkLeftovers: string[];
   setFile: (slot: MediaSlot, file: File) => Promise<void>;
+  /** Toplu bırakma: video video alanına; fotoğraf tanınan açıya, tanınmazsa sıradaki boş alana (bulkAssign.ts). */
+  addFiles: (files: File[]) => Promise<void>;
+  /** Kartın "Taşı" menüsü: hedef doluysa yer değiştirir; taşınanlar yeni alana göre yeniden kontrol edilir. */
+  moveFile: (from: PhotoSlot, to: PhotoSlot) => Promise<void>;
   removeFile: (slot: MediaSlot) => void;
   /** Sağ ve sol çaprazı (ve profilleri) yer değiştirir; SWAPPED_SIDES önerisi. */
   swapSides: () => Promise<void>;
@@ -95,36 +124,87 @@ export const useUploadStore = create<UploadState>()((set, get) => {
     }
   };
 
+  /**
+   * Dosyayı alana koyar. `prepared.file`: önceden küçültülmüş dosya; `prepared.issues`: bu alan için
+   * bilinen kontrol sonucu (toplu bırakmada tanınan açı) — verilirse yeniden kontrol edilmez.
+   */
+  const place = async (slot: MediaSlot, original: File, prepared?: { file: File; issues?: Issue[] }) => {
+    revoke(get().slots[slot]);
+    const isVideo = slot === 'video';
+    const known = isVideo ? [] : prepared?.issues;
+    const entry: SlotEntry = {
+      original,
+      file: prepared?.file ?? original,
+      previewUrl: objectUrl(original),
+      status: isVideo ? 'ok' : known ? statusFromIssues(known) : 'checking',
+      issues: known ?? [],
+    };
+    set({ slots: { ...get().slots, [slot]: entry }, generateFailed: false, generateIssues: [], generateTimedOut: false });
+    if (isVideo || known) return;
+
+    if (!prepared) patchIfCurrent(slot, original, { file: await downscaleImage(original) });
+    const current = get().slots[slot];
+    if (current && current.original === original) await validate(slot, current);
+  };
+
   return {
     slots: {},
     generating: false,
     startedAt: null,
     generateFailed: false,
     generateIssues: [],
+    generateTimedOut: false,
+    bulkChecking: false,
+    bulkLeftovers: [],
 
-    setFile: async (slot, original) => {
-      revoke(get().slots[slot]);
-      const isVideo = slot === 'video';
-      const entry: SlotEntry = {
-        original,
-        file: original,
-        previewUrl: objectUrl(original),
-        status: isVideo ? 'ok' : 'checking',
-        issues: [],
-      };
-      set({ slots: { ...get().slots, [slot]: entry }, generateFailed: false, generateIssues: [] });
-      if (isVideo) return;
+    setFile: (slot, original) => place(slot, original),
 
-      const file = await downscaleImage(original);
-      patchIfCurrent(slot, original, { file });
-      const current = get().slots[slot];
-      if (current && current.original === original) await validate(slot, current);
+    addFiles: async (files) => {
+      if (files.length === 0 || get().generating || get().bulkChecking) return;
+      set({ bulkChecking: true, bulkLeftovers: [] });
+      try {
+        // Açı tahmini küçültülmüş dosyayla yapılır (gönderilecek dosya da bu); istek düşerse açı "tanınmadı" sayılır.
+        const prepared = await Promise.all(
+          files.map(async (original) => {
+            if (isVideoFile(original)) return { original, file: original, kind: 'video' as const, result: null };
+            const file = await downscaleImage(original);
+            const result = await api.validatePhoto(file).catch(() => null);
+            return { original, file, kind: 'photo' as const, result };
+          }),
+        );
+        const items: BulkItem<(typeof prepared)[number]>[] = prepared.map((p) => ({
+          item: p,
+          kind: p.kind,
+          detectedView: p.result?.detected_view ?? null,
+        }));
+        const occupied = new Set(Object.keys(get().slots) as MediaSlot[]);
+        const plan = planBulkAssignment(items, occupied);
+        set({ bulkLeftovers: plan.leftovers.map((p) => p.original.name) });
+        await Promise.all(
+          plan.assignments.map(({ slot, item, via }) =>
+            place(slot, item.original, { file: item.file, issues: via === 'detected' ? item.result?.issues : undefined }),
+          ),
+        );
+      } finally {
+        set({ bulkChecking: false });
+      }
+    },
+
+    moveFile: async (from, to) => {
+      const { slots } = get();
+      const next = moveEntry(slots, from, to);
+      if (next === slots) return;
+      // Açı kontrolü alana bağlı: taşınanları yeni alanlarına göre yeniden kontrol et.
+      const moved = [from, to].filter((slot) => next[slot]);
+      for (const slot of moved) next[slot] = { ...next[slot]!, status: 'checking', issues: [] };
+      set({ slots: next, generateFailed: false, generateIssues: [], generateTimedOut: false });
+      await Promise.all(moved.map((slot) => validate(slot, get().slots[slot]!)));
     },
 
     removeFile: (slot) => {
       const { [slot]: removed, ...rest } = get().slots;
       revoke(removed);
-      set({ slots: rest, generateFailed: false, generateIssues: [] });
+      set({ slots: rest, generateFailed: false, generateIssues: [], generateTimedOut: false });
     },
 
     swapSides: async () => {
@@ -142,27 +222,31 @@ export const useUploadStore = create<UploadState>()((set, get) => {
       const { slots, generating } = get();
       if (generating) return;
       if (missingRequired(slots).length > 0) {
-        set({ generateFailed: true, generateIssues: [missingPhotoIssue()] });
+        set({ generateFailed: true, generateIssues: [missingPhotoIssue()], generateTimedOut: false });
         return;
       }
       if (!force && hasBlockingErrors(slots)) return;
 
       const startedAt = Date.now();
-      set({ generating: true, startedAt, generateFailed: false, generateIssues: [] });
+      set({ generating: true, startedAt, generateFailed: false, generateIssues: [], generateTimedOut: false });
       const session = useSessionStore.getState;
+      const deadline = startedAt + MAX_GENERATE_MS;
       try {
         const photos: Partial<Record<PhotoSlot, File>> = {};
         for (const slot of PHOTO_SLOTS) {
           const entry = slots[slot];
           if (entry) photos[slot] = entry.file;
         }
-        const { job_id } = await api.reconstruct({ photos, video: slots.video?.file ?? null });
+        const { job_id } = await beforeDeadline(
+          api.reconstruct({ photos, video: slots.video?.file ?? null }),
+          deadline,
+        );
         session().startJob(job_id, startedAt);
 
         let failures = 0;
         while (session().jobId === job_id) {
           try {
-            const job = await api.getJob(job_id);
+            const job = await beforeDeadline(api.getJob(job_id), deadline);
             failures = 0;
             session().updateJob(job);
             if (job.status === 'done') break;
@@ -171,13 +255,18 @@ export const useUploadStore = create<UploadState>()((set, get) => {
               break;
             }
           } catch (error) {
+            if (error instanceof GenerateTimeout) throw error;
             failures += 1;
             if (failures >= MAX_POLL_FAILURES) throw error;
           }
           await sleep(POLL_MS);
         }
       } catch (error) {
-        set({ generateFailed: true, generateIssues: error instanceof ApiError ? error.issues : [] });
+        if (error instanceof GenerateTimeout) {
+          set({ generateFailed: true, generateIssues: [], generateTimedOut: true });
+        } else {
+          set({ generateFailed: true, generateIssues: error instanceof ApiError ? error.issues : [] });
+        }
       } finally {
         set({ generating: false });
       }
@@ -185,7 +274,16 @@ export const useUploadStore = create<UploadState>()((set, get) => {
 
     clear: () => {
       Object.values(get().slots).forEach(revoke);
-      set({ slots: {}, generating: false, startedAt: null, generateFailed: false, generateIssues: [] });
+      set({
+        slots: {},
+        generating: false,
+        startedAt: null,
+        generateFailed: false,
+        generateIssues: [],
+        generateTimedOut: false,
+        bulkChecking: false,
+        bulkLeftovers: [],
+      });
     },
   };
 });

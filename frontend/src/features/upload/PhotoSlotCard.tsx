@@ -1,18 +1,13 @@
 import { useState, type MouseEvent } from 'react';
-import { Alert, Badge, Box, Button, Card, Center, Group, Image, Loader, Stack, Text } from '@mantine/core';
+import { Alert, Badge, Box, Button, Card, Center, Group, Image, Loader, Menu, Stack, Text } from '@mantine/core';
 import { Dropzone } from '@mantine/dropzone';
+import type { PhotoSlot } from '../../api/types';
 import { tr } from '../../i18n/tr';
+import { isVideoFile } from './bulkAssign';
+import { MEDIA_ACCEPT } from './fileTypes';
 import { issueText } from './issueText';
-import { useUploadStore, type MediaSlot, type SlotEntry } from './uploadStore';
+import { PHOTO_SLOTS, useUploadStore, type MediaSlot, type SlotEntry } from './uploadStore';
 
-const PHOTO_ACCEPT = {
-  'image/jpeg': ['.jpg', '.jpeg'],
-  'image/png': ['.png'],
-  'image/webp': ['.webp'],
-  'image/heic': ['.heic'],
-  'image/heif': ['.heif'],
-};
-const VIDEO_ACCEPT = { 'video/mp4': ['.mp4'], 'video/quicktime': ['.mov'] };
 const PREVIEW_HEIGHT = 190;
 
 const slotLabel = (slot: MediaSlot) => (slot === 'video' ? tr.upload.video : tr.upload.slots[slot]);
@@ -117,12 +112,54 @@ function SlotStatusView({ entry }: { entry: SlotEntry }) {
   );
 }
 
+/** Fotoğrafı başka bir alana taşır; hedef doluysa iki fotoğraf yer değiştirir. */
+function MoveMenu({ slot, disabled }: { slot: PhotoSlot; disabled: boolean }) {
+  const moveFile = useUploadStore((s) => s.moveFile);
+  const slots = useUploadStore((s) => s.slots);
+  return (
+    <Menu position="bottom-start" shadow="md" disabled={disabled}>
+      <Menu.Target>
+        <Button variant="subtle" color="gray" size="xs" disabled={disabled}>
+          {tr.upload.move} ▾
+        </Button>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Label>{tr.upload.moveTo}</Menu.Label>
+        {PHOTO_SLOTS.filter((target) => target !== slot).map((target) => (
+          <Menu.Item
+            key={target}
+            onClick={() => void moveFile(slot, target)}
+            rightSection={
+              slots[target] ? (
+                <Text size="xs" c="dimmed">
+                  {tr.upload.moveSwap}
+                </Text>
+              ) : null
+            }
+          >
+            {tr.upload.slots[target]}
+          </Menu.Item>
+        ))}
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
+
 export function PhotoSlotCard({ slot, required }: { slot: MediaSlot; required: boolean }) {
   const entry = useUploadStore((s) => s.slots[slot]);
   const setFile = useUploadStore((s) => s.setFile);
+  const addFiles = useUploadStore((s) => s.addFiles);
   const removeFile = useUploadStore((s) => s.removeFile);
   const generating = useUploadStore((s) => s.generating);
   const [rejected, setRejected] = useState(false);
+
+  /** Tek ve türü uyan dosya bu alana; birden çok dosya ya da yanlış tür (fotoğraf ↔ video) toplu bırakmaya. */
+  const onDropAny = (files: File[], rejections: readonly unknown[]) => {
+    setRejected(rejections.length > 0);
+    if (files.length === 0) return;
+    if (files.length === 1 && isVideoFile(files[0]) === (slot === 'video')) void setFile(slot, files[0]);
+    else void addFiles(files);
+  };
 
   const borderColor =
     entry?.status === 'error' ? 'var(--mantine-color-red-6)' : entry?.status === 'warning' ? 'var(--mantine-color-yellow-6)' : undefined;
@@ -139,15 +176,11 @@ export function PhotoSlotCard({ slot, required }: { slot: MediaSlot; required: b
       </Group>
 
       <Dropzone
-        accept={slot === 'video' ? VIDEO_ACCEPT : PHOTO_ACCEPT}
-        multiple={false}
-        maxFiles={1}
+        accept={MEDIA_ACCEPT}
+        multiple
         disabled={generating}
-        onDrop={(files) => {
-          setRejected(false);
-          if (files[0]) void setFile(slot, files[0]);
-        }}
-        onReject={() => setRejected(true)}
+        onDrop={() => {}}
+        onDropAny={onDropAny}
         p={entry ? 0 : 'xs'}
         style={{ cursor: generating ? 'not-allowed' : 'pointer' }}
       >
@@ -162,9 +195,12 @@ export function PhotoSlotCard({ slot, required }: { slot: MediaSlot; required: b
         )}
         {entry && <SlotStatusView entry={entry} />}
         {entry && (
-          <Button variant="subtle" color="gray" size="xs" disabled={generating} onClick={() => removeFile(slot)}>
-            {tr.upload.remove}
-          </Button>
+          <Group gap="xs" grow>
+            {slot !== 'video' && <MoveMenu slot={slot} disabled={generating} />}
+            <Button variant="subtle" color="gray" size="xs" disabled={generating} onClick={() => removeFile(slot)}>
+              {tr.upload.remove}
+            </Button>
+          </Group>
         )}
       </Stack>
     </Card>

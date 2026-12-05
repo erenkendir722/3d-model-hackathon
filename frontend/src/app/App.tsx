@@ -1,9 +1,10 @@
 import { useEffect, useState, type ComponentType } from 'react';
-import { AppShell, Badge, Box, Group, SegmentedControl, Text, Title, Tooltip } from '@mantine/core';
+import { AppShell, Badge, Box, Button, Drawer, Group, Notification, SegmentedControl, Text, Title, Tooltip } from '@mantine/core';
 import { api, USE_MOCK_API } from '../api/client';
 import type { HealthResponse } from '../api/types';
 import { CompareScreen } from '../features/compare/CompareScreen';
 import { EditorScreen } from '../features/editor/EditorScreen';
+import { ExportPanel } from '../features/export/ExportPanel';
 import { UploadScreen } from '../features/upload/UploadScreen';
 import { tr } from '../i18n/tr';
 import { isModelReady, useSessionStore, type Screen } from '../state/session';
@@ -57,6 +58,60 @@ function ScreenNav() {
   );
 }
 
+/** Başlıktaki "Dışa aktar" düğmesi (F12): yalnız model hazırken görünür, paneli sağdan açar. */
+function ExportButton() {
+  const ready = useSessionStore(isModelReady);
+  const [opened, setOpened] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  return (
+    <>
+      {ready && (
+        <Button size="xs" onClick={() => setOpened(true)}>
+          {tr.export.title}
+        </Button>
+      )}
+      <Drawer
+        opened={opened && ready}
+        onClose={() => setOpened(false)}
+        closeOnEscape={!confirming}
+        position="right"
+        title={tr.export.title}
+      >
+        <ExportPanel onDeleted={() => setOpened(false)} onConfirmChange={setConfirming} />
+      </Drawer>
+    </>
+  );
+}
+
+const NOTICE_MS = 8000;
+
+/** Kısa bilgi mesajı (örn. "Verilerimi sil" sonrası); birkaç saniye sonra kendiliğinden kapanır. */
+function NoticeToast() {
+  const notice = useSessionStore((s) => s.notice);
+  const dismiss = useSessionStore((s) => s.dismissNotice);
+  useEffect(() => {
+    if (!notice) return;
+    const id = window.setTimeout(dismiss, NOTICE_MS);
+    return () => window.clearTimeout(id);
+  }, [notice, dismiss]);
+  if (!notice) return null;
+  return (
+    <Notification
+      color="green"
+      withBorder
+      role="status"
+      onClose={dismiss}
+      pos="fixed"
+      bottom={20}
+      right={20}
+      maw={420}
+      style={{ zIndex: 500 }}
+    >
+      {notice}
+    </Notification>
+  );
+}
+
 const SCREENS: Record<Screen, ComponentType> = {
   upload: UploadScreen,
   editor: EditorScreen,
@@ -76,6 +131,7 @@ export function App() {
           </Title>
           <ScreenNav />
           <Group gap="md" wrap="nowrap">
+            <ExportButton />
             <HealthBadge />
             <LiveClock />
           </Group>
@@ -88,6 +144,7 @@ export function App() {
         >
           <ScreenView />
         </Box>
+        <NoticeToast />
       </AppShell.Main>
     </AppShell>
   );

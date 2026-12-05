@@ -1,0 +1,9 @@
+/*
+ * Döndürme kilidi: iki görüntüleyici hep aynı açıda kalsın (kamera senkronu gelene kadar).
+ * R3F Canvas kendi sarmalayıcısına satır içi "pointer-events: auto" yazar; o yüzden alt öğeler de
+ * !important ile kapatılır. Kaldırma: Anıl'ın kamera senkronu gelince (CompareScreen.tsx'teki TODO).
+ */
+.rotationLocked,
+.rotationLocked * {
+  pointer-events: none !important;
+}

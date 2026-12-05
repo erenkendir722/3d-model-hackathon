@@ -1,11 +1,249 @@
-import { Paper, Title } from '@mantine/core';
+// Karşılaştırma ekranı (F8 yan yana, F9 perde). Sahip: Arda. Görüntüleyici (HeadViewer) Anıl'ın.
+// İki görüntüleyici iki kipte de aynı sırada kalır: kip değişince yalnız yerleşim değişir, WebGL bağlamları
+// yeniden kurulmaz ve model yeniden yüklenmez.
+import { useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
+import { Alert, Badge, Box, Button, Flex, Group, Paper, SegmentedControl, Stack, Text } from '@mantine/core';
+import { api } from '../../api/client';
 import { tr } from '../../i18n/tr';
+import { useSessionStore } from '../../state/session';
+import { HeadViewer } from '../../three/HeadViewer';
+import type { Vec3 } from '../../three/cameraPresets';
+import { pivotCenter, type ShadingMode } from '../../three/headModel';
+import { useJobMetadata } from '../editor/useJobMetadata';
+import classes from './CompareScreen.module.css';
+import { CURTAIN_START, curtainClipPath, positionFromKey, positionFromPointer, type CompareMode } from './curtain';
 
-// Karşılaştırma ekranı (F8/F9). Görev 4'te: yan yana + perde, senkron kamera, ÖNCESİ/SONRASI etiketleri.
-export function CompareScreen() {
+const LABEL_OFFSET = 12;
+
+function SideLabel({ children, side }: { children: string; side: 'left' | 'right' }) {
   return (
-    <Paper withBorder p="md">
-      <Title order={4}>{tr.compare.sideBySide}</Title>
+    <Badge
+      size="lg"
+      color="dark"
+      variant="filled"
+      pos="absolute"
+      top={LABEL_OFFSET}
+      style={{ [side]: LABEL_OFFSET, zIndex: 3, pointerEvents: 'none' }}
+    >
+      {children}
+    </Badge>
+  );
+}
+
+interface ViewerPaneProps {
+  url: string | null;
+  target: Vec3;
+  shading: ShadingMode;
+  /** Yan yana kipte panelin kendi etiketi; perde kipinde etiketler sahnenin üstünde durur. */
+  label: string | null;
+  style: CSSProperties;
+  onError: () => void;
+}
+
+function ViewerPane({ url, target, shading, label, style, onError }: ViewerPaneProps) {
+  return (
+    // Paper'ın zemini opak: perdede üstteki (SONRASI) katmanın boş yerlerinden alttaki model görünmez.
+    // Konum yalnız style'dan gelir (yan yana: relative + flex, perde: absolute): Mantine'in pos prop'u style'ı ezer.
+    <Paper withBorder style={{ overflow: 'hidden', minWidth: 0, minHeight: 0, ...style }}>
+      {/*
+        TODO(Anıl): iki görüntüleyici için kamera senkronu (ortak kamera / onCameraChange) gelince
+        rotationLocked (pointer-events: none) kaldırılır ve iki taraf birlikte döner. O zamana kadar
+        döndürme kapalı: iki taraf hep aynı açıda (ön görünüm) kalır.
+      */}
+      <Box pos="absolute" inset={0} className={classes.rotationLocked}>
+        <HeadViewer url={url} shading={shading} target={target} onError={onError} />
+      </Box>
+      {label && <SideLabel side="left">{label}</SideLabel>}
     </Paper>
+  );
+}
+
+interface CurtainHandleProps {
+  position: number;
+  onChange: (position: number) => void;
+  stageRef: RefObject<HTMLDivElement | null>;
+}
+
+/** Sürüklenebilir dikey çizgi: fare, dokunma ve kalem (pointer events), ok tuşları. */
+function CurtainHandle({ position, onChange, stageRef }: CurtainHandleProps) {
+  const dragging = useRef(false);
+
+  const moveTo = (clientX: number) => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    if (rect) onChange(positionFromPointer(clientX, rect.left, rect.width));
+  };
+
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.currentTarget.focus();
+    dragging.current = true;
+    moveTo(event.clientX);
+  };
+
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (dragging.current) moveTo(event.clientX);
+  };
+
+  const stopDragging = (event: PointerEvent<HTMLDivElement>) => {
+    dragging.current = false;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const next = positionFromKey(position, event.key, event.shiftKey);
+    if (next === null) return;
+    event.preventDefault();
+    onChange(next);
+  };
+
+  return (
+    <Box
+      role="slider"
+      tabIndex={0}
+      className="mantine-focus-auto"
+      aria-label={tr.compare.curtainHandle}
+      aria-orientation="horizontal"
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(position)}
+      aria-valuetext={tr.compare.curtainValue(position)}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={stopDragging}
+      onPointerCancel={stopDragging}
+      onKeyDown={onKeyDown}
+      pos="absolute"
+      top={0}
+      bottom={0}
+      style={{
+        left: `${position}%`,
+        width: 40,
+        transform: 'translateX(-50%)',
+        cursor: 'ew-resize',
+        touchAction: 'none',
+        zIndex: 2,
+        display: 'flex',
+        justifyContent: 'center',
+        alignItems: 'center',
+        borderRadius: 'var(--mantine-radius-sm)',
+      }}
+    >
+      <Box h="100%" w={3} bg="white" style={{ boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.35)' }} />
+      <Box
+        pos="absolute"
+        w={32}
+        h={32}
+        bg="white"
+        style={{
+          borderRadius: '50%',
+          boxShadow: '0 1px 4px rgba(0, 0, 0, 0.4)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Text size="sm" fw={700} c="dark" style={{ lineHeight: 1, userSelect: 'none' }} aria-hidden>
+          ‹ ›
+        </Text>
+      </Box>
+    </Box>
+  );
+}
+
+export function CompareScreen() {
+  useJobMetadata();
+  const jobId = useSessionStore((s) => s.jobId);
+  const metadata = useSessionStore((s) => s.metadata);
+
+  const [mode, setMode] = useState<CompareMode>('sideBySide');
+  const [shading, setShading] = useState<ShadingMode>('texture');
+  const [position, setPosition] = useState(CURTAIN_START);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
+  const stageRef = useRef<HTMLDivElement>(null);
+
+  const url = jobId ? api.jobFileUrl(jobId, 'model.glb') : null;
+  // TODO(Anıl): deformasyon motoru gelince SONRASI düzenlenmiş geometriyi gösterecek; şimdilik orijinal model.
+  const afterUrl = url;
+  // pivotCenter her çağrıda yeni dizi döndürür: metadata değişmedikçe aynı hedef kalsın (kamera sıfırlanmasın).
+  const target = useMemo(() => pivotCenter(metadata?.pivot), [metadata]);
+  const curtain = mode === 'curtain';
+  const layer: CSSProperties = { position: 'absolute', inset: 0 };
+  const sideBySide: CSSProperties = { position: 'relative', flex: 1 };
+
+  const retry = () => {
+    setLoadFailed(false);
+    setReloadKey((key) => key + 1);
+  };
+
+  return (
+    <Stack h="100%" gap="sm">
+      <Group justify="space-between" wrap="wrap" gap="sm">
+        <SegmentedControl
+          aria-label={tr.compare.mode}
+          value={mode}
+          onChange={(value) => setMode(value === 'curtain' ? 'curtain' : 'sideBySide')}
+          data={[
+            { value: 'sideBySide', label: tr.compare.sideBySide },
+            { value: 'curtain', label: tr.compare.curtain },
+          ]}
+        />
+        <SegmentedControl
+          size="xs"
+          aria-label={tr.editor.shading}
+          value={shading}
+          onChange={(value) => setShading(value === 'clay' ? 'clay' : 'texture')}
+          data={[
+            { value: 'texture', label: tr.editor.textureMode },
+            { value: 'clay', label: tr.editor.clayMode },
+          ]}
+        />
+      </Group>
+
+      <Flex
+        ref={stageRef}
+        key={reloadKey}
+        pos="relative"
+        gap={curtain ? 0 : 'md'}
+        direction={{ base: 'column', sm: 'row' }}
+        style={{ flex: 1, minHeight: 360 }}
+      >
+        <ViewerPane
+          url={url}
+          target={target}
+          shading={shading}
+          label={curtain ? null : tr.common.before}
+          style={curtain ? layer : sideBySide}
+          onError={() => setLoadFailed(true)}
+        />
+        <ViewerPane
+          url={afterUrl}
+          target={target}
+          shading={shading}
+          label={curtain ? null : tr.common.after}
+          style={curtain ? { ...layer, clipPath: curtainClipPath(position) } : sideBySide}
+          onError={() => setLoadFailed(true)}
+        />
+        {curtain && <SideLabel side="left">{tr.common.before}</SideLabel>}
+        {curtain && <SideLabel side="right">{tr.common.after}</SideLabel>}
+        {curtain && <CurtainHandle position={position} onChange={setPosition} stageRef={stageRef} />}
+
+        {loadFailed && (
+          <Alert color="red" pos="absolute" top="40%" left="50%" style={{ transform: 'translate(-50%, -50%)', zIndex: 4 }}>
+            <Stack gap="xs" align="center">
+              <Text size="sm">{tr.viewer.loadFailed}</Text>
+              <Button size="xs" variant="light" color="red" onClick={retry}>
+                {tr.common.retry}
+              </Button>
+            </Stack>
+          </Alert>
+        )}
+      </Flex>
+
+      <Text size="xs" c="dimmed">
+        {curtain ? `${tr.compare.curtainHint} ${tr.compare.rotationLocked}` : tr.compare.rotationLocked}
+      </Text>
+    </Stack>
   );
 }

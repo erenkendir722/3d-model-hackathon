@@ -51,12 +51,30 @@ describe('oturum durumu', () => {
     expect(session().screen).toBe('upload');
   });
 
-  it('yeni iş araç değerlerini sıfırlar', () => {
+  it('yeni iş araç değerlerini ve değişiklik kaydını sıfırlar', () => {
     useEditorStore.getState().setValue('dorsal_hump', -2);
     useEditorStore.getState().commit();
+    useEditorStore.getState().reset();
+    expect(useEditorStore.getState().changeLog).toHaveLength(2);
     session().startJob('j2');
     expect(useEditorStore.getState().values.dorsal_hump).toBe(0);
     expect(useEditorStore.getState().past).toHaveLength(0);
+    expect(useEditorStore.getState().changeLog).toEqual([]);
+  });
+
+  it('kişi kodu yeni işte ve sıfırlamada korunur; bilgi mesajı temizlenir', () => {
+    expect(session().subject).toBe('kisi1');
+    session().setSubject('kisi2');
+    session().showNotice('x');
+    session().startJob('j1');
+    expect(session().subject).toBe('kisi2');
+    expect(session().notice).toBeNull();
+    session().clearSession();
+    session().showNotice('silindi');
+    expect(session().subject).toBe('kisi2');
+    expect(session().notice).toBe('silindi');
+    session().dismissNotice();
+    expect(session().notice).toBeNull();
   });
 
   it('üretim süresi "Oluştur" anından model hazır olana kadar ölçülür', () => {

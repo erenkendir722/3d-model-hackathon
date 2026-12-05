@@ -2,6 +2,8 @@
 // Uyarı denemesi: dosya adına bir uyarı kodu yazın (örn. "on_BLURRY.jpg"), validate o uyarıyı döndürür.
 // SWAPPED_SIDES yalnız sağ alanlarda döner (dosya "aslında sol" sayılır): "Yerlerini değiştir" ile
 // sol alana geçince uyarı kalkar.
+// Toplu bırakma (slot'suz kontrol): açı dosya adından tahmin edilir ("on.jpg", "x_sag45.jpg", "left90.png");
+// adda ipucu yoksa detected_view null döner ve fotoğraf sıradaki boş alana yerleşir.
 import { tr } from '../i18n/tr';
 import type { Api, JobMetadata } from './client';
 import { ApiError } from './errors';
@@ -38,6 +40,20 @@ const STAGE_SHARES: readonly (readonly [JobStage, number])[] = [
 ];
 
 const issue = (code: IssueCode): Issue => ({ code, severity: ISSUE_SEVERITY[code], message: tr.issues[code] });
+
+/** Dosya adındaki açı ipuçları (sözcük olarak). */
+const NAME_HINTS: readonly (readonly [PhotoSlot, readonly string[]])[] = [
+  ['front', ['front', 'on', 'onden']],
+  ['right45', ['right45', 'sag45', 'sagcapraz']],
+  ['left45', ['left45', 'sol45', 'solcapraz']],
+  ['right90', ['right90', 'sag90', 'sagprofil']],
+  ['left90', ['left90', 'sol90', 'solprofil']],
+];
+
+export function viewFromName(name: string): PhotoSlot | null {
+  const words = new Set(name.toLowerCase().replace(/\.[a-z0-9]+$/, '').split(/[^a-z0-9]+/));
+  return NAME_HINTS.find(([, hints]) => hints.some((hint) => words.has(hint)))?.[0] ?? null;
+}
 
 export interface MockOptions {
   /** Her isteğin yapay gecikmesi (ms). */
@@ -92,11 +108,11 @@ export function createMockApi({ latencyMs = 250, durationS = 8, now = Date.now }
       if (!file.type.startsWith('image/') && !/\.(heic|heif)$/i.test(file.name)) {
         return { detected_view: null, yaw: null, pitch: null, issues: [issue('UNSUPPORTED_FILE')] };
       }
-      const view = slot ?? 'front';
+      const view = slot ?? viewFromName(file.name);
       const issues = ISSUE_CODES.filter((code) => file.name.toUpperCase().includes(code))
-        .filter((code) => code !== 'SWAPPED_SIDES' || RIGHT_SLOTS.includes(view))
+        .filter((code) => code !== 'SWAPPED_SIDES' || (view !== null && RIGHT_SLOTS.includes(view)))
         .map(issue);
-      return { detected_view: view, yaw: SLOT_YAW[view], pitch: 0, issues };
+      return { detected_view: view, yaw: view === null ? null : SLOT_YAW[view], pitch: view === null ? null : 0, issues };
     },
 
     async reconstruct({ photos, video }) {
@@ -139,5 +155,10 @@ export function createMockApi({ latencyMs = 250, durationS = 8, now = Date.now }
 
     // Sahte modda dosya yok: görüntüleyici yer tutucu kafayı gösterir, indirme düğmeleri kapalı kalır.
     jobFileUrl: () => null,
+
+    async fetchJobFile(jobId, file) {
+      await wait();
+      throw new ApiError(404, `/api/jobs/${jobId}/${file}`);
+    },
   };
 }
