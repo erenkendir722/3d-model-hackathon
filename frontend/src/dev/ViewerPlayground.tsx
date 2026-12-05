@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react';
-import { Button, Group, Paper, SegmentedControl, Select, Slider, Stack, Text, Title } from '@mantine/core';
+import { Button, Group, Paper, SegmentedControl, Select, Slider, Stack, Switch, Text, Title } from '@mantine/core';
 import { Mesh, MeshStandardMaterial } from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { TOOL_IDS, TOOLS, formatToolValue, type ToolId } from '../config/tools';
 import { clampToolValue, type Deformer } from '../features/deform/deformer';
+import { HeatmapLegend } from '../features/heatmap/HeatmapLegend';
 import { tr } from '../i18n/tr';
 import { HeadViewer } from '../three/HeadViewer';
 import { referenceView } from '../three/cameraMotion';
@@ -31,13 +32,17 @@ const TOOL_GROUPS = LEVELS.map(({ title, level }) => ({
 
 const zero = (): ToolValues => Object.fromEntries(TOOL_IDS.map((id) => [id, 0])) as ToolValues;
 
-/** Ekran görüntüsü ve paylaşım için: ?view=right90&tip_projection=4&dorsal_hump=-2 */
-function fromQuery(): { values: ToolValues; view: ViewId } {
+/** Ekran görüntüsü ve paylaşım için: ?view=right90&tip_projection=4&dorsal_hump=-2&heatmap=1 */
+function fromQuery(): { values: ToolValues; view: ViewId; heatmap: boolean } {
   const params = new URLSearchParams(window.location.search);
   const values = Object.fromEntries(
     TOOL_IDS.map((id) => [id, clampToolValue(id, Number(params.get(id) ?? 0))]),
   ) as ToolValues;
-  return { values, view: VIEW_IDS.find((id) => id === params.get('view')) ?? 'front' };
+  return {
+    values,
+    view: VIEW_IDS.find((id) => id === params.get('view')) ?? 'front',
+    heatmap: params.get('heatmap') === '1',
+  };
 }
 
 /** Sentetik yüzü (kişisel veri yok) tarayıcıda GLB'ye çevirir; model gerçek yükleme yolundan geçer. */
@@ -65,13 +70,14 @@ function parseMetadata(text: string): Metadata {
  * Görüntüleyici ve deformasyon motoru için geliştirici sahnesi. Sahip: Anıl.
  * Açılışta sentetik yüz yüklenir. Yerel model için model.glb ile metadata.json birlikte seçilebilir;
  * dosyalar tarayıcıda blob: URL olarak açılır, hiçbir yere yüklenmez. metadata yoksa burun mesh'ten bulunur.
- * Görünüm düğmeleri F10'u, araç seçimi F7'yi, kaydırıcılar F6'yı dener.
+ * Görünüm düğmeleri F10'u, araç seçimi F7'yi, kaydırıcılar F6'yı, fark haritası anahtarı F16'yı dener.
  */
 export function ViewerPlayground() {
   const initial = useMemo(fromQuery, []);
   const [url, setUrl] = useState<string | null>(null);
   const [metadata, setMetadata] = useState<Metadata | null>(null);
   const [shading, setShading] = useState<ShadingMode>('texture');
+  const [heatmap, setHeatmap] = useState(initial.heatmap);
   const [values, setValues] = useState<ToolValues>(initial.values);
   const [deformer, setDeformer] = useState<Deformer | null>(null);
   const [view, goToView] = useViewRequest(initial.view);
@@ -134,8 +140,14 @@ export function ViewerPlayground() {
         vertexMap={metadata?.vertexMap}
         pivot={metadata?.pivot}
         onDeformer={onDeformer}
+        heatmap={heatmap}
         onError={(error) => console.error('GLB yüklenemedi', error)}
       />
+      {heatmap && (
+        <div style={{ position: 'absolute', left: 12, bottom: 12 }}>
+          <HeatmapLegend />
+        </div>
+      )}
       <Paper withBorder shadow="sm" p="xs" style={{ position: 'absolute', top: 12, left: 12 }}>
         <Stack gap="xs">
           <Group gap="sm">
@@ -147,6 +159,12 @@ export function ViewerPlayground() {
                 { value: 'texture', label: tr.editor.textureMode },
                 { value: 'clay', label: tr.editor.clayMode },
               ]}
+            />
+            <Switch
+              size="xs"
+              label={tr.compare.heatmap}
+              checked={heatmap}
+              onChange={(event) => setHeatmap(event.currentTarget.checked)}
             />
           </Group>
           <Group gap={4}>

@@ -14,8 +14,16 @@ import {
   type OrbitPose,
   type ViewRequest,
 } from './cameraMotion';
-import { createClayMaterial, createHeadMaterial, extractHeadModel, type HeadModel, type ShadingMode } from './headModel';
+import {
+  createClayMaterial,
+  createHeadMaterial,
+  createHeatmapMaterial,
+  extractHeadModel,
+  type HeadModel,
+  type ShadingMode,
+} from './headModel';
 import { createDeformer, type Deformer, type DeformerOptions, type ToolValueInput } from '../features/deform/deformer';
+import { createHeatmap, type Heatmap } from '../features/heatmap/heatmap';
 
 // Işık: three.js fiziksel birimlerinde önden bakan beyaz yüzeyin parlaklığı ≈ (yarımküre + anahtar) / π.
 // Toplam ≈ π tutulur: doku renkleri fotoğraftaki gibi kalır, gölgelenme burnun biçimini gösterir.
@@ -137,31 +145,49 @@ function safeDeformer(model: HeadModel | null, options: DeformerOptions): Deform
   }
 }
 
-interface HeadMeshProps extends Pick<HeadViewerProps, 'values' | 'vertexMap' | 'pivot' | 'onDeformer'> {
+/** Fark haritası kurulamazsa model doku/kil hâliyle görünür; görüntüleyici çökmez. */
+function safeHeatmap(model: HeadModel | null, deformer: Deformer | null): Heatmap | null {
+  if (!model) return null;
+  try {
+    return createHeatmap(model.geometry, deformer);
+  } catch (error) {
+    console.error('Fark haritası kurulamadı', error);
+    return null;
+  }
+}
+
+interface HeadMeshProps extends Pick<HeadViewerProps, 'values' | 'vertexMap' | 'pivot' | 'onDeformer' | 'heatmap'> {
   url: string;
   shading: ShadingMode;
 }
 
-function HeadMesh({ url, shading, values, vertexMap, pivot, onDeformer }: HeadMeshProps) {
+function HeadMesh({ url, shading, values, vertexMap, pivot, onDeformer, heatmap = false }: HeadMeshProps) {
   const gltf = useLoader(GLTFLoader, url);
   const model = useMemo(() => extractHeadModel(gltf.scene), [gltf]);
   const material = useMemo(() => (model ? createHeadMaterial(model, shading) : null), [model, shading]);
   // Motor model ya da metadata değişince bir kez kurulur (~10 ms); kaydırıcı yalnız apply'ı çağırır (<1 ms).
   const deformer = useMemo(() => safeDeformer(model, { vertexMap, pivot }), [model, vertexMap, pivot]);
+  // Fark haritası yalnız açıkken kurulur ve kendi geometrisini çizer; asıl geometri ve GLB renkleri değişmez.
+  const heat = useMemo(() => (heatmap ? safeHeatmap(model, deformer) : null), [heatmap, model, deformer]);
+  const heatMaterial = useMemo(() => (heat ? createHeatmapMaterial() : null), [heat]);
   useEffect(() => () => model?.geometry.dispose(), [model]);
   useEffect(() => () => material?.dispose(), [material]);
+  useEffect(() => () => heat?.dispose(), [heat]);
+  useEffect(() => () => heatMaterial?.dispose(), [heatMaterial]);
   useEffect(() => {
     try {
       deformer?.apply(values ?? NO_VALUES);
+      heat?.update();
     } catch (error) {
       console.error('Deformasyon uygulanamadı', error);
     }
-  }, [deformer, values]);
+  }, [deformer, values, heat]);
   useEffect(() => {
     onDeformer?.(deformer);
     return () => onDeformer?.(null);
   }, [deformer, onDeformer]);
   if (!model || !material) throw new Error('GLB dosyasında mesh bulunamadı');
+  if (heat && heatMaterial) return <mesh geometry={heat.geometry} material={heatMaterial} />;
   return <mesh geometry={model.geometry} material={material} />;
 }
 
@@ -229,10 +255,17 @@ export interface HeadViewerProps {
    * referans olmalı (store'dan ya da useCallback); her çizimde yeni dizi verilirse motor her seferinde yeniden kurulur.
    */
   onDeformer?: (deformer: Deformer | null) => void;
+  /**
+   * Fark haritası (F16): düzenlenmemiş modele göre her noktanın yer değiştirmesi, mm. Dışa kırmızı, içe mavi,
+   * ±5 mm'de doygun. Açıkken doku/kil yerine bu renkler görünür. Lejant: features/heatmap/HeatmapLegend.
+   * Karşılaştırmada "sonrası" görüntüleyicide anlamlıdır; "öncesi"nde her yer nötr görünür.
+   */
+  heatmap?: boolean;
 }
 
 /**
- * 3D kafa görüntüleyici (F5), görünüm geçişleri (F10, F7) ve burun deformasyonu (F6, features/deform). Sahip: Anıl.
+ * 3D kafa görüntüleyici (F5), görünüm geçişleri (F10, F7), burun deformasyonu (F6, features/deform) ve
+ * fark haritası (F16, features/heatmap). Sahip: Anıl.
  * Birim metre; görünümler cameraPresets.ts'de.
  * Fare: sol tuş döndür, tekerlek yakınlaştır, sağ tuş kaydır. Dokunma: tek parmak döndür, iki parmak yakınlaştır/kaydır.
  */
@@ -246,6 +279,7 @@ export function HeadViewer({
   vertexMap,
   pivot,
   onDeformer,
+  heatmap = false,
 }: HeadViewerProps) {
   const handleError = (error: unknown) => {
     // Önbellekteki başarısız sonuç silinir; aynı adres yeniden denenince baştan yüklenir.
@@ -276,6 +310,7 @@ export function HeadViewer({
               vertexMap={vertexMap}
               pivot={pivot}
               onDeformer={onDeformer}
+              heatmap={heatmap}
             />
           </Suspense>
         </ModelErrorBoundary>
