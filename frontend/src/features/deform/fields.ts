@@ -4,10 +4,13 @@
 // vertex'lerin hareket farkı aralarındaki uzaklığın ~%80'ini aşmaz; yüzey katlanmaz, basamak oluşmaz.
 // Araçlar birlikte kullanılınca eğimler toplanır: araç çiftleri uç değerlerde de katlanmaz (testli); daha çok
 // aracın aynı yerde toplandığı uç birleşimlerde son güvenlik ağı foldGuard.ts'tir.
-// Boyutlar ortalama buruna (45 mm) göre mm yazılır ve frame.scale ile kişinin burnuna ölçeklenir.
+// Boyutlar ortalama buruna (45 mm) göre mm yazılır ve frame.scale ile kişinin burnuna ölçeklenir. Kanat
+// araçlarının yanal pencereleri ise ölçülen kanat genişliğiyle ölçeklenir (alae.ts): kanat genişliği burun
+// uzunluğuyla orantılı değildir. Düşüş genişlikleri her zaman frame.scale'dedir (katlanma payı harekete bağlı).
 // Simetrik araçlar yalnız |x|'e bağlıdır; yanal yönler x'e göre tektir: sol ve sağ ayna görüntüsüdür.
 
 import { TOOLS, type ToolId } from '../../config/tools';
+import { REFERENCE_ALAR_HALF_WIDTH_M, type Alae } from './alae';
 import { band, softSign } from './falloff';
 import type { NoseCoords, NoseFrame } from './noseFrame';
 
@@ -90,9 +93,15 @@ function unionIndices(...lists: Uint32Array[]): Uint32Array {
   return Uint32Array.from(new Set(lists.flatMap((list) => Array.from(list)))).sort();
 }
 
-export function buildToolFields(coords: NoseCoords, frame: NoseFrame): ToolFields {
+/** `alae`: ölçülen kanatlar (measureAlae); null ise kanat pencereleri burun uzunluğuyla ölçeklenir. */
+export function buildToolFields(coords: NoseCoords, frame: NoseFrame, alae: Alae | null = null): ToolFields {
   const { count, x, sd, hd, sb, hb, dy, dz, r } = coords;
   const mm = (value: number) => value * MM * frame.scale;
+  /** Kanat araçlarının yanal konumları (17 mm = ortalama kanatta alare). */
+  const alarScale = alae ? alae.halfWidth / REFERENCE_ALAR_HALF_WIDTH_M : frame.scale;
+  const am = (value: number) => value * MM * alarScale;
+  /** Kanat lobülünün yüksekliği (subnasale'nin üstü): ölçülen alare, yoksa ortalama burundaki 5,5 mm. */
+  const alareDy = alae ? alae.dy : mm(5.5);
   const ax = (i: number) => Math.abs(x[i]);
   /** Güvenlik zarfı: burun merkezinden ~5,5 cm ötesi hiçbir araçta kıpırdamaz. */
   const envelope = (i: number) => band(r[i], 0, mm(45), mm(12));
@@ -127,7 +136,7 @@ export function buildToolFields(coords: NoseCoords, frame: NoseFrame): ToolField
 
   // Kanat tabanı genişliği: kanadın yüze birleştiği yer (subnasale hizası, ~15 mm yanda), her taraf değer/2.
   add('alar_base_width', linearField(count, 0.5, MM, (i, v) => {
-    const w = band(dy[i], -mm(2), mm(6), mm(6)) * band(ax(i), mm(11), mm(17), mm(8), mm(6)) * band(dz[i], -mm(10), mm(8), mm(6));
+    const w = band(dy[i], -mm(2), mm(6), mm(6)) * band(ax(i), am(11), am(17), mm(8), mm(6)) * band(dz[i], -mm(10), mm(8), mm(6));
     v[0] = w * envelope(i) * Math.sign(x[i]);
   }));
 
@@ -168,8 +177,12 @@ export function buildToolFields(coords: NoseCoords, frame: NoseFrame): ToolField
 
   // Kanat açıklığı: kanat lobülünün en dış kısmı dışa (+) ya da içe (−). Genişlik aracıdır: değer toplam
   // değişimdir, her kanat değer/2 (docs/conventions.md); kanatlar arası genişlik tam değer kadar değişir.
+  // Pencere alare'de ortalanır: alare (ve kanadın yan duvarı) tam değer/2 kadar gider.
   add('alar_flare', linearField(count, 0.5, MM, (i, v) => {
-    const w = band(dy[i], mm(2), mm(9), mm(5)) * band(ax(i), mm(11), mm(17), mm(8), mm(5)) * band(dz[i], -mm(4), mm(10), mm(6));
+    const w =
+      band(dy[i], alareDy - mm(3.5), alareDy + mm(3.5), mm(5)) *
+      band(ax(i), am(11), am(17), mm(8), mm(5)) *
+      band(dz[i], -mm(4), mm(10), mm(6));
     v[0] = w * envelope(i) * Math.sign(x[i]);
   }));
 

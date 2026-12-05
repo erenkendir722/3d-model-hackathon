@@ -87,6 +87,9 @@ function foldState({ face, position, base }: Setup): { worst: number; flipped: n
 
 // Kemer azaltmanın tam aralığını (−4 mm) sınamak için kemeri 4 mm'den yüksek bir burun.
 const HUMPY: SyntheticFaceOptions = { humpMm: 6 };
+/** Keskin kanatlı yüzler: kanat pencereleri ölçülen kanada göre kurulur (alae.ts). */
+const NARROW_ALAE: SyntheticFaceOptions = { humpMm: 3, alarHalfWidthMm: 14 };
+const WIDE_ALAE: SyntheticFaceOptions = { humpMm: 3, alarHalfWidthMm: 20 };
 
 describe('birim tamlığı: en büyük yer değiştirme = kaydırıcı değeri (±%1)', () => {
   const s = setup(HUMPY);
@@ -193,8 +196,8 @@ function mirrorOf(s: Setup, i: number): number {
 }
 
 describe('PDF §6.3 kuralları', () => {
-  it('simetrik araçlar iki tarafı eşit etkiler (ayna çiftleri)', () => {
-    const s = setup(HUMPY);
+  it.each([['kemerli', HUMPY], ['dar kanatlı', NARROW_ALAE], ['geniş kanatlı', WIDE_ALAE]] as const)('simetrik araçlar iki tarafı eşit etkiler (ayna çiftleri): %s', (_name, options) => {
+    const s = setup(options);
     const { nx } = s.face.grid;
     for (const id of SYMMETRIC_TOOLS) {
       for (const value of extremes(id)) {
@@ -311,7 +314,12 @@ describe('PDF §6.3 kuralları', () => {
 });
 
 describe('birlikte kullanım: katlanma yok', () => {
-  const faces: [string, SyntheticFaceOptions][] = [['düz', {}], ['kemerli', HUMPY]];
+  const faces: [string, SyntheticFaceOptions][] = [
+    ['düz', {}],
+    ['kemerli', HUMPY],
+    ['dar kanatlı', NARROW_ALAE],
+    ['geniş kanatlı', WIDE_ALAE],
+  ];
 
   it("Eren'in iki örneği: uç kalkıklığı −15 + uzunluk +5, kanat tabanı −4 + açıklık −2", () => {
     // Önce: 21-23 ve 21 üçgen ters dönüyordu. Kök nedenler fields.ts'te düzeltildi; koruma devreye girmez.

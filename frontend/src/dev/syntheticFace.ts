@@ -17,6 +17,12 @@ export interface SyntheticFaceOptions {
   deviationMm?: number;
   /** x = `seamXmm` sütununu çoğaltarak UV dikişi taklit eder (vertex_map ile birleşir). */
   seamXmm?: number | null;
+  /**
+   * Verilirse kanatlar orta hattan bu uzaklıkta (alare, mm) keskin, yana bakan bir duvarla biter: gerçek
+   * burundaki kanat-yanak oluğu gibi (motor kanadı ölçer, alae.ts). Verilmezse kanat yüze yumuşakça karışır
+   * ve ölçülemez (kanat pencereleri burun uzunluğuyla ölçeklenir).
+   */
+  alarHalfWidthMm?: number | null;
 }
 
 export interface SyntheticFace {
@@ -63,11 +69,26 @@ function halfWidth(y: number): number {
   return 6 + 9 * smooth01((NASION_Y - y) / (NASION_Y - TIP_Y + 6));
 }
 
-function noseZ(x: number, y: number, humpMm: number, deviationMm: number): number {
+/** Keskin kanadın yan duvarı: 4 mm'lik kanat bu genişlikte (mm) iner; en dik eğim 3 (normal ~0,95 yana). */
+const ALAR_WALL_MM = 2;
+/** Duvarın, yana bakan (eğim > ~1,7) en dış noktası duvar başlangıcından bu kadar dışarıdadır (alare). */
+const ALARE_IN_WALL_MM = 1.7;
+
+/** Keskin kanadın yanal profili (0..1), u = |x| (mm): içte yumuşak tümsek, dışta dik duvar. */
+function crispAlarProfile(u: number, alarHalfWidthMm: number): number {
+  const wall = alarHalfWidthMm - ALARE_IN_WALL_MM;
+  if (u <= wall) return Math.exp(-(((u - wall) / 4) ** 2));
+  return 1 - smooth01((u - wall) / ALAR_WALL_MM);
+}
+
+function noseZ(x: number, y: number, humpMm: number, deviationMm: number, alarHalfWidthMm: number | null): number {
   const shift = deviationMm * smooth01((NASION_Y - y) / (NASION_Y - TIP_Y));
   const t = (x - shift) / halfWidth(y);
   const cross = Math.abs(t) < 1 ? (1 - t * t) ** 2 : 0;
-  const alae = 4 * Math.exp(-(((Math.abs(x) - 13) / 4) ** 2) - ((y - (SUBNASALE_Y + 5)) / 5) ** 2);
+  const alae =
+    alarHalfWidthMm === null
+      ? 4 * Math.exp(-(((Math.abs(x) - 13) / 4) ** 2) - ((y - (SUBNASALE_Y + 5)) / 5) ** 2)
+      : 4 * crispAlarProfile(Math.abs(x), alarHalfWidthMm) * Math.exp(-(((y - (SUBNASALE_Y + 5)) / 5) ** 2));
   return ridgeHeight(y, humpMm) * cross + alae;
 }
 
@@ -75,10 +96,11 @@ export function createSyntheticFace(options: SyntheticFaceOptions = {}): Synthet
   const spacing = options.spacingMm ?? 1;
   const humpMm = options.humpMm ?? 0;
   const deviationMm = options.deviationMm ?? 0;
+  const alarHalfWidthMm = options.alarHalfWidthMm ?? null;
   const half = 60;
   const n = Math.round((2 * half) / spacing) + 1;
   const coordinate = (k: number) => -half + k * spacing;
-  const zAt = (x: number, y: number) => faceZ(x, y) + noseZ(x, y, humpMm, deviationMm);
+  const zAt = (x: number, y: number) => faceZ(x, y) + noseZ(x, y, humpMm, deviationMm, alarHalfWidthMm);
 
   const positions: number[] = [];
   const sourceOf: number[] = [];
