@@ -2,8 +2,8 @@
 
 Sorumlu: **Ayhan**. Ultralytics platformunda eğitilen modeller buraya konur:
 
-- `best_seg.pt` ya da `best_seg.onnx`: YOLO11s-seg, 7 sınıf (ten, burun, kaş, göz, dudak, saç/şapka, gözlük)
-- `best_pose.pt` ya da `best_pose.onnx`: YOLO11s-pose, 18 burun/yüz noktası
+- `best_seg.pt` ya da `best_seg.onnx`: YOLO26s-seg, 7 sınıf (ten, burun, kaş, göz, dudak, saç/şapka, gözlük)
+- `best_pose.pt` ya da `best_pose.onnx`: YOLO26s-pose, 18 burun/yüz noktası
 
 Ayrıntılar `ml/README.md`'de.
 

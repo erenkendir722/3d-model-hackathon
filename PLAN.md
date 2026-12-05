@@ -1,6 +1,6 @@
 # Hackathon Planı: Fotoğraftan 3D Burun Simülasyonu (Hedef: 1.lik)
 
-> **Takımın ortak planı.** Son güncelleme: 5 Aralık 2026, 17:00 (Ayhan: ML ve veri hazırlığı işlendi, özet §15'te). Değişiklikler önce gruba duyurulur. Kurulum adımları §13'te, asistan kuralları `CLAUDE.md`'de.
+> **Takımın ortak planı.** Son güncelleme: 5 Aralık 2026, 20:30 (Ayhan: ML ve veri hazırlığı işlendi, özet §15'te). Değişiklikler önce gruba duyurulur. Kurulum adımları §13'te, asistan kuralları `CLAUDE.md`'de.
 
 ## 0. Bağlam
 
@@ -85,8 +85,8 @@
 
    Aynı kod Colab'da da çalışır. Test günü nerede koşacağımıza 01:00'de karar veririz; bu karar organizasyonun cevabına ve ölçülen sürelere dayanır.
 4. **Ultralytics kritik yolda değil.** İki model eğitiliyor (ayrıntı §8). Ağırlık yoksa ya da bayrak kapalıysa akış MediaPipe ile aynen çalışır.
-   - **YOLO11s-seg (7 sınıf):** gözlük ve alın kapalı uyarıları (F2) ile dokuya giren saf ten maskesi.
-   - **YOLO11s-pose (18 burun noktası):** MediaPipe'ın yüz bulamadığı açılarda (çoğunlukla profil) yedek burun noktaları.
+   - **YOLO26s-seg (7 sınıf):** gözlük ve alın kapalı uyarıları (F2) ile dokuya giren saf ten maskesi.
+   - **YOLO26s-pose (18 burun noktası):** MediaPipe'ın yüz bulamadığı açılarda (çoğunlukla profil) yedek burun noktaları.
    - Jürinin "Hazır modelin üzerine ne eklediniz?" sorusuna somut cevap olur.
    - 3D model eğitmiyoruz; PDF bunu beklemiyor ve 24 saatte risklidir.
 5. **Organizasyona hemen sorulacaklar** (Eren, ilk 30 dk):
@@ -284,6 +284,7 @@ Diğer hatalarda akış kendi yedeğini uygular ve durumu `warnings`'e yazar:
   3. Görünürlük: Open3D ışın izleme ile. nvdiffrast ve pytorch3d kullanılmaz; gerekirse PyTorch ile basit bir z-buffer yazılır.
   4. Ağırlık = görünürlük × max(0, n·v)^k × aşındırılmış ten maskesi × kenar sönümü.
      - Ten maskesi: YOLO-seg'in skin + nose + eyebrow + eye + lip sınıfları. Saç, kıyafet ve arka plan dokuya girmez.
+     - Kulak ve boyun YOLO-seg'de yok: CelebAMask-HQ'da ayrı etiketler ve hiçbir sınıfa eşlenmedi. Bu bölgelerde MediaPipe face-skin ∪ body-skin kullanılır (`Masks.mp_face_skin`, `Masks.body_skin`). 300 CelebAMask-HQ görüntüsünde ölçülen kapsama: boyun %95, kulak %63 (yalnız YOLO'lu `face_skin` ile ikisinde de %3). Kulağın kalanı komşu tenden doldurulur. body-skin el ve kolu da içerebilir, bu yüzden yalnız mesh'in izdüştüğü bölgede örneklenir.
      - YOLO-seg ağırlığı yoksa MediaPipe kişi maskesi kullanılır.
   5. Renk `cv2.remap` ile örneklenir.
 - **Harmanlama:**
@@ -678,13 +679,13 @@ git switch main && git pull --rebase origin main
 
 ### Ultralytics (Ayhan; kritik yolda değil)
 
-- **Durum (16:50):** iki veri seti hazırlandı ve Ultralytics platformunda eğitiliyor. Ağırlıklar `best_seg.pt` ve `best_pose.pt` adıyla `assets/weights/` altına gelecek. Planlanan iki YOLO-cls sınıflandırıcısının (gözlük, alın) yerini seg modeli aldı. Arda ve Anıl'ın hesapları yalnız yedek.
+- **Durum (20:00):** iki model Ultralytics platformunda YOLO26s ile eğitildi (seg 80 epoch, pose 90 epoch, ikisi de 512 px, batch 64) ve `best_seg.pt` / `best_pose.pt` adıyla `assets/weights/` altına kondu. Seg doğrulaması: maske mAP50 0,94, mAP50-95 0,67. Pose doğrulama metrikleri sızıntı yüzünden iyimser (aşağıda). Planlanan iki YOLO-cls sınıflandırıcısının (gözlük, alın) yerini seg modeli aldı. Arda ve Anıl'ın hesapları yalnız yedek.
 - **Modeller:**
 
   | Model | Görev | Eğitim verisi | Etiket kaynağı | Akışta kullanımı |
   |---|---|---|---|---|
-  | `best_seg.pt` (YOLO11s-seg, 512 px) | 7 sınıf: `0 skin, 1 nose, 2 eyebrow, 3 eye, 4 lip, 5 hair_hat, 6 eyeglasses` | CelebAMask-HQ'dan 2.412 görüntü (212'si gözlüklü) | CelebAMask-HQ'nun elle çizilmiş maskeleri | F2 gözlük/alın uyarısı, dokuda ten maskesi, önden burun konturu |
-  | `best_pose.pt` (YOLO11s-pose, 448 px) | 18 burun/yüz noktası, `kpt_shape: [18, 3]` | AFLW2000-3D + FEI + AxonData kareleri, 2.667 görüntü (1.131'inde \|yaw\| ≥ 22°) | MediaPipe'ın 478 noktasından seçilen 18 nokta (**damıtma**) | Yalnız MediaPipe'ın yüz bulamadığı görünümde yedek; ölçülmeden açılmaz |
+  | `best_seg.pt` (YOLO26s-seg, 512 px) | 7 sınıf: `0 skin, 1 nose, 2 eyebrow, 3 eye, 4 lip, 5 hair_hat, 6 eyeglasses` (`skin` yalnız yüz derisi; kulak ve boyun hiçbir sınıfta yok) | CelebAMask-HQ'dan 2.412 görüntü (212'si gözlüklü) | CelebAMask-HQ'nun elle çizilmiş maskeleri | F2 gözlük/alın uyarısı, dokuda ten maskesi, önden burun konturu |
+  | `best_pose.pt` (YOLO26s-pose, 512 px) | 18 burun/yüz noktası, `kpt_shape: [18, 3]` | AFLW2000-3D + FEI + AxonData kareleri, 2.667 görüntü (1.131'inde \|yaw\| ≥ 22°) | MediaPipe'ın 478 noktasından seçilen 18 nokta (**damıtma**) | Yalnız MediaPipe'ın yüz bulamadığı görünümde yedek; ölçülmeden açılmaz |
 
 - **18 nokta (MediaPipe indeksi):** 0 nasion (168), 1 rhinion (6), 2 orta sırt (197), 3 supratip (195), 4 pronasale (4), 5 infratip (1), 6 subnasale (2), 7–8 kanat tabanı (98, 327), 9–10 kanat kavisi (129, 358), 11–12 burun deliği (79, 309), 13–14 göz dış köşesi (33, 263), 15–16 dudak köşesi (61, 291), 17 menton (152).
   - Eğitim betiğindeki "sol/sağ" adları görüntüye göredir: 7, 9, 11, 13 ve 15 numaralı noktalar kişinin **sağ** tarafıdır. Kodda kişiye göre adlandırılır (+X = kişinin solu, `docs/conventions.md`).
@@ -758,7 +759,7 @@ git switch main && git pull --rebase origin main
 | PyTorch, NumPy/SciPy | BSD | ✔ |
 | FastAPI, trimesh, Open3D, three.js, React, R3F, Mantine, zustand, jsPDF | MIT | ✔ |
 | OpenCV | Apache 2.0 | ✔ |
-| Ultralytics YOLO11 (seg + pose, kendi eğittiğimiz) | AGPL-3.0 | ✖ işaretli (Enterprise lisansı gerekir) |
+| Ultralytics YOLO26 (seg + pose, kendi eğittiğimiz) | AGPL-3.0 | ✖ işaretli (Enterprise lisansı gerekir) |
 | Eğitim ve geliştirme verisi: CelebAMask-HQ, AFLW2000-3D, FEI, BIWI | Yalnız ticari olmayan araştırma | ✖ işaretli |
 | AxonData selfie ve video örnekleri | Doğrulanacak | ✖ (doğrulanana kadar) |
 | VGGT (yalnız deney; kullanılırsa) | Kod: VGGT License (ticari kullanıma açık, askerî hariç). Ağırlık: VGGT-1B ✖, VGGT-1B-Commercial ✔ (başvuruyla) | Kullanılan ağırlığa göre |
@@ -817,7 +818,7 @@ git switch main && git pull --rebase origin main
 
 ### Jüri soruları
 `docs/jury_qa.md` dosyasında PDF'teki 8 soruya kısa cevaplar hazırlanır:
-- **Hangi model, hangi adım:** MediaPipe (noktalar/segmentasyon), FLAME 2023 Open (şablon), YOLO11s-seg (çekim koşulu + ten maskesi), YOLO11s-pose (yedek burun noktaları). Oturtma, doku, araçlar ve karşılaştırma bizim kodumuz.
+- **Hangi model, hangi adım:** MediaPipe (noktalar/segmentasyon), FLAME 2023 Open (şablon), YOLO26s-seg (çekim koşulu + ten maskesi), YOLO26s-pose (yedek burun noktaları). Oturtma, doku, araçlar ve karşılaştırma bizim kodumuz.
   - YOLO-pose etiketlerinin MediaPipe'tan damıtıldığını açıkça söylüyoruz.
 - **Neden bu yol:** hız, sabit topoloji, lisans. VGGT ve Skullptor'u yalnızca "değerlendirdik" diyoruz; "denedik" diyebilmek için gerçekten denemiş olmamız gerekir. VGGT deneyi yapılırsa (§1, karar 6) ölçümüyle birlikte "denedik" deriz.
 - **mm doğruluğu:** metrik ölçek (FLAME metre + iris), birim testleri, ölçüm aracı ve fark haritası ile kanıt.
@@ -907,14 +908,14 @@ Ayhan'ın repo dışında, başka bir asistanla yaptığı ön hazırlık (veri 
 
 | Nerede | Değişiklik |
 |---|---|
-| §1 karar 4, §8 | İki YOLO-cls (gözlük, alın) yerine **YOLO11s-seg** (7 sınıf) + **YOLO11s-pose** (18 burun noktası). Eğitim sürüyor; Arda ve Anıl'ın Ultralytics işi kalktı. İkisi de kritik yolda değil. |
+| §1 karar 4, §8 | İki YOLO-cls (gözlük, alın) yerine **YOLO26s-seg** (7 sınıf) + **YOLO26s-pose** (18 burun noktası). Eğitildi (20:00); Arda ve Anıl'ın Ultralytics işi kalktı. İkisi de kritik yolda değil. |
 | §1 karar 6 (yeni) | VGGT yalnız CP3 sonrası deney; CUDA + bayrak + ölçüm şartı. |
 | §3 quality | Gözlük ve alın uyarısı YOLO-seg maskelerinden (`GLASSES`, `FOREHEAD_COVERED`). |
 | §2 F2, §3 quality | **Yeni:** burun kapalı kontrolü (`NOSE_OCCLUDED`): maske yok/küçük, parçalı, solidity < 0,80 ya da orta bantta > %18 tanımsız piksel. Gözlük eşiği: güven ≥ 0,25 ya da yüz alanının ≥ %0,8'i. |
 | §3 quality (hata politikası) | **"Uyar ama kilitleme":** uyarılar üretimi durdurmaz, ek onay penceresi yok. Üretimi yalnız zorunlu dosyanın eksik/okunamaz olması ya da ön fotoğrafta yüz olmaması durdurur. Diğer hatalarda yedek yol: en büyük yüz, otomatik sağ/sol değişimi, poz ne olursa oturtma, yüzsüz yan görünüm atlanır. Diğer ajanın son güncellemesiyle aynı ilke; biz yan görünümde yüz yoksa durdurmak yerine o görünümü atlıyoruz. |
 | §3 fitting | FLAME pkl için chumpy saplaması → npz. YOLO-pose yalnız MediaPipe'ın yüz bulamadığı görünümde, ölçülürse. |
 | §3 nose_refine | Ön/alt görünümde YOLO-seg burun konturu (A4). Profil silüeti kişi segmentasyonundan kalır. |
-| §3 doku | Ağırlıkta kişi maskesi yerine ten maskesi (saç ve kıyafet dokuya girmez). Kaş, göz ve dudakta ön görünüm kilidi. nvdiffrast/pytorch3d yok. |
+| §3 doku | Ağırlıkta kişi maskesi yerine ten maskesi (saç ve kıyafet dokuya girmez). YOLO-seg kulak ve boynu kapsamadığı için oralarda MediaPipe face-skin/body-skin. Kaş, göz ve dudakta ön görünüm kilidi. nvdiffrast/pytorch3d yok. |
 | §3 süre | Video kareleri açı kutularından: 0°, ±25°, ±45°, ±75°. |
 | §0, §12, §13 | RTX 4060'lı laptop demo adayı. Windows'ta CUDA'lı torch için uv indeksi. FLAME dosyasının kaynağı riski. |
 | §9 | Dev setine FEI (88 kişi × 9 açı), AxonData (22 video) ve BIWI eklendi; lisans satırları. |
@@ -934,7 +935,7 @@ Ayhan'ın repo dışında, başka bir asistanla yaptığı ön hazırlık (veri 
 
 **Eren'in onayı ya da takibi gereken**
 - `pyproject.toml` + `uv.lock`: Windows için PyTorch cu128 indeksi (§13).
-- `THIRD_PARTY_LICENSES.md` + README lisans tablosu: YOLO11 seg/pose, CelebAMask-HQ, AFLW2000-3D, FEI, BIWI, AxonData. Ağırlıklar akışa girdiği PR'da güncellenir.
+- `THIRD_PARTY_LICENSES.md` + README lisans tablosu: YOLO26 seg/pose, CelebAMask-HQ, AFLW2000-3D, FEI, BIWI, AxonData. Ağırlıklar akışa girdiği PR'da güncellenir.
 - `docs/architecture.md` ve `docs/jury_qa.md`: YOLO-cls → YOLO-seg/pose.
 - `config.py` ve `.env.example`: `BURUN_ENABLE_CLASSIFIERS` açıklaması. VGGT denenirse `BURUN_ENABLE_VGGT`.
 - Demo makinesi kararı (CP3).

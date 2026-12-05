@@ -4,8 +4,8 @@ Kritik yolda değil. Ağırlık yoksa ya da `BURUN_ENABLE_CLASSIFIERS=false` ise
 
 | Model | Görev | Eğitim verisi | Etiket kaynağı | Akışta kullanımı |
 |---|---|---|---|---|
-| `best_seg.pt` (YOLO11s-seg, 512 px) | 7 sınıf: `0 skin, 1 nose, 2 eyebrow, 3 eye, 4 lip, 5 hair_hat, 6 eyeglasses` | CelebAMask-HQ, 2.412 görüntü (212'si gözlüklü) | CelebAMask-HQ maskeleri (elle çizilmiş) | `GLASSES` / `FOREHEAD_COVERED` uyarısı, dokuda ten maskesi, önden burun konturu |
-| `best_pose.pt` (YOLO11s-pose, 448 px) | 18 burun/yüz noktası, `kpt_shape: [18, 3]` | AFLW2000-3D + FEI + AxonData kareleri, 2.667 görüntü | MediaPipe noktaları (damıtma) | Yalnız MediaPipe'ın yüz bulamadığı görünümde yedek; ölçülmeden açılmaz |
+| `best_seg.pt` (YOLO26s-seg, 512 px) | 7 sınıf: `0 skin, 1 nose, 2 eyebrow, 3 eye, 4 lip, 5 hair_hat, 6 eyeglasses` (`skin` yalnız yüz derisi; kulak ve boyun hiçbir sınıfta yok) | CelebAMask-HQ, 2.412 görüntü (212'si gözlüklü) | CelebAMask-HQ maskeleri (elle çizilmiş) | `GLASSES` / `FOREHEAD_COVERED` uyarısı, dokuda ten maskesi, önden burun konturu |
+| `best_pose.pt` (YOLO26s-pose, 512 px) | 18 burun/yüz noktası, `kpt_shape: [18, 3]` | AFLW2000-3D + FEI + AxonData kareleri, 2.667 görüntü | MediaPipe noktaları (damıtma) | Yalnız MediaPipe'ın yüz bulamadığı görünümde yedek; ölçülmeden açılmaz |
 
 ## 18 nokta (MediaPipe indeksi)
 
@@ -28,7 +28,7 @@ Kritik yolda değil. Ağırlık yoksa ya da `BURUN_ENABLE_CLASSIFIERS=false` ise
 ## Veri ve eğitim
 
 - Veri ve hazırlama betikleri Ayhan'ın makinesinde, repo dışındaki hazırlık klasöründe. Betikler yolları parametreli hâle getirilip bu klasöre taşınacak; veri taşınmaz.
-- Eğitim Ultralytics platformunda. Yedek: aynı ayarlarla yerelde RTX 4060 (seg 35 epoch, pose 50 epoch, batch 16).
+- Eğitim Ultralytics platformunda yapıldı: seg 80 epoch, pose 90 epoch, ikisi de 512 px, batch 64. Yedek: aynı ayarlarla yerelde RTX 4060 (seg 35 epoch, pose 50 epoch, batch 16).
 - `ml/datasets/` ve `ml/runs/` gitignored'dır.
 
 ## Kabul ölçütü
