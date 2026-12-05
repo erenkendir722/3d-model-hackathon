@@ -180,3 +180,60 @@ it('sırt şeridi kemer aracının bölgesinde (HUMP_SD_RANGE): ölçülen tepe 
     expect(sd[i]).toBeLessThanOrEqual(HUMP_SD_RANGE[1]);
   }
 });
+
+describe('eğri burun: ayna değişmezliği', () => {
+  // Burnun sola ya da sağa eğik olması ölçümü değiştirmemeli. Çok eğik burunda (≳ 3 mm) uç çifti bulunamayabilir
+  // (pencereler ve genişlik araçları yüzün orta hattına göre); o zaman iki yönde de "ölçülemedi" olmalı.
+  const ids: [ToolValueInput, MeasurementId][] = [
+    [{ tip_width: -2 }, 'tip_width'],
+    [{ dorsum_width: -2 }, 'dorsum_width'],
+  ];
+  it.each([
+    [2, undefined],
+    [3, undefined],
+    [4, undefined],
+    [2, 2.5],
+    [3, 2.5],
+    [4, 2.5],
+  ])('%i mm sapma, ağ %s: sola ve sağa eğik burunda genişlik ve araç farkı aynı', (deviation, spacingMm) => {
+    const left = setup({ deviationMm: deviation, humpMm: 2, spacingMm });
+    const right = setup({ deviationMm: -deviation, humpMm: 2, spacingMm });
+    for (const [values, id] of ids) {
+      const a = [left.before[id]?.value ?? NaN, left.delta(values, id)];
+      const b = [right.before[id]?.value ?? NaN, right.delta(values, id)];
+      for (let k = 0; k < 2; k++) {
+        if (Number.isNaN(a[k])) expect(b[k], `${id} ${k ? 'fark' : 'önce'}`).toBeNaN();
+        else expect(b[k], `${id} ${k ? 'fark' : 'önce'}`).toBeCloseTo(a[k], 6);
+      }
+    }
+  });
+});
+
+describe('uç üstü dolgun burun: kemer aracı ölçülen kemere göre', () => {
+  // Kemer bölgesinin hemen ucundaki geçiş bölgesine (sd ≈ 0,74-0,78) bir tümsek: oradaki yükseklik araç ölçekleyicisine
+  // girerse sınır ölçülen kemerden büyük, ölçülen fark değerden küçük olur.
+  it.each([
+    [0.74, 2],
+    [0.76, 2.5],
+    [0.78, 3],
+  ])('tümsek sd %d, %d mm: sınır = ölçülen kemer, fark = değer', (at, amplitudeMm) => {
+    const face = createSyntheticFace({ humpMm: 1 });
+    const position = face.geometry.getAttribute('position');
+    const { sd, x } = noseCoords(position.array, buildNoseFrame(face.anchors)!);
+    for (let i = 0; i < position.count; i++) {
+      const w = Math.exp(-(((sd[i] - at) / 0.035) ** 2) / 2) * Math.exp(-((x[i] / (5 * MM)) ** 2) / 2);
+      position.setZ(i, position.getZ(i) + amplitudeMm * MM * w);
+    }
+    const deformer = createDeformer(face.geometry, { vertexMap: face.vertexMap, pivot: face.anchors });
+    const landmarks = findLandmarks(face.geometry, deformer)!;
+    const before = measure(landmarks, pointsOf(deformer.source)).hump_height?.value ?? NaN;
+    expect(before).toBeGreaterThan(0.5);
+    expect(deformer.limits.dorsal_hump?.min).toBe(-Math.floor(before * 10) / 10);
+    for (const value of [-0.3, deformer.limits.dorsal_hump!.min, 1]) {
+      deformer.apply({ dorsal_hump: value });
+      const after = measure(landmarks, pointsOf(deformer.source, deformer.displacement)).hump_height?.value ?? NaN;
+      deformer.apply({});
+      expect(after - before, `değer ${value}`).toBeCloseTo(value, 3);
+    }
+  });
+});

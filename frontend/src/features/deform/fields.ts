@@ -27,6 +27,12 @@ const MIN_HUMP_M = 0.1 * MM;
  * bölge oraya uzansaydı ölçülen tepe tümseğin dışında kalır, kemer +1,5 ölçümde +1,18 görünürdü.
  */
 export const HUMP_SD_RANGE: readonly [number, number] = [0.15, 0.7];
+/**
+ * Sırt şeridinin orta hattan yarı genişliği (mm, burun uzunluğuna ölçekli): kemer yüksekliği bu şeritte ölçülür
+ * (landmarks.ts) ve kemer azaltmanın ölçekleyicisi de buradan alınır; ikisi aynı tepeyi görür, Δ = değer olur.
+ * Eğri burunda sırt yana kayabilir, şerit bu yüzden ±4 mm.
+ */
+export const HUMP_RIDGE_HALF_WIDTH_MM = 4;
 
 export interface ToolField {
   /** Etkilenen kaynak (FLAME) vertex'leri. */
@@ -286,7 +292,6 @@ function humpField(
   const ax = (i: number) => Math.abs(x[i]);
 
   // Tam düzleşmede vertex başına yer değiştirme: maske × çizginin üstündeki yükseklik.
-  let apex = -1;
   const down = collect(count, (i, v) => {
     if (hd[i] <= 0) return;
     const d = band(sd[i], HUMP_SD_RANGE[0], HUMP_SD_RANGE[1], 0.12) * band(ax(i), 0, mm(6), mm(6)) * envelope(i) * hd[i];
@@ -294,17 +299,21 @@ function humpField(
     v[1] = -d * nd[1];
     v[2] = -d * nd[2];
   });
-  const height = down.peak;
-  if (height >= MIN_HUMP_M) {
-    let best = 0;
-    for (let k = 0; k < down.indices.length; k++) {
-      const d = Math.hypot(down.vectors[3 * k], down.vectors[3 * k + 1], down.vectors[3 * k + 2]);
-      if (d > best) {
-        best = d;
-        apex = down.indices[k];
-      }
+  // Kemer yüksekliği (ölçekleyici ve sınır) ve tepe, ölçümün sırt şeridinde: geçiş bölgesindeki (sd 0,7-0,82, uç
+  // üstü) daha yüksek bir yer ölçekleyiciyi büyütüp ölçülen farkı küçültmesin. Uç üstü dolgun burunda öyleydi: kemer
+  // 1,05 mm ölçülürken sınır −1,5, −1,0 değer −0,66 mm fark veriyordu. Değer = kemer yüksekliğinde şerit dümdüz olur;
+  // geçiş bölgesi en çok kendi (maskeli) yüksekliği kadar iner, çizginin altına inmez.
+  let height = 0;
+  let apex = -1;
+  for (let i = 0; i < count; i++) {
+    if (ax(i) > mm(HUMP_RIDGE_HALF_WIDTH_MM) || sd[i] < HUMP_SD_RANGE[0] || sd[i] > HUMP_SD_RANGE[1]) continue;
+    const d = envelope(i) * hd[i];
+    if (d > height) {
+      height = d;
+      apex = i;
     }
   }
+  if (height < MIN_HUMP_M) apex = -1;
 
   const center = apex >= 0 ? Math.min(0.6, Math.max(0.3, sd[apex])) : 0.45;
   const up = collect(count, (i, v) => {

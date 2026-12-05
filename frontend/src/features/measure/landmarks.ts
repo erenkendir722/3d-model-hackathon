@@ -16,7 +16,7 @@
 
 import type { BufferGeometry } from 'three';
 import { measureAlae, REFERENCE_ALAR_HALF_WIDTH_M } from '../deform/alae';
-import { HUMP_SD_RANGE } from '../deform/fields';
+import { HUMP_RIDGE_HALF_WIDTH_MM, HUMP_SD_RANGE } from '../deform/fields';
 import { buildNoseFrame, noseCoords } from '../deform/noseFrame';
 import { nearestSource, sourceConcavity, sourceNeighbors, sourceNormals, type SourceMesh } from '../deform/sourceMesh';
 import { FLAME_LANDMARKS, FLAME_VERTEX_COUNT } from './flameLandmarks';
@@ -229,19 +229,32 @@ export function findLandmarks(geometry: BufferGeometry, mesh: SourceMesh): Landm
     return middle;
   }
 
-  // Uç ve sırt genişliği noktaları: ayna çifti. Önce sol bulunur, sağ onun aynasıdır (yoksa ayrıca aranır).
-  // Ayna eşi pencereye bakılmadan, yalnız yansımaya yakınlıkla kabul edilir: asimetrik ağda (FLAME şablonu) eş
-  // pencere sınırının birkaç onda bir mm dışına düşebilir; aracın bölgesi o kadar dar değildir.
+  // Uç ve sırt genişliği noktaları: ayna çifti. Bir taraftaki en iyi nokta bulunur, karşısı onun aynasıdır (yoksa
+  // karşı pencerede ayrıca aranır). Ayna eşi pencereye bakılmadan, yalnız yansımaya yakınlıkla (≤ 3 mm) kabul
+  // edilir: asimetrik ağda (FLAME şablonu) eş pencere sınırının birkaç onda bir mm dışına düşebilir.
+  // Çift iki yönden de kurulur (soldan ve sağdan başlayarak), iki pencere puanının toplamı yüksek olan alınır: burun
+  // sola ya da sağa eğik olsa da ölçüm aynı olur (tek yönden kurulunca aynı burnun aynası 4 mm farklı ölçülüyordu).
+  // Çok eğik burunda (≳ 3 mm) uç çifti bulunamayabilir: pencereler, genişlik araçları gibi yüzün orta hattına göredir.
   const pairOf = (
     leftId: LandmarkId,
     rightId: LandmarkId,
     accept: (i: number, side: 1 | -1) => boolean,
     score: (i: number, side: 1 | -1) => number,
   ) => {
-    const left = best((i) => accept(i, 1), (i) => score(i, 1));
-    const right =
-      (left !== undefined ? mirrorOf(left, (i) => x[i] < 0 && facesForward(i)) : undefined) ??
-      best((i) => accept(i, -1), (i) => score(i, -1));
+    /** `side` tarafından başlayarak kurulan çift, [sol, sağ]. */
+    const from = (side: 1 | -1): [number | undefined, number | undefined] => {
+      const other = side > 0 ? -1 : 1;
+      const first = best((i) => accept(i, side), (i) => score(i, side));
+      const second =
+        (first !== undefined ? mirrorOf(first, (i) => other * x[i] > 0 && facesForward(i)) : undefined) ??
+        best((i) => accept(i, other), (i) => score(i, other));
+      return side > 0 ? [first, second] : [second, first];
+    };
+    const quality = ([left, right]: [number | undefined, number | undefined]) =>
+      left === undefined || right === undefined ? -Infinity : score(left, 1) + score(right, -1);
+    const fromLeft = from(1);
+    const fromRight = from(-1);
+    const [left, right] = quality(fromRight) > quality(fromLeft) ? fromRight : fromLeft;
     put(leftId, left);
     put(rightId, right);
   };
@@ -262,11 +275,11 @@ export function findLandmarks(geometry: BufferGeometry, mesh: SourceMesh): Landm
     (i, side) => -Math.abs(sd[i] - 0.45) * frame.length - 0.5 * Math.abs(side * x[i] - mm(7)),
   );
 
-  // Sırt şeridi: kemer bölgesindeki orta hat (eğri burunda sırt yana kayabilir, şerit bu yüzden ±4 mm). Bölge
-  // kemer aracınınkiyle aynıdır (HUMP_SD_RANGE): ölçülen tepe aracın tam etkili bölgesinde kalır, Δ = değer olur.
+  // Sırt şeridi: kemer bölgesindeki orta hat (eğri burunda sırt yana kayabilir, şerit bu yüzden ±4 mm). Şerit kemer
+  // aracının ölçekleyicisini aldığı yerle aynıdır (HUMP_SD_RANGE, HUMP_RIDGE_HALF_WIDTH_MM): Δ = değer olur.
   const ridge: number[] = [];
   for (let i = 0; i < count; i++) {
-    if (Math.abs(x[i]) <= mm(4) && sd[i] >= HUMP_SD_RANGE[0] && sd[i] <= HUMP_SD_RANGE[1] && hd[i] >= -mm(3)) ridge.push(i);
+    if (Math.abs(x[i]) <= mm(HUMP_RIDGE_HALF_WIDTH_MM) && sd[i] >= HUMP_SD_RANGE[0] && sd[i] <= HUMP_SD_RANGE[1] && hd[i] >= -mm(3)) ridge.push(i);
   }
   return { vertices, ridge: Uint32Array.from(ridge) };
 }
