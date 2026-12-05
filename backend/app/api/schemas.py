@@ -9,7 +9,9 @@ from pydantic import BaseModel, Field
 
 PhotoSlot = Literal["front", "right45", "left45", "right90", "left90"]
 ViewId = Literal["front", "right45", "left45", "right90", "left90", "bottom"]
-Severity = Literal["error", "warning"]  # error: üretimi durdurur · warning: devam edilebilir
+# error: dosya kullanılamaz ya da iş başarısız (MISSING_PHOTO, UNSUPPORTED_FILE, PIPELINE_FAILED)
+# warning: üretim sürer; fotoğraf kontrollerinin hepsi (uyar ama kilitleme, core/errors.py)
+Severity = Literal["error", "warning"]
 JobState = Literal["queued", "running", "done", "error"]
 JobStage = Literal["queued", "io", "landmarks", "fitting", "nose_refine", "texture", "export", "done"]
 

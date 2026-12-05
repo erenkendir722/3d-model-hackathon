@@ -22,7 +22,7 @@
 | `changes[].range` | [number, number] | Aracın aralığı |
 | `changes[].reference_view` | string | Birincil referans görünüm kimliği |
 | `measurements` | object | Ölçüm anahtarı → `{"before", "after", "unit"}` |
-| `history[]` | array | Onaylanan her değişiklik, zaman sırasıyla. Sıfırlama `"tool": "reset"` olarak yazılır |
+| `history[]` | array | Onaylanan her değişiklik, zaman sırasıyla: `{"t", "tool", "from", "to"}`; `from` ve `to` sayıdır. Sıfırlama tek kayıttır: `"tool": "reset"`, `from` ve `to` o an sıfır olmayan araçların değerlerini taşıyan nesnelerdir, ör. `{"tool": "reset", "from": {"dorsal_hump": -2}, "to": {"dorsal_hump": 0}}` |
 
 ## Örnek
 
@@ -51,9 +51,13 @@
 }
 ```
 
-**Ölçüm anahtarları** Anıl'ın ölçüm modülüyle birlikte kesinleşir:
+**Ölçüm anahtarları** (12 ölçüm, `frontend/src/features/measure/measurements.ts → MEASUREMENT_IDS`). Anahtar = ölçüm kimliği + birim eki; `goode_ratio` eksizdir:
 - `nasofrontal_angle_deg`, `nasolabial_angle_deg`
 - `tip_projection_mm`, `goode_ratio`
-- `nose_length_mm`
+- `nose_length_mm`, `hump_height_mm`, `midline_deviation_mm`
 - `alar_width_mm`, `dorsum_width_mm`, `tip_width_mm`
 - `alar_base_width_mm`, `columella_length_mm`
+
+Kurallar:
+- `goode_ratio` 0–1 arası kesirdir (ör. 0.47), `"unit": "ratio"`. Yüzde değildir; `units.ratio` yalnız `%` birimli araç değerleri (`deviation`) içindir.
+- Ölçülemeyen satır (nokta bulunamadı ya da model FLAME değil) `measurements` içine yazılmaz; `null` değer yoktur.
