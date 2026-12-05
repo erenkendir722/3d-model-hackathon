@@ -20,6 +20,14 @@ describe('sahte sunucu', () => {
     expect(res.issues[0].severity).toBe('warning');
   });
 
+  it('validate: SWAPPED_SIDES yalnız sağ alanlarda döner', async () => {
+    const { api } = clockApi();
+    const onRight = await api.validatePhoto(photo('ters_SWAPPED_SIDES.png'), 'right45');
+    expect(onRight.issues.map((i) => i.code)).toEqual(['SWAPPED_SIDES']);
+    const onLeft = await api.validatePhoto(photo('ters_SWAPPED_SIDES.png'), 'left45');
+    expect(onLeft.issues).toEqual([]);
+  });
+
   it('validate: fotoğraf olmayan dosyada UNSUPPORTED_FILE', async () => {
     const { api } = clockApi();
     const res = await api.validatePhoto(photo('not.txt', 'text/plain'));

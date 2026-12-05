@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JobStatus } from '../api/types';
-import { isModelReady, useSessionStore } from './session';
+import { generationSeconds, isModelReady, useSessionStore } from './session';
 import { useEditorStore } from './store';
 
 const session = () => useSessionStore.getState();
@@ -15,6 +15,8 @@ const job = (job_id: string, status: JobStatus['status']): JobStatus => ({
   warnings: [],
   error: null,
 });
+
+afterEach(() => vi.useRealTimers());
 
 beforeEach(() => {
   useSessionStore.setState(useSessionStore.getInitialState(), true);
@@ -57,10 +59,20 @@ describe('oturum durumu', () => {
     expect(useEditorStore.getState().past).toHaveLength(0);
   });
 
+  it('üretim süresi "Oluştur" anından model hazır olana kadar ölçülür', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    session().startJob('j1', 7_500);
+    session().updateJob(job('j1', 'running'));
+    expect(generationSeconds(session())).toBeNull();
+    session().updateJob(job('j1', 'done'));
+    expect(generationSeconds(session())).toBe(2.5);
+  });
+
   it('clearSession başa döner', () => {
     session().startJob('j1');
     session().updateJob(job('j1', 'done'));
     session().clearSession();
-    expect(session()).toMatchObject({ screen: 'upload', jobId: null, job: null });
+    expect(session()).toMatchObject({ screen: 'upload', jobId: null, job: null, startedAt: null, finishedAt: null });
   });
 });

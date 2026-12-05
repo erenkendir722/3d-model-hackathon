@@ -10,15 +10,23 @@ interface SessionState {
   screen: Screen;
   jobId: string | null;
   job: JobStatus | null;
+  /** "Oluştur" tıklandığı an (ms). Hız bonusu: yüklemeden düzenlenebilir modele süre (F18). */
+  startedAt: number | null;
+  /** Model hazır olduğu an (ms). */
+  finishedAt: number | null;
   /** Ekran değiştir. Model hazır değilken düzenleme/karşılaştırmaya geçilmez. */
   goTo: (screen: Screen) => void;
   /** Yeni iş başladı: önceki model ve araç değerleri temizlenir. */
-  startJob: (jobId: string) => void;
+  startJob: (jobId: string, startedAt?: number) => void;
   /** Yoklama sonucu. İş ilk kez "done" olunca düzenleme ekranına geçilir. */
   updateJob: (job: JobStatus) => void;
   /** Başa dön (yeni kişi ya da "Verilerimi sil" sonrası). */
   clearSession: () => void;
 }
+
+/** Yüklemeden modele geçen süre (sn); model hazır değilse null. */
+export const generationSeconds = (state: Pick<SessionState, 'startedAt' | 'finishedAt'>): number | null =>
+  state.startedAt !== null && state.finishedAt !== null ? (state.finishedAt - state.startedAt) / 1000 : null;
 
 export const isModelReady = (state: Pick<SessionState, 'jobId' | 'job'>): boolean =>
   state.jobId !== null && state.job?.job_id === state.jobId && state.job.status === 'done';
@@ -29,26 +37,28 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
   screen: 'upload',
   jobId: null,
   job: null,
+  startedAt: null,
+  finishedAt: null,
 
   goTo: (screen) => {
     if (screen !== 'upload' && !isModelReady(get())) return;
     set({ screen });
   },
 
-  startJob: (jobId) => {
+  startJob: (jobId, startedAt = Date.now()) => {
     resetEditor();
-    set({ jobId, job: null, screen: 'upload' });
+    set({ jobId, job: null, screen: 'upload', startedAt, finishedAt: null });
   },
 
   updateJob: (job) => {
     const state = get();
     if (job.job_id !== state.jobId) return; // eski bir yoklamanın geç gelen cevabı
     const becameReady = job.status === 'done' && state.job?.status !== 'done';
-    set({ job, ...(becameReady ? { screen: 'editor' as const } : {}) });
+    set({ job, ...(becameReady ? { screen: 'editor' as const, finishedAt: Date.now() } : {}) });
   },
 
   clearSession: () => {
     resetEditor();
-    set({ screen: 'upload', jobId: null, job: null });
+    set({ screen: 'upload', jobId: null, job: null, startedAt: null, finishedAt: null });
   },
 }));

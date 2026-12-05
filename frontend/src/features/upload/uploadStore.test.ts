@@ -1,0 +1,136 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Api } from '../../api/client';
+import { ApiError } from '../../api/errors';
+import { useSessionStore } from '../../state/session';
+import { hasBlockingErrors, missingRequired, useUploadStore } from './uploadStore';
+
+// Gerçek ağ yerine hızlı sahte sunucu (gecikme yok, üretim 50 ms).
+const mocked = vi.hoisted(() => ({ api: null as unknown as Api }));
+vi.mock('../../api/client', async () => {
+  const { createMockApi } = await import('../../api/mock');
+  mocked.api = createMockApi({ latencyMs: 0, durationS: 0.05 });
+  return { api: mocked.api };
+});
+
+const upload = () => useUploadStore.getState();
+const photo = (name: string) => new File([new Uint8Array([1, 2, 3])], name, { type: 'image/jpeg' });
+
+async function fillRequired() {
+  await upload().setFile('front', photo('on.jpg'));
+  await upload().setFile('right45', photo('sag.jpg'));
+  await upload().setFile('left45', photo('sol.jpg'));
+}
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  useUploadStore.setState(useUploadStore.getInitialState(), true);
+  useSessionStore.setState(useSessionStore.getInitialState(), true);
+});
+
+describe('yükleme durumu', () => {
+  it('dosya eklenince kontrol edilir; uyarı kodu alana işlenir', async () => {
+    await upload().setFile('front', photo('on_BLURRY.jpg'));
+    const entry = upload().slots.front!;
+    expect(entry.status).toBe('warning');
+    expect(entry.issues.map((i) => i.code)).toEqual(['BLURRY']);
+    expect(hasBlockingErrors(upload().slots)).toBe(false);
+  });
+
+  it('hata kodu üretimi engeller, force ile geçilebilir', async () => {
+    await fillRequired();
+    await upload().setFile('left45', photo('sol_FACE_NOT_FOUND.jpg'));
+    expect(hasBlockingErrors(upload().slots)).toBe(true);
+    await upload().generate();
+    expect(useSessionStore.getState().jobId).toBeNull();
+    await upload().generate(true);
+    expect(useSessionStore.getState().screen).toBe('editor');
+  });
+
+  it('kontrol isteği başarısız olursa fotoğraf "kontrol edilemedi" olarak kullanılabilir kalır', async () => {
+    vi.spyOn(mocked.api, 'validatePhoto').mockRejectedValueOnce(new Error('ağ yok'));
+    await upload().setFile('front', photo('on.jpg'));
+    expect(upload().slots.front!.status).toBe('unchecked');
+    expect(hasBlockingErrors(upload().slots)).toBe(false);
+  });
+
+  it('zorunlu fotoğraf eksikse MISSING_PHOTO gösterilir', async () => {
+    await upload().setFile('front', photo('on.jpg'));
+    expect(missingRequired(upload().slots)).toEqual(['right45', 'left45']);
+    await upload().generate();
+    expect(upload().generateFailed).toBe(true);
+    expect(upload().generateIssues[0].code).toBe('MISSING_PHOTO');
+  });
+
+  it('sağ ve sol yer değiştirir ve yeniden kontrol edilir', async () => {
+    await fillRequired();
+    await upload().setFile('right90', photo('profil.jpg'));
+    const right = upload().slots.right45!.original;
+    const left = upload().slots.left45!.original;
+    await upload().swapSides();
+    const { slots } = upload();
+    expect(slots.right45!.original).toBe(left);
+    expect(slots.left45!.original).toBe(right);
+    expect(slots.left90!.original.name).toBe('profil.jpg');
+    expect(slots.right90).toBeUndefined();
+    expect(slots.left45!.status).toBe('ok');
+  });
+
+  it('"Yerlerini değiştir" sonrası ters taraf uyarısı kalkar', async () => {
+    await fillRequired();
+    await upload().setFile('right45', photo('ters_SWAPPED_SIDES.jpg'));
+    expect(upload().slots.right45!.status).toBe('error');
+    expect(hasBlockingErrors(upload().slots)).toBe(true);
+    await upload().swapSides();
+    expect(upload().slots.left45!.original.name).toBe('ters_SWAPPED_SIDES.jpg');
+    expect(upload().slots.left45!.status).toBe('ok');
+    expect(upload().slots.right45!.status).toBe('ok');
+    expect(hasBlockingErrors(upload().slots)).toBe(false);
+  });
+
+  it('üretim: istek → yoklama → model hazır → düzenleme ekranı, süre ölçülür', async () => {
+    const reconstruct = vi.spyOn(mocked.api, 'reconstruct');
+    await fillRequired();
+    await upload().setFile('video', new File([new Uint8Array([0])], 'video.mov', { type: 'video/quicktime' }));
+    await upload().generate();
+
+    const sent = reconstruct.mock.calls[0][0];
+    expect(Object.keys(sent.photos).sort()).toEqual(['front', 'left45', 'right45']);
+    expect(sent.video?.name).toBe('video.mov');
+
+    const session = useSessionStore.getState();
+    expect(session.job?.status).toBe('done');
+    expect(session.screen).toBe('editor');
+    expect(session.startedAt).toBe(upload().startedAt);
+    expect(session.finishedAt).not.toBeNull();
+    expect(upload().generating).toBe(false);
+  });
+
+  it('sunucu 400 dönerse issues gösterilir', async () => {
+    vi.spyOn(mocked.api, 'reconstruct').mockRejectedValueOnce(
+      new ApiError(400, '/api/reconstruct', [{ code: 'UNSUPPORTED_FILE', severity: 'error', message: 'x' }]),
+    );
+    await fillRequired();
+    await upload().generate();
+    expect(upload().generateFailed).toBe(true);
+    expect(upload().generateIssues[0].code).toBe('UNSUPPORTED_FILE');
+    expect(upload().generating).toBe(false);
+  });
+
+  it('iş hata ile biterse hata gösterilir, düzenleyiciye geçilmez', async () => {
+    vi.spyOn(mocked.api, 'getJob').mockResolvedValueOnce({
+      job_id: 'mock-x',
+      status: 'error',
+      stage: 'fitting',
+      progress: 0.3,
+      elapsed_s: 2,
+      timings: {},
+      warnings: [],
+      error: { code: 'FACE_NOT_FOUND', severity: 'error', message: 'x' },
+    });
+    vi.spyOn(mocked.api, 'reconstruct').mockResolvedValueOnce({ job_id: 'mock-x' });
+    await fillRequired();
+    await upload().generate();
+    expect(upload().generateIssues[0].code).toBe('FACE_NOT_FOUND');
+    expect(useSessionStore.getState().screen).toBe('upload');
+  });
+});

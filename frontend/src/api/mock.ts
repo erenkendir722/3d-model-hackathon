@@ -1,5 +1,7 @@
 // Sahte sunucu: backend hazır olmadan arayüzü uçtan uca denemek için. Sahip: Arda.
 // Uyarı denemesi: dosya adına bir uyarı kodu yazın (örn. "on_BLURRY.jpg"), validate o uyarıyı döndürür.
+// SWAPPED_SIDES yalnız sağ alanlarda döner (dosya "aslında sol" sayılır): "Yerlerini değiştir" ile
+// sol alana geçince uyarı kalkar.
 import { tr } from '../i18n/tr';
 import type { Api } from './client';
 import { ApiError } from './errors';
@@ -7,6 +9,7 @@ import type { Issue, IssueCode, JobStage, JobStatus, PhotoSlot, Severity } from 
 
 const SLOT_YAW: Record<PhotoSlot, number> = { front: 0, right45: 45, left45: -45, right90: 90, left90: -90 };
 const REQUIRED_SLOTS: readonly PhotoSlot[] = ['front', 'right45', 'left45'];
+const RIGHT_SLOTS: readonly PhotoSlot[] = ['right45', 'right90'];
 
 const ISSUE_SEVERITY: Record<IssueCode, Severity> = {
   MISSING_PHOTO: 'error',
@@ -90,7 +93,9 @@ export function createMockApi({ latencyMs = 250, durationS = 8, now = Date.now }
         return { detected_view: null, yaw: null, pitch: null, issues: [issue('UNSUPPORTED_FILE')] };
       }
       const view = slot ?? 'front';
-      const issues = ISSUE_CODES.filter((code) => file.name.toUpperCase().includes(code)).map(issue);
+      const issues = ISSUE_CODES.filter((code) => file.name.toUpperCase().includes(code))
+        .filter((code) => code !== 'SWAPPED_SIDES' || RIGHT_SLOTS.includes(view))
+        .map(issue);
       return { detected_view: view, yaw: SLOT_YAW[view], pitch: 0, issues };
     },
 
