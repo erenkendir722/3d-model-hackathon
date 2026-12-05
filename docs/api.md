@@ -39,6 +39,11 @@
 }
 ```
 
+- **Uyar ama kilitleme:** `UNSUPPORTED_FILE` dışındaki her sorun `warning` döner. Hiçbiri "Oluştur"u kilitlemez.
+- **`detected_view`:** `slot` verildiyse o alan. Boşsa tahmin edilen görünüm (toplu bırakma); açı bulunamazsa `null`.
+- **`yaw`, `pitch`:** derece; yaw + = kamera kişinin sağında. Yüz bulunamadıysa `null`.
+- Kontrol modülü ya da modeli yoksa (`make models`) `issues` boş döner; yükleme sürer.
+
 ### `POST /api/reconstruct`
 
 İstek `multipart/form-data` olarak gönderilir:
@@ -55,7 +60,7 @@ Başarılı yanıt:
 {"job_id": "3f2a9c1e"}
 ```
 
-Zorunlu bir alan eksik ya da dosya okunamıyorsa HTTP 400 döner:
+HTTP 400 yalnız iki durumda döner: zorunlu bir alan eksikse (`MISSING_PHOTO`) ya da zorunlu bir fotoğraf okunamıyorsa (`UNSUPPORTED_FILE`). Fotoğraf kontrolü uyarıları üretimi durdurmaz: ön fotoğrafta yüz bulunamasa bile akış yedek yola geçer, sorun işin `warnings` listesinde döner. İsteğe bağlı profil okunamazsa akış onsuz sürer.
 
 ```json
 {"issues": [{"code": "MISSING_PHOTO", "severity": "error", "message": "..."}]}
@@ -78,7 +83,7 @@ Zorunlu bir alan eksik ya da dosya okunamıyorsa HTTP 400 döner:
 
 - `status`: `queued | running | done | error`
 - `stage`: `queued | io | landmarks | fitting | nose_refine | texture | export | done`
-- `error` yalnız `status = "error"` iken doludur ve bir `Issue` taşır. Akış yedek yollarla devam ettiyse bu durum `warnings` içinde görünür.
+- `error` yalnız `status = "error"` iken doludur ve bir `Issue` taşır (`UNSUPPORTED_FILE` ya da `PIPELINE_FAILED`). Akış yedek yollarla devam ettiyse bu durum `warnings` içinde görünür (ör. ön fotoğrafta yüz yoksa `FACE_NOT_FOUND`).
 
 ## `metadata.json`
 
@@ -107,19 +112,25 @@ Zorunlu bir alan eksik ya da dosya okunamıyorsa HTTP 400 döner:
 
 ## Uyarı ve hata kodları
 
-Kodlar `backend/app/core/errors.py` içindedir. Arayüz önce `frontend/src/i18n/tr.ts → issues[code]` metnini gösterir; backend `message` alanı yedektir.
+Kodlar `backend/app/core/errors.py` içindedir. Arayüz önce `frontend/src/i18n/tr.ts → issues[code]` metnini gösterir; backend `message` alanı yedektir. Yeni kod eklenince bu tablo, `errors.py`, `frontend/src/api/types.ts` (`IssueCode`) ve `tr.ts` aynı PR'da güncellenir.
 
-| Kod | Önem | Ne zaman |
-|---|---|---|
-| `MISSING_PHOTO` | error | Zorunlu üç fotoğraftan biri yok |
-| `UNSUPPORTED_FILE` | error | Dosya türü okunamıyor |
-| `FACE_NOT_FOUND` | error | Yüz bulunamadı |
-| `MULTIPLE_FACES` | error | Birden fazla yüz var |
-| `WRONG_POSE` | error | Açı alana uymuyor: ön \|yaw\| ≤ 15°; çapraz 25–65° ve doğru yönde; profil ≥ 70° |
-| `SWAPPED_SIDES` | error | Sağ ve sol çapraz yer değiştirmiş. Arayüz "yerlerini değiştir" önerir |
-| `BLURRY` | warning | Yüz kırpıntısında Laplacian varyansı düşük |
-| `BAD_LIGHTING` | warning | Parlaklık düşük ya da yüzün sol ve sağ yarısı dengesiz |
-| `FACE_TOO_SMALL` | warning | Yüz yüksekliği görüntünün %30'undan az |
-| `NOT_NEUTRAL` | warning | Gülümseme, açık ağız ya da kapalı göz (blendshape) |
-| `GLASSES` | warning | Gözlük var (YOLO-cls) |
-| `FOREHEAD_COVERED` | warning | Alın saç ya da şapkayla kapalı (YOLO-cls ya da saç maskesi) |
+**Önem kuralı (uyar ama kilitleme):** `error` yalnız dosya kullanılamıyorsa ya da iş başarısız olduysa döner. Fotoğraf kontrollerinin hepsi `warning`dır; arayüz "Oluştur"u kilitlemez. İş bittikten sonra `warnings` içinde dönen kodlar için arayüz geçmiş zamanlı metin gösterir.
+
+| Kod | Önem | Nerede | Ne zaman |
+|---|---|---|---|
+| `MISSING_PHOTO` | error | `/reconstruct` (400) | Zorunlu üç fotoğraftan biri yok |
+| `UNSUPPORTED_FILE` | error | `/validate`, `/reconstruct` (400), iş `error` | Dosya türü okunamıyor |
+| `PIPELINE_FAILED` | error | iş `error` | Üretim beklenmedik bir hatayla durdu |
+| `FACE_NOT_FOUND` | warning | `/validate`, iş `warnings` | Yüz bulunamadı. İşte: ön fotoğrafta yüz yok, akış yedek yola geçti |
+| `MULTIPLE_FACES` | warning | `/validate` | Birden fazla yüz var; en büyüğü kullanılır |
+| `WRONG_POSE` | warning | `/validate` | Açı alana uymuyor: ön \|yaw\| ≤ 18°; çapraz 20–68° ve doğru yönde; profil \|yaw\| ≥ 62° ve doğru yönde |
+| `SWAPPED_SIDES` | warning | `/validate` | Sağ ve sol (çapraz ya da profil) yer değiştirmiş. Arayüz "yerlerini değiştir" önerir |
+| `BLURRY` | warning | `/validate` | Yüz kırpıntısında Laplacian varyansı düşük |
+| `BAD_LIGHTING` | warning | `/validate` | Parlaklık düşük ya da yüzün sol ve sağ yarısı dengesiz |
+| `FACE_TOO_SMALL` | warning | `/validate` | Yüz yüksekliği görüntünün %30'undan az |
+| `NOT_NEUTRAL` | warning | `/validate` | Gülümseme, açık ağız ya da kapalı göz (blendshape) |
+| `GLASSES` | warning | `/validate` | Gözlük var (YOLO-seg; model yoksa kontrol atlanır) |
+| `NOSE_OCCLUDED` | warning | `/validate` | Burun el, maske ya da aksesuarla kısmen kapalı (YOLO-seg; yalnız ön ve çapraz; model yoksa atlanır) |
+| `FOREHEAD_COVERED` | warning | `/validate` | Alın saç ya da şapkayla kapalı (alın bölgesinde saç maskesi oranı; YOLO-seg, yoksa MediaPipe saç maskesi) |
+
+Açı eşikleri `backend/app/pipeline/quality.py` (`_check_pose`) ile aynıdır; biri değişirse öteki de güncellenir.

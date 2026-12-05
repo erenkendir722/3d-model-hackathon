@@ -588,12 +588,7 @@ def run_job(store: JobStore, job_id: str, inputs: JobInputs) -> None:
         )
     except Exception:
         log.exception("iş %s beklenmedik hata", job_id)
-        # TODO(Eren): genel hata kodu (PIPELINE_FAILED) sözleşmeye eklenecek: errors.py + api.md + tr.ts.
-        problem = Issue(
-            code="PIPELINE_FAILED",
-            severity="error",
-            message="Model üretilirken beklenmedik bir hata oluştu. Lütfen tekrar deneyin.",
-        )
+        problem = issue("PIPELINE_FAILED")
         store.update(
             job_id,
             status="error",

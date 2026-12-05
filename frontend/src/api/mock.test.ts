@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError, issuesFromBody } from './errors';
+import { jobWarningText, issueText } from '../features/upload/issueText';
+import { tr } from '../i18n/tr';
 import { createMockApi } from './mock';
+import type { Issue, IssueCode } from './types';
 
 const photo = (name: string, type = 'image/jpeg') => new File([new Uint8Array([1, 2, 3])], name, { type });
 
@@ -88,5 +91,46 @@ describe('hata gövdesi', () => {
     expect(issuesFromBody({ detail: { issues } })).toEqual(issues);
     expect(issuesFromBody({ detail: 'Not Found' })).toEqual([]);
     expect(issuesFromBody(null)).toEqual([]);
+  });
+});
+
+describe('uyar ama kilitleme sözleşmesi (docs/api.md)', () => {
+  const photos = (front = 'on.jpg') => ({ front: photo(front), right45: photo('sag.jpg'), left45: photo('sol.jpg') });
+
+  it('validate üretim kodlarını (MISSING_PHOTO, PIPELINE_FAILED) döndürmez', async () => {
+    const { api } = clockApi();
+    const res = await api.validatePhoto(photo('on_MISSING_PHOTO_PIPELINE_FAILED_NOSE_OCCLUDED.jpg'), 'front');
+    expect(res.issues.map((i) => i.code)).toEqual(['NOSE_OCCLUDED']);
+  });
+
+  it('ön fotoğrafta yüz yoksa iş yedek yolla biter, uyarı warnings içinde döner', async () => {
+    const { api, advance } = clockApi();
+    const { job_id } = await api.reconstruct({ photos: photos('on_FACE_NOT_FOUND.jpg') });
+    advance(11);
+    const job = await api.getJob(job_id);
+    expect(job.status).toBe('done');
+    expect(job.warnings).toMatchObject([{ code: 'FACE_NOT_FOUND', severity: 'warning' }]);
+    expect((await api.getMetadata(job_id)).warnings).toHaveLength(1);
+  });
+
+  it('PIPELINE_FAILED: iş üretimin ortasında hatayla biter', async () => {
+    const { api, advance } = clockApi();
+    const { job_id } = await api.reconstruct({ photos: photos('on_PIPELINE_FAILED.jpg') });
+    advance(1);
+    expect((await api.getJob(job_id)).status).toBe('running');
+    advance(4);
+    const job = await api.getJob(job_id);
+    expect(job.status).toBe('error');
+    expect(job.error).toMatchObject({ code: 'PIPELINE_FAILED', severity: 'error' });
+  });
+});
+
+describe('iş uyarısı metni', () => {
+  const warning = (code: IssueCode): Issue => ({ code, severity: 'warning', message: 'yedek' });
+
+  it('iş bittikten sonra geçmiş zamanlı metin; yoksa fotoğraf metni', () => {
+    expect(jobWarningText(warning('FACE_NOT_FOUND'))).toBe(tr.jobWarnings.FACE_NOT_FOUND);
+    expect(jobWarningText(warning('BLURRY'))).toBe(tr.issues.BLURRY);
+    expect(issueText(warning('NOSE_OCCLUDED'))).toBe(tr.issues.NOSE_OCCLUDED);
   });
 });

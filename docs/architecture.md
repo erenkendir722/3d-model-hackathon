@@ -5,7 +5,7 @@
 ```
 [Tarayıcı: React + three.js]                         [Backend: FastAPI + PyTorch (yerel; Colab yedek)]
 Yükleme: 3 zorunlu + 2 profil + video ──POST──►  io: EXIF döndürme, HEIC, yeniden boyut, video kare seçimi
-  ↑ uygunluk uyarıları   ◄──/validate──           quality: MediaPipe + bulanıklık/ışık/poz/ifade/kadraj + YOLO-cls
+  ↑ uygunluk uyarıları   ◄──/validate──           quality: MediaPipe + bulanıklık/ışık/poz/ifade/kadraj + YOLO-seg
 İlerleme + kronometre    ◄──/jobs/{id}──          fitting: çok açılı FLAME oturtma → burun ince ayarı (silüet)
                                                    texture: UV izdüşümü + görünürlük + harmanlama + dolgu
 Düzenleme: 12 araç (TS motoru) ◄─GLB+metadata──   export: dokulu GLB + vertex_map + kameralar + süreler
@@ -54,7 +54,7 @@ Süreye dahil olmayan ön hazırlık sunucu açılırken yapılır: MediaPipe ve
 | nose_refine | Silüet + yoğun burun noktaları | Başarısızsa ya da profil kontur hatasını 0,5 mm'den fazla büyütürse atlanır; oturtulmuş burun kalır. `BURUN_ENABLE_NOSE_REFINE=false` ile kapanır |
 | texture | v2: renk eşitleme + çok bantlı harmanlama | v1 ağırlıklı ortalama; o da olmazsa yalnız ön izdüşüm + dolgu. **Gri mesh asla çıkmaz** |
 | export | GLB + metadata + zip | zip atlanır; GLB ve metadata her zaman yazılır |
-| sınıflandırıcılar | YOLO-cls (gözlük, alın) | Saç maskesi oranına bakılır ya da kontrol devre dışı kalır; akış etkilenmez |
+| fotoğraf kontrolleri | MediaPipe + YOLO-seg (gözlük, burun kapalı, alın). Hepsi uyarıdır, üretimi durdurmaz | YOLO yoksa alın için MediaPipe saç maskesine bakılır, gözlük ve burun kontrolü atlanır. Model hiç yoksa `/validate` uyarısız döner; akış etkilenmez |
 
 ## Çalıştırma ortamları
 

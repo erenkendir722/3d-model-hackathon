@@ -5,9 +5,11 @@ export type Severity = 'error' | 'warning';
 export type JobState = 'queued' | 'running' | 'done' | 'error';
 export type JobStage = 'queued' | 'io' | 'landmarks' | 'fitting' | 'nose_refine' | 'texture' | 'export' | 'done';
 
+/** docs/api.md → Uyarı ve hata kodları (backend/app/core/errors.py). Uyar ama kilitleme: error yalnız ilk üçü. */
 export type IssueCode =
   | 'MISSING_PHOTO'
   | 'UNSUPPORTED_FILE'
+  | 'PIPELINE_FAILED'
   | 'FACE_NOT_FOUND'
   | 'MULTIPLE_FACES'
   | 'WRONG_POSE'
@@ -17,6 +19,7 @@ export type IssueCode =
   | 'FACE_TOO_SMALL'
   | 'NOT_NEUTRAL'
   | 'GLASSES'
+  | 'NOSE_OCCLUDED'
   | 'FOREHEAD_COVERED';
 
 export interface HealthResponse {
