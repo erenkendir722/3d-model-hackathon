@@ -3,8 +3,10 @@
 // konumların min/max'ı güncellenir; doku, UV, indeksler ve öteki her şey bayt bayt aynı kalır. Deformasyon,
 // görüntüleyicideki motorla aynı girdilerle (araç değerleri, vertex_map, pivot) kurulur: sonuç ekrandakinin aynısıdır.
 // Görüntüleyici gibi düğümün dünya dönüşümünü işler: konumlar dünyaya taşınır, motor uygulanır, yerele geri döner.
-// Sıkıştırılmış (Draco, meshopt, nicemlenmiş) ya da alışılmadık düzende bir GLB'de baytlar yerinde değiştirilemez;
-// o zaman three.js ile yüklenip GLTFExporter ile yeniden yazılır (geometri aynı, dosya düzeni farklı).
+// Nicemlenmiş (KHR_mesh_quantization) ya da alışılmadık düzende bir GLB'de (ör. konum erişimcisini başka bir
+// primitive de kullanıyor) baytlar yerinde değiştirilemez; o zaman three.js ile yüklenip GLTFExporter ile yeniden
+// yazılır (geometri aynı, dosya düzeni farklı). Draco ve meshopt çözücüsü yüklenmez: o dosyalar reject eder
+// (görüntüleyici de açamaz; backend'in GLB'si sıkıştırılmamıştır).
 
 import { BufferAttribute, BufferGeometry, Matrix3, Matrix4, Quaternion, Vector3 } from 'three';
 import { TOOL_IDS } from '../config/tools';
@@ -172,6 +174,11 @@ function patchInPlace(glb: Glb, input: EditedGlbInput): ArrayBuffer | null {
   if (!head || head.primitive.extensions || (head.primitive.mode ?? TRIANGLES) !== TRIANGLES) return null;
   const position = vec3Layout(glb, head.primitive.attributes.POSITION);
   if (!position) return null;
+  // Konum ya da normal erişimcisini başka bir primitive de kullanıyorsa yerinde yazmak onu da bozar (yalnız kafanın
+  // üçgenleriyle hesaplanan normaller, burunda oynayan ortak vertex'ler). Görüntüleyici yalnız kafayı çizer.
+  const shared = [head.primitive.attributes.POSITION, head.primitive.attributes.NORMAL].filter((a) => a !== undefined);
+  const others = (json.meshes ?? []).flatMap((mesh) => mesh.primitives).filter((p) => p !== head.primitive);
+  if (others.some((p) => Object.values(p.attributes).some((a) => shared.includes(a)))) return null;
   const normal = vec3Layout(glb, head.primitive.attributes.NORMAL);
   if (head.primitive.attributes.NORMAL !== undefined && (!normal || normal.count !== position.count)) return null;
   const indices = head.primitive.indices === undefined ? undefined : readIndices(glb, input.original, head.primitive.indices);
@@ -217,8 +224,9 @@ function patchInPlace(glb: Glb, input: EditedGlbInput): ArrayBuffer | null {
       if (stored < min[axis]) min[axis] = stored;
       if (stored > max[axis]) max[axis] = stored;
     });
-    if (normal) {
-      v.set(normals.getX(i), normals.getY(i), normals.getZ(i));
+    v.set(normals.getX(i), normals.getY(i), normals.getZ(i));
+    // Hiçbir üçgende olmayan vertex'in normali sıfır çıkar: dosyadaki birim normal korunur.
+    if (normal && (v.x !== 0 || v.y !== 0 || v.z !== 0)) {
       if (!identity) v.applyMatrix3(normalBack).normalize();
       const nat = normal.offset + i * normal.stride;
       target.setFloat32(nat, v.x, true);

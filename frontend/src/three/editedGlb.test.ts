@@ -15,6 +15,8 @@ interface GlbOptions {
   /** Konum ve normal tek bufferView'da, 24 bayt adımlı. */
   interleave?: boolean;
   extensionsUsed?: string[];
+  /** Aynı konum/normal erişimcilerini kullanan ikinci bir primitive (ilk 30 üçgen, ayrı indeks). */
+  secondPrimitive?: boolean;
 }
 
 /** Sentetik yüzden bir GLB: konum, normal, UV, indeks ve hiçbir yerden başvurulmayan 64 baytlık ek veri. */
@@ -72,6 +74,8 @@ function makeGlb(options: GlbOptions = {}) {
   const uvView = push(new Uint8Array(uvs.buffer));
   const indexView = push(new Uint8Array(indices.buffer));
   const extraView = push(extra);
+  const secondIndices = indices.slice(0, 90);
+  const secondView = options.secondPrimitive ? push(new Uint8Array(secondIndices.buffer)) : -1;
   const min = [0, 1, 2].map((a) => Math.min(...positions.filter((_, k) => k % 3 === a)));
   const max = [0, 1, 2].map((a) => Math.max(...positions.filter((_, k) => k % 3 === a)));
   const json = {
@@ -80,12 +84,22 @@ function makeGlb(options: GlbOptions = {}) {
     scene: 0,
     scenes: [{ nodes: [0] }],
     nodes: [{ mesh: 0, name: 'head', ...(options.matrix ? { matrix: options.matrix.toArray() } : {}) }],
-    meshes: [{ primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, mode: 4 }] }],
+    meshes: [
+      {
+        primitives: [
+          { attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, mode: 4 },
+          ...(options.secondPrimitive ? [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 4, mode: 4 }] : []),
+        ],
+      },
+    ],
     accessors: [
       { bufferView: positionView, componentType: 5126, count, type: 'VEC3', min, max },
       { bufferView: normalView, byteOffset: normalOffset, componentType: 5126, count, type: 'VEC3' },
       { bufferView: uvView, componentType: 5126, count, type: 'VEC2' },
       { bufferView: indexView, componentType: 5125, count: indices.length, type: 'SCALAR' },
+      ...(options.secondPrimitive
+        ? [{ bufferView: secondView, componentType: 5125, count: secondIndices.length, type: 'SCALAR' }]
+        : []),
     ],
     bufferViews: views.map((view) => ({ buffer: 0, ...view })),
     buffers: [{ byteLength: offset }],
@@ -249,31 +263,60 @@ describe('düzenlenmiş GLB (yerinde)', () => {
   });
 });
 
+/** Node'da FileReader yok (GLTFExporter ikili çıktıyı onunla okur); tarayıcıda vardır. Test süresince eklenir. */
+async function withFileReader<T>(run: () => Promise<T>): Promise<T> {
+  const g = globalThis as { FileReader?: unknown };
+  const had = g.FileReader;
+  g.FileReader ??= class {
+    result: ArrayBuffer | null = null;
+    onloadend: (() => void) | null = null;
+    readAsArrayBuffer(blob: Blob) {
+      void blob.arrayBuffer().then((buffer) => {
+        this.result = buffer;
+        this.onloadend?.();
+      });
+    }
+  };
+  try {
+    return await run();
+  } finally {
+    if (had === undefined) delete g.FileReader;
+  }
+}
+
+/** Çıktıyı yazan araç (asset.generator): yerinde yolda orijinalinki kalır, yedek yolda GLTFExporter yazar. */
+function generatorOf(buffer: ArrayBuffer): string {
+  const length = new DataView(buffer).getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 20, length))) as { asset?: { generator?: string } };
+  return json.asset?.generator ?? '';
+}
+
 describe('düzenlenmiş GLB (yedek yol: GLTFExporter)', () => {
+  it('yerinde yolda dosyayı yazan araç değişmez', async () => {
+    expect(generatorOf(await edited(makeGlb(), VALUES))).not.toContain('GLTFExporter');
+  });
+
   it('sıkıştırma uzantısı varsa three.js ile yeniden yazılır; geometri görüntüleyicidekiyle aynı', async () => {
-    // Node'da FileReader yok (GLTFExporter ikili çıktıyı onunla okur); tarayıcıda vardır.
-    const g = globalThis as { FileReader?: unknown };
-    const had = g.FileReader;
-    g.FileReader ??= class {
-      result: ArrayBuffer | null = null;
-      onloadend: (() => void) | null = null;
-      readAsArrayBuffer(blob: Blob) {
-        void blob.arrayBuffer().then((buffer) => {
-          this.result = buffer;
-          this.onloadend?.();
-        });
-      }
-    };
-    try {
+    await withFileReader(async () => {
       const glb = makeGlb({ extensionsUsed: ['KHR_mesh_quantization'] });
       const out = await edited(glb, VALUES);
+      expect(generatorOf(out)).toContain('GLTFExporter'); // yedek yol gerçekten çalıştı
       const gltf = await new GLTFLoader().parseAsync(out, '');
       const head = findHeadMesh(gltf.scene)!;
       const positions = head.geometry.getAttribute('position').array as Float32Array;
       expect(maxDiff(positions, reference(VALUES).positions)).toBeLessThan(1e-9);
       expect(head.geometry.getAttribute('uv')).toBeDefined();
-    } finally {
-      if (had === undefined) delete g.FileReader;
-    }
+    });
+  });
+
+  it('konum/normal erişimcisini başka bir primitive de kullanıyorsa yerinde yazılmaz (öteki bozulmasın)', async () => {
+    await withFileReader(async () => {
+      const out = await edited(makeGlb({ secondPrimitive: true }), VALUES);
+      expect(generatorOf(out)).toContain('GLTFExporter');
+      const gltf = await new GLTFLoader().parseAsync(out, '');
+      const head = findHeadMesh(gltf.scene)!;
+      const positions = head.geometry.getAttribute('position').array as Float32Array;
+      expect(maxDiff(positions, reference(VALUES).positions)).toBeLessThan(1e-9);
+    });
   });
 });
