@@ -48,7 +48,7 @@ def test_flame_pkl_yok_ya_da_yarim(tmp_path):
 # ------------------------------------------------------------------ gömme önbelleği
 
 
-def _write_embedding(path: Path, source: str | None) -> None:
+def _write_embedding(path: Path, source: str | None, tag: str | None = "guncel") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     arrays = {
         "mp_indices": np.array([4], dtype=np.int64),
@@ -58,6 +58,8 @@ def _write_embedding(path: Path, source: str | None) -> None:
     }
     if source is not None:
         arrays["flame_source"] = np.array(source)
+    if tag is not None:
+        arrays["embedding_tag"] = np.array(embedding.embedding_tag() if tag == "guncel" else tag)
     np.savez(path, **arrays)
 
 
@@ -103,6 +105,35 @@ def test_etiketsiz_eski_gomme_generic_model_sayilir(emb_env):
     emb_env.state["source"] = "flame2023_Open.pkl"
     emb_env.load()
     assert emb_env.builds == ["flame2023_Open.pkl"]
+
+
+@pytest.mark.parametrize("tag", [None, "v1-eskiozet", "v2-baskaozet"])
+def test_eski_surum_ya_da_kalibrasyon_gomme_yeniden_uretilir(emb_env, tag):
+    """Etiketsiz (kalibrasyon öncesi), eski sürüm ya da farklı kalibrasyon özetli önbellek yeniden üretilir."""
+    _write_embedding(emb_env.npz, source="flame2023_Open.pkl", tag=tag)
+    emb_env.load()
+    assert emb_env.builds == ["flame2023_Open.pkl"]
+    emb_env.load()  # artık güncel etiket: önbellekten
+    assert emb_env.builds == ["flame2023_Open.pkl"]
+
+
+def test_gomme_etiketi_kalibrasyonla_degisir(monkeypatch):
+    before = embedding.embedding_tag()
+    monkeypatch.setattr(embedding, "CALIBRATED_TEMPLATE_TARGETS", {4: (0.0, 0.0, 0.1)})
+    assert embedding.embedding_tag() != before
+    assert embedding.embedding_tag().startswith(f"v{embedding.EMBEDDING_VERSION}-")
+    obl_before = embedding.embedding_tag()
+    monkeypatch.setattr(embedding, "CALIBRATED_OBLIQUE_TARGETS", {19: (0.0, -0.021, 0.069)})
+    assert embedding.embedding_tag() != obl_before
+
+
+def test_capraz_gozlem_secimi_yalniz_mediapipe_ve_acili():
+    assert not embedding.is_oblique_observation(None)
+    assert not embedding.is_oblique_observation(SimpleNamespace(source="mediapipe", yaw=12.0))
+    assert embedding.is_oblique_observation(SimpleNamespace(source="mediapipe", yaw=35.0))
+    assert embedding.is_oblique_observation(SimpleNamespace(source="mediapipe", yaw=-55.0))
+    # YOLO-pose kendi 18 noktasını kullanır: çapraz MP kolumella hedefine girmez
+    assert not embedding.is_oblique_observation(SimpleNamespace(source="yolo_pose", yaw=80.0))
 
 
 # ------------------------------------------------------------------ pivot
@@ -180,3 +211,113 @@ def test_video_kameralari_video_i_adini_tasir(monkeypatch):
     monkeypatch.setattr(multiview_fit.landmarks, "detect", fake_detect)
     names = sorted(name for name, _, _ in multiview_fit.select_video_observations(frames))
     assert names == ["video_1", "video_2", "video_4"]  # önde en net kare 1; ±45 tek aday
+
+
+@needs_flame
+def test_hicbir_gorunum_oturmazsa_ortalama_flame_ve_on_kamera(monkeypatch):
+    """Yedek yol: ortalama FLAME + varsayılan ön kamera. Doku kameraları all_cameras'tan aldığı için o da dolu."""
+    pytest.importorskip("torch")
+    pytest.importorskip("cv2")
+    from app.pipeline.fitting import multiview_fit
+    from app.pipeline.io import LoadedImage
+
+    monkeypatch.setattr(multiview_fit.landmarks, "detect", lambda rgb: None)
+    gray = np.full((160, 120, 3), 128, dtype=np.uint8)
+    images = {
+        s: LoadedImage(rgb=gray, focal_35mm=None, original_size=(120, 160)) for s in ("front", "right45")
+    }
+    fit = multiview_fit.fit_multiview(images, observations={"front": None, "right45": None})
+    assert fit.vertices.shape == (FLAME_VERTEX_COUNT, 3)
+    assert [c["view"] for c in fit.cameras] == ["front"]
+    assert fit.estimated_views == ["front"]  # varsayılan kamera: doku buna güvenmemeli
+    assert list(fit.all_cameras) == ["front"]
+    assert set(fit.pivot) == {"nasion", "pronasale", "subnasale"}
+
+
+def test_none_gelen_alan_yeniden_aranmaz_hata_akisi_durdurmaz(monkeypatch):
+    """Orkestratör hata alan alanı None gönderir: ön/45° yeniden aranmaz, profilde yalnız YOLO-pose denenir.
+    Hiç verilmeyen alan aranır; arama hata atarsa görünüm atlanır, oturtma çökmez."""
+    pytest.importorskip("torch")
+    pytest.importorskip("cv2")
+    from app.pipeline.fitting import multiview_fit
+    from app.pipeline.io import LoadedImage
+
+    searched: list[tuple[str, int]] = []
+
+    def boom(kind):
+        def run(rgb, *_):
+            searched.append((kind, int(rgb[0, 0, 0])))
+            raise RuntimeError("model yüklenemedi")
+
+        return run
+
+    monkeypatch.setattr(multiview_fit.landmarks, "detect_with_fallback", boom("tam"))
+    monkeypatch.setattr(multiview_fit.landmarks, "detect_pose_fallback", boom("yolo"))
+    images = {
+        s: LoadedImage(rgb=np.full((160, 120, 3), v, dtype=np.uint8), focal_35mm=None, original_size=(120, 160))
+        for s, v in (("front", 10), ("right45", 20), ("right90", 30))
+    }
+    if not HAS_FLAME:
+        pytest.skip("FLAME .pkl yok")
+    fit = multiview_fit.fit_multiview(images, observations={"front": None, "right90": None})
+    # front (None) aranmaz; right45 (verilmedi) tam aranır; right90 (None profil) yalnız YOLO-pose ile
+    assert searched == [("tam", 20), ("yolo", 30)]
+    assert fit.vertices.shape == (FLAME_VERTEX_COUNT, 3)
+
+
+@needs_flame
+@pytest.mark.parametrize("mirror", [False, True])
+def test_kanonik_hizada_burun_onde_ve_donme(mirror):
+    """Kafa nasıl dönmüş (ya da göz sırası ters) gelirse gelsin: burun ucu +Z'de, hizalama bir dönme (det=+1)."""
+    pytest.importorskip("cv2")
+    from app.pipeline.fitting import multiview_fit
+
+    data = model.load_flame_data()
+    lms = embedding.find_anatomical_flame_vertices()
+    v = data.v_template.astype(np.float64)
+    if mirror:  # eklem 3/4'ün yer değiştirdiği duruma denk: göz sırası ters
+        v = v * np.array([-1.0, 1.0, 1.0])
+    ang = np.radians(35.0)
+    rot = np.array([[np.cos(ang), 0, np.sin(ang)], [0, 1, 0], [-np.sin(ang), 0, np.cos(ang)]])
+    v = v @ rot.T + np.array([0.01, -0.02, 0.4])
+    cam = {"view": "front", "K": np.eye(3).tolist(), "R": np.eye(3).tolist(), "t": [0.0, 0.0, 0.0],
+           "width": 10, "height": 10}
+    v_c, cams = multiview_fit._canonicalize_mesh_and_cameras(v.astype(np.float32), data.j_regressor, lms, {"front": cam})
+    joints = data.j_regressor @ v_c.astype(np.float64)
+    mid = 0.5 * (joints[3] + joints[4])
+    assert v_c[lms["pronasale"], 2] > mid[2] + 0.03  # burun önde
+    assert np.isclose(np.linalg.det(np.asarray(cams["front"]["R"])), 1.0, atol=1e-6)
+    # Kamera değişmezliği: R_yeni @ V_yeni + t_yeni == R_eski @ V_eski + t_eski
+    r_n, t_n = np.asarray(cams["front"]["R"]), np.asarray(cams["front"]["t"])
+    assert np.allclose(v_c.astype(np.float64) @ r_n.T + t_n, v, atol=1e-5)
+
+
+@needs_flame
+def test_ust_dudak_agirligi_ls_de_tam_stomionda_sifir():
+    from app.pipeline.fitting import nose_refine as nr
+
+    v = model.load_flame_data().v_template
+    lms = embedding.find_anatomical_flame_vertices()
+    w = nr._upper_lip_weights(v, lms)
+    assert w.dtype == np.float32 and w.shape == (FLAME_VERTEX_COUNT,)
+    assert w[lms["labrale_superius"]] == pytest.approx(1.0)  # ls subnasale'yi tam izler
+    ls_y = v[lms["labrale_superius"], 1]
+    assert np.all(w[v[:, 1] < ls_y - nr.UPPER_LIP_FADE_M] == 0.0)  # alt dudak / stomion altı
+    assert np.all(w[np.abs(v[:, 0]) >= nr.UPPER_LIP_HALF_WIDTH_M[1]] == 0.0)  # ağız köşesine varmaz
+    assert np.all(w[v[:, 1] > v[lms["subnasale"], 1]] == 0.0)  # burun bölgesine taşmaz
+
+
+@needs_flame
+def test_capraz_gomme_kolumellada_onde_sirtta_ayni():
+    data = model.load_flame_data()
+    embedding.load_mp_flame_embedding.cache_clear()
+    emb = embedding.load_mp_flame_embedding()
+    pts_f = emb.evaluate_numpy(data.v_template, data.faces, oblique=False)
+    pts_o = emb.evaluate_numpy(data.v_template, data.faces, oblique=True)
+    row_of = {int(m): i for i, m in enumerate(emb.mp_indices)}
+    # Orta kolumella (19, 94) çapraz gömmede subnasale dibinden öne (+Z) taşınır
+    assert pts_o[row_of[19], 2] > pts_f[row_of[19], 2] + 0.004
+    assert pts_o[row_of[94], 2] > pts_f[row_of[94], 2] + 0.003
+    # Burun sırtı (6, 197, 195) ön ve çaprazda aynı kalır
+    for m in (6, 197, 195):
+        assert np.allclose(pts_o[row_of[m]], pts_f[row_of[m]], atol=1e-6)

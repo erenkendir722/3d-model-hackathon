@@ -4,6 +4,8 @@ Eşikler FEI/BIWI ölçümleriyle yeniden ayarlanabilir; buradaki durumlar her e
 ya da açıkça yanlış kalacak biçimde seçildi.
 """
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -78,6 +80,13 @@ IMG = np.full((H, W, 3), 128, dtype=np.uint8)
         ("right90", -85.0, {"SWAPPED_SIDES"}),
         ("left90", -85.0, set()),
         ("left90", 0.0, {"WRONG_POSE"}),
+        # MediaPipe profili küçük okur (FEI 90° medyanı 50): 40° üstü profil sayılır
+        ("right90", 50.0, set()),
+        ("left90", -45.0, set()),
+        ("right90", 35.0, {"WRONG_POSE"}),
+        ("left90", 50.0, {"SWAPPED_SIDES"}),
+        ("right45", 17.0, set()),
+        ("left45", -10.0, {"WRONG_POSE"}),
         (None, 40.0, set()),
     ],
 )
@@ -87,7 +96,15 @@ def test_poz_kontrolu(slot, yaw, expected):
 
 @pytest.mark.parametrize(
     ("yaw", "view"),
-    [(0.0, "front"), (45.0, "right45"), (-45.0, "left45"), (85.0, "right90"), (-85.0, "left90")],
+    [
+        (0.0, "front"),
+        (45.0, "right45"),
+        (-45.0, "left45"),
+        (51.0, "right90"),
+        (-51.0, "left90"),
+        (85.0, "right90"),
+        (-85.0, "left90"),
+    ],
 )
 def test_gorunum_siniflama(yaw, view):
     # yaw + = kamera kişinin sağında (docs/conventions.md)
@@ -142,23 +159,120 @@ def test_yolo_yoksa_gozluk_ve_burun_denetlenmez():
     assert _codes(quality._check_occlusions(IMG, "front", _obs(), m)) & {"GLASSES", "NOSE_OCCLUDED"} == set()
 
 
-# ------------------------------------------------------------------ profil silüeti yedeği
+# ------------------------------------------------------------------ YOLO-pose profil yedeği
 
 
-def _silhouette(nose_side: str | None) -> np.ndarray:
-    yy, xx = np.mgrid[0:H, 0:W]
-    m = ((xx - 100) ** 2 + (yy - 80) ** 2) <= 50**2  # kafa
-    m |= (yy >= 125) & (xx >= 80) & (xx < 120)  # boyun
-    if nose_side == "right":
-        m |= (yy >= 75) & (yy < 95) & (xx >= 145) & (xx < 170)
-    elif nose_side == "left":
-        m |= (yy >= 75) & (yy < 95) & (xx >= 30) & (xx < 55)
-    return m
+class _Arr:
+    """torch tensörünün .cpu().numpy() zincirini taklit eder."""
+
+    def __init__(self, a):
+        self.a = np.asarray(a, dtype=np.float32)
+
+    def cpu(self):
+        return self
+
+    def numpy(self):
+        return self.a
+
+    def argmax(self):
+        return int(self.a.argmax())
+
+    def __getitem__(self, i):
+        return _Arr(self.a[i])
+
+    def __gt__(self, other):
+        return _Arr(self.a > other)
+
+    def sum(self):
+        return float(self.a.sum())
+
+    def __len__(self):
+        return len(self.a)
 
 
-def test_profil_siluet_yaw_isareti():
-    # burun görüntüde sağa uzanıyorsa kamera kişinin sağındadır: yaw +
-    assert quality._estimate_profile_silhouette_yaw(_silhouette("right")) > 60.0
-    assert quality._estimate_profile_silhouette_yaw(_silhouette("left")) < -60.0
-    assert quality._estimate_profile_silhouette_yaw(_silhouette(None)) is None
-    assert quality._estimate_profile_silhouette_yaw(np.zeros((H, W), dtype=bool)) is None
+class _Boxes:
+    def __init__(self):
+        self.conf = _Arr([0.95])
+        self.xyxy = _Arr([[40.0, 30.0, 170.0, 190.0]])
+
+    def __len__(self):
+        return 1
+
+
+def _fake_pose_model(nose_to_right: bool):
+    """18 nokta: burun kökü (0) ve menton (17) x=100'de; burun ucu (4) sağa ya da sola çıkık."""
+    from types import SimpleNamespace
+
+    kxy = np.tile(np.array([[100.0, 100.0]], dtype=np.float32), (18, 1))
+    kxy[:, 1] = np.linspace(50, 180, 18)
+    kxy[4, 0] = 130.0 if nose_to_right else 70.0
+    res = SimpleNamespace(keypoints=SimpleNamespace(xy=_Arr(kxy[None])), boxes=_Boxes())
+    return SimpleNamespace(predict=lambda *a, **k: [res])
+
+
+@pytest.mark.parametrize("nose_to_right, yaw_sign", [(True, 1.0), (False, -1.0)])
+def test_yolo_pose_yedegi_uzak_taraf_gecersiz(monkeypatch, nose_to_right, yaw_sign):
+    from app.pipeline import landmarks
+
+    model = _fake_pose_model(nose_to_right)
+    monkeypatch.setattr(landmarks, "_get_yolo_pose", lambda: model)
+    ob = landmarks.detect_pose_fallback(np.zeros((200, 200, 3), dtype=np.uint8))
+    assert ob is not None and ob.source == "yolo_pose"
+    assert np.sign(ob.yaw) == yaw_sign
+    near, far = (
+        (landmarks.POSE_PERSON_RIGHT_MP, landmarks.POSE_PERSON_LEFT_MP)
+        if yaw_sign > 0
+        else (landmarks.POSE_PERSON_LEFT_MP, landmarks.POSE_PERSON_RIGHT_MP)
+    )
+    assert ob.valid[list(near)].all() and not ob.valid[list(far)].any()
+    assert np.isnan(ob.landmarks_px[list(far)]).all()
+    # Orta hat noktaları (nasion, pronasale, subnasale, menton) her zaman geçerli
+    assert ob.valid[[168, 4, 2, 152]].all()
+    assert int(ob.valid.sum()) == len(landmarks.POSE_MP_INDICES) - len(far)
+
+
+@pytest.mark.parametrize("slot, yaw, swapped", [("right90", 80.0, False), ("left90", 80.0, True)])
+def test_profilde_yolo_pose_yedegi_aciyi_verir(monkeypatch, slot, yaw, swapped):
+    """MediaPipe profilde yüz bulamazsa YOLO-pose burun yönü kullanılır; NaN noktalarla göz/alın denetimi yok."""
+    from app.pipeline import landmarks
+
+    ob = _obs(yaw=yaw)
+    ob.source = "yolo_pose"
+    ob.landmarks_px[:] = np.nan
+    monkeypatch.setattr(quality, "detect", lambda rgb: None)
+    monkeypatch.setattr(quality, "detect_pose_fallback", lambda rgb: ob)
+    rep = quality.evaluate(np.zeros((H, W, 3), dtype=np.uint8), slot=slot)
+    assert rep.yaw == yaw
+    assert ("SWAPPED_SIDES" in _codes(rep.issues)) is swapped
+    assert "FACE_NOT_FOUND" not in _codes(rep.issues)
+    assert landmarks.classify_view(yaw) == rep.detected_view
+
+
+def test_yuz_hic_bulunamazsa_uyari(monkeypatch):
+    monkeypatch.setattr(quality, "detect", lambda rgb: None)
+    monkeypatch.setattr(quality, "detect_pose_fallback", lambda rgb: None)
+    rep = quality.evaluate(np.zeros((H, W, 3), dtype=np.uint8), slot="right90")
+    assert _codes(rep.issues) == {"FACE_NOT_FOUND"}
+
+
+@pytest.mark.parametrize(
+    ("img_h", "bbox_h", "small"),
+    [(1600, 430.0, False), (1600, 330.0, True), (480, 184.0, False), (440, 113.0, True)],
+)
+def test_yuz_kucuk_orana_ve_piksele_bakar(monkeypatch, img_h, bbox_h, small):
+    """Takım telefon fotoğrafı (%27) uyarmaz; %21 ya da 150 px altı yüz uyarır."""
+    monkeypatch.setattr(quality, "get_settings", lambda: SimpleNamespace(enable_classifiers=False))
+    ob = _obs()
+    ob.face_bbox = (10.0, 10.0, 10.0 + 0.8 * bbox_h, 10.0 + bbox_h)
+    rep = quality.evaluate(np.full((img_h, 400, 3), 128, dtype=np.uint8), slot="front", observation=ob)
+    assert ("FACE_TOO_SMALL" in _codes(rep.issues)) is small
+
+
+@pytest.mark.parametrize(("slot", "used"), [("front", False), ("right45", False), ("right90", True), (None, True)])
+def test_yolo_pose_yedegi_yalniz_profilde(monkeypatch, slot, used):
+    from app.pipeline import landmarks
+
+    sentinel = object()
+    monkeypatch.setattr(landmarks, "detect", lambda rgb: None)
+    monkeypatch.setattr(landmarks, "detect_pose_fallback", lambda rgb: sentinel)
+    assert (landmarks.detect_with_fallback(IMG, slot) is sentinel) is used

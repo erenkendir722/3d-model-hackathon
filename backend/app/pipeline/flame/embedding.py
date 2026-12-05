@@ -5,6 +5,7 @@ anatomik nirengi noktaları, simetri eşlemesi ve ince plaka spline (TPS) + en y
 barycentric gömmeyi üretir ve `assets/precomputed/mp_to_flame_embedding.npz` olarak önbelleğe yazar.
 """
 
+import copy
 import logging
 from dataclasses import dataclass
 from functools import lru_cache
@@ -20,6 +21,13 @@ log = logging.getLogger(__name__)
 
 # `flame_source` etiketi eklenmeden önce üretilen gömmeler bu dosyadan üretilmişti
 LEGACY_EMBEDDING_SOURCE = "generic_model.pkl"
+# Üretim yöntemi değişince artar. Önbellek etiketi sürüm + kalibrasyon özetidir (embedding_tag()); etiket
+# tutmayan (eski ya da etiketsiz) önbellek yeniden üretilir.
+# 2: burun ve göz noktaları gerçek yüzlerden kalibre edildi (CALIBRATED_TEMPLATE_TARGETS)
+# 3: çapraz/profil MediaPipe görünümleri için kolumella ayrı yüzey hedefleri (CALIBRATED_OBLIQUE_TARGETS)
+EMBEDDING_VERSION = 3
+OBLIQUE_MIN_YAW = 20.0  # |yaw| > 20° MediaPipe görünümlerinde çapraz kolumella hedefleri kullanılır
+OBLIQUE_COLUMELLA_MP: tuple[int, ...] = (1, 19, 94, 2)
 
 # fmt: off
 # Çok açılı oturtmada kullanılacak kararlı MediaPipe nokta alt kümesi (burun yoğun + göz + dudak + çene/kontur)
@@ -47,6 +55,72 @@ CONTOUR_MP_SET = {
 }
 # fmt: on
 
+# Gerçek yüzlerden ölçülmüş şablon konumları (FLAME 2023 Open şablon çerçevesi, metre): MediaPipe'ın gerçek
+# fotoğraflarda koyduğu yer, sentetik çizimdeki TPS tahmininden burun sırtında ~7 mm sapıyordu (14 kişide ±1 mm).
+# Üreten: ml/calibrate_mp_embedding.py (89 kişi, ön + iki çapraz görünüm, 3 tur). Kişi verisi içermez: yalnız
+# kişiler arası medyan konumlar.
+# fmt: off
+CALIBRATED_TEMPLATE_TARGETS: dict[int, tuple[float, float, float]] = {
+    # Burun (orta hat x=0, çiftler aynaya göre simetrik)
+    9: (0.0, 0.03589, 0.04988),
+    168: (0.0, 0.02051, 0.05387),
+    6: (0.0, 0.01301, 0.05961),
+    197: (0.0, 0.00617, 0.06482),
+    195: (0.0, 7e-05, 0.06959),
+    5: (0.0, -0.00582, 0.07354),
+    4: (0.0, -0.01263, 0.07419),
+    1: (0.0, -0.01781, 0.06843),
+    19: (0.0, -0.0206, 0.05816),
+    94: (0.0, -0.02237, 0.05883),
+    2: (0.0, -0.02388, 0.05896),
+    98: (-0.01378, -0.02322, 0.05099),
+    327: (0.01378, -0.02322, 0.05099),
+    129: (-0.01739, -0.01706, 0.04793),
+    358: (0.01739, -0.01706, 0.04793),
+    49: (-0.01644, -0.01417, 0.05584),
+    279: (0.01644, -0.01417, 0.05584),
+    79: (-0.00862, -0.01788, 0.05644),
+    309: (0.00862, -0.01788, 0.05644),
+    114: (-0.0123, 0.00474, 0.0501),
+    343: (0.0123, 0.00474, 0.0501),
+    122: (-0.0047, 0.01175, 0.05838),
+    351: (0.0047, 0.01175, 0.05838),
+    198: (-0.01249, -0.00673, 0.06135),
+    420: (0.01249, -0.00673, 0.06135),
+    # Göz köşeleri ve alt kapak (üst kapak noktaları kalibre edilmedi: ışın göz aralığından çukura düşüyor)
+    33: (-0.04123, 0.0187, 0.02993),
+    263: (0.04123, 0.0187, 0.02993),
+    133: (-0.01495, 0.01724, 0.03612),
+    362: (0.01495, 0.01724, 0.03612),
+    145: (-0.02878, 0.01441, 0.03686),
+    374: (0.02878, 0.01441, 0.03686),
+    153: (-0.02403, 0.01505, 0.03678),
+    380: (0.02403, 0.01505, 0.03678),
+    173: (-0.01622, 0.01938, 0.03512),
+    398: (0.01622, 0.01938, 0.03512),
+}
+
+# Çapraz ve profil (|yaw| > 20°) MediaPipe görünümlerinde kolumella noktalarının şablon hedefleri (metre).
+# Ön-çapraz tek medyanda birleştiğinde ince kolumellayı sıyıran çapraz ışınlar uzak yanağa düşüp 19/94'ü
+# subnasale dibine (z≈58 mm) gömüyor; 45°/90° MP noktaları kolumella tabanını +5-8 mm öne çekiyordu.
+# Üreten: ml/calibrate_mp_embedding.py (89 kalibrasyon kişisi, stereo ışın üçgenlemesi; fei001-010 ve takım hariç).
+CALIBRATED_OBLIQUE_TARGETS: dict[int, tuple[float, float, float]] = {
+    1: (0.0, -0.01808, 0.07298),
+    19: (0.0, -0.02143, 0.06916),
+    94: (0.0, -0.02292, 0.06455),
+    2: (0.0, -0.02436, 0.06036),
+}
+# fmt: on
+
+
+def is_oblique_observation(obs: Any) -> bool:
+    """Gözlem çapraz/profil MediaPipe görünümü mü? (YOLO-pose kendi 18 noktasını kullanır, hariçtir)."""
+    return (
+        obs is not None
+        and getattr(obs, "source", "mediapipe") == "mediapipe"
+        and abs(float(getattr(obs, "yaw", 0.0))) > OBLIQUE_MIN_YAW
+    )
+
 
 @dataclass
 class LandmarkEmbedding:
@@ -56,18 +130,37 @@ class LandmarkEmbedding:
     face_indices: np.ndarray  # (K,) int64: FLAME üçgen indeksleri (0..9975)
     bary_coords: np.ndarray  # (K, 3) float32: üçgen içi barycentric (u, v, w) ağırlıkları
     weights: np.ndarray  # (K,) float32: oturtma kaybı ağırlıkları (burun=3.0, göz/dudak=1.5, kontur=0.5)
+    oblique_face_indices: np.ndarray | None = None
+    oblique_bary_coords: np.ndarray | None = None
 
-    def evaluate_numpy(self, vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    def for_view(self, oblique: bool = False) -> "LandmarkEmbedding":
+        """Görünüm sınıfına göre (ön ya da çapraz) tekil yüzey gömmesi döndürür."""
+        if not oblique or self.oblique_face_indices is None or self.oblique_bary_coords is None:
+            return self
+        return LandmarkEmbedding(
+            mp_indices=self.mp_indices,
+            face_indices=self.oblique_face_indices,
+            bary_coords=self.oblique_bary_coords,
+            weights=self.weights,
+        )
+
+    def evaluate_numpy(self, vertices: np.ndarray, faces: np.ndarray, oblique: bool = False) -> np.ndarray:
         """(5023, 3) FLAME vertex dizisinden (K, 3) gömülü 3D noktaları hesaplar."""
-        tri_verts = vertices[faces[self.face_indices]]  # (K, 3, 3)
-        return np.einsum("kij,ki->kj", tri_verts, self.bary_coords)
+        use_obl = oblique and self.oblique_face_indices is not None and self.oblique_bary_coords is not None
+        f_idx = self.oblique_face_indices if use_obl else self.face_indices
+        bary = self.oblique_bary_coords if use_obl else self.bary_coords
+        tri_verts = vertices[faces[f_idx]]  # (K, 3, 3)
+        return np.einsum("kij,ki->kj", tri_verts, bary)
 
-    def evaluate_torch(self, vertices: Any, faces_tensor: Any) -> Any:
+    def evaluate_torch(self, vertices: Any, faces_tensor: Any, oblique: bool = False) -> Any:
         """Diferansiyellenebilir PyTorch: (B, 5023, 3) veya (5023, 3) -> (B, K, 3) veya (K, 3)."""
         import torch
 
-        f_idx = torch.as_tensor(self.face_indices, dtype=torch.long, device=vertices.device)
-        bary = torch.as_tensor(self.bary_coords, dtype=vertices.dtype, device=vertices.device)
+        use_obl = oblique and self.oblique_face_indices is not None and self.oblique_bary_coords is not None
+        raw_f = self.oblique_face_indices if use_obl else self.face_indices
+        raw_b = self.oblique_bary_coords if use_obl else self.bary_coords
+        f_idx = torch.as_tensor(raw_f, dtype=torch.long, device=vertices.device)
+        bary = torch.as_tensor(raw_b, dtype=vertices.dtype, device=vertices.device)
         tri_v_idx = faces_tensor[f_idx]  # (K, 3)
         if vertices.ndim == 2:
             tri_verts = vertices[tri_v_idx]  # (K, 3, 3)
@@ -76,18 +169,35 @@ class LandmarkEmbedding:
         return torch.einsum("bkij,ki->bkj", tri_verts, bary)
 
 
+# Şablona bağlı hesaplar bir kez yapılır (lru_cache). Önbellekten dönen nesneler paylaşılır: diziler salt
+# okunurdur, sözlükler kopya olarak döner.
+
+
+@lru_cache(maxsize=1)
 def _outer_skin_vertex_mask() -> np.ndarray:
     """Göz küresi (eklem 3 ve 4) iç kürelerini dışlayıp yalnız dış yüz derisi vertex'lerini döndürür."""
     data = load_flame_data()
     eye_ball_w = data.weights[:, 3] + data.weights[:, 4]
-    return eye_ball_w < 0.25
+    mask = eye_ball_w < 0.25
+    mask.setflags(write=False)
+    return mask
 
 
 def compute_mirror_map(v_template: np.ndarray | None = None) -> list[int]:
     """FLAME 5023 topolojisi için sol-sağ simetri eşlemesini (-X <-> +X) hesaplar."""
+    if v_template is None:
+        return list(_template_mirror_map())
+    return _mirror_map(v_template)
+
+
+@lru_cache(maxsize=1)
+def _template_mirror_map() -> tuple[int, ...]:
+    return tuple(_mirror_map(load_flame_data().v_template))
+
+
+def _mirror_map(v: np.ndarray) -> list[int]:
     from scipy.spatial import cKDTree
 
-    v = load_flame_data().v_template if v_template is None else v_template
     mirrored = v.copy()
     mirrored[:, 0] *= -1.0
     tree = cKDTree(v)
@@ -97,10 +207,15 @@ def compute_mirror_map(v_template: np.ndarray | None = None) -> list[int]:
 
 def find_anatomical_flame_vertices() -> dict[str, int]:
     """FLAME şablonu üzerinde Anıl'ın ölçüm/deformasyon motoru için 14 anatomik burun/yüz vertex'ini bulur."""
+    return dict(_anatomical_flame_vertices())
+
+
+@lru_cache(maxsize=1)
+def _anatomical_flame_vertices() -> dict[str, int]:
     data = load_flame_data()
     v = data.v_template
     outer = _outer_skin_vertex_mask()
-    mirror = compute_mirror_map(v)
+    mirror = compute_mirror_map()
 
     # Göz merkezleri (eklem 3: sol göz +X, eklem 4: sağ göz -X)
     j_init = data.j_regressor @ v
@@ -232,11 +347,16 @@ def flame_pivot(vertices: np.ndarray) -> dict[str, list[float]]:
 
 def build_nose_regions_proposal() -> dict[str, Any]:
     """shared/flame_regions.json şemasıyla birebir uyumlu burun alt bölgeleri + landmark + mirror_map önerisi."""
+    return copy.deepcopy(_nose_regions_proposal())
+
+
+@lru_cache(maxsize=1)
+def _nose_regions_proposal() -> dict[str, Any]:
     data = load_flame_data()
     v = data.v_template
     outer = _outer_skin_vertex_mask()
     lms = find_anatomical_flame_vertices()
-    mirror = compute_mirror_map(v)
+    mirror = compute_mirror_map()
 
     nas = v[lms["nasion"]]
     tip = v[lms["pronasale"]]
@@ -322,6 +442,7 @@ def build_nose_regions_proposal() -> dict[str, Any]:
     }
 
 
+@lru_cache(maxsize=1)
 def _find_extra_flame_anchors() -> dict[int, np.ndarray]:
     """TPS hizalaması için MediaPipe nokta indeksi -> FLAME 3D koordinatı çapa eşlemesi."""
     data = load_flame_data()
@@ -367,10 +488,13 @@ def _find_extra_flame_anchors() -> dict[int, np.ndarray]:
         0: v[lms["labrale_superius"]],
         17: lip_low,
         152: chin,
-        327: v[lms["alare_left"]],
-        98: v[lms["alare_right"]],
-        358: v[lms["alar_flare_left"]] if "alar_flare_left" in lms else v[lms["alare_left"]],
-        129: v[lms["alare_right"]],
+        # Kanat noktaları gerçek yüzlerde ölçülen konuma göre (kalibrasyon): MP 98/327 kanat tabanı (subalare,
+        # 1.2 mm), MP 129/358 kanat-yanak oluğu (5.6 mm). Eskiden 129/358 de alare'ye, yani 98/327 ile aynı
+        # vertex'e düşüyordu (alar_flare_* anahtarı hiç yoktu).
+        327: v[lms["subalare_left"]],
+        98: v[lms["subalare_right"]],
+        358: v[lms["alar_crease_left"]],
+        129: v[lms["alar_crease_right"]],
         362: eye_inner_l,
         133: mir_xyz(eye_inner_l),
         263: eye_outer_l,
@@ -444,30 +568,16 @@ def _canonical_mp_points_from_flame_render() -> np.ndarray | None:
     return pts3d
 
 
-def _build_and_save_embedding(out_npz: Path) -> None:
+def project_targets_to_template_surface(targets: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """3D hedefleri (şablon çerçevesi, metre) şablonun dış deri üçgenlerine izdüşürür: (üçgen, barycentric)."""
     import trimesh.triangles as tri_ops
-    from scipy.interpolate import RBFInterpolator
     from scipy.spatial import cKDTree
 
     data = load_flame_data()
     v = data.v_template.astype(np.float64)
     faces = data.faces
     outer = _outer_skin_vertex_mask()
-
-    mp_canon = _canonical_mp_points_from_flame_render()
-    anchors = _find_extra_flame_anchors()
-    mp_idx_arr = np.array(FITTING_MP_INDICES, dtype=np.int64)
-
-    if mp_canon is not None:
-        anchor_keys = sorted(anchors.keys())
-        src_pts = mp_canon[anchor_keys]
-        dst_pts = np.stack([anchors[k] for k in anchor_keys], axis=0)
-        rbf = RBFInterpolator(src_pts, dst_pts, kernel="thin_plate_spline", smoothing=1e-5)
-        warped_targets = rbf(mp_canon[mp_idx_arr])
-    else:
-        anchor_keys = [k for k in FITTING_MP_INDICES if k in anchors]
-        mp_idx_arr = np.array(anchor_keys, dtype=np.int64)
-        warped_targets = np.stack([anchors[k] for k in anchor_keys], axis=0)
+    warped_targets = np.asarray(targets, dtype=np.float64).reshape(-1, 3)
 
     # Sadece dış yüz derisi üçgenlerine izdüşür (rtree gerektirmeden cKDTree + trimesh.triangles.closest_point)
     valid_face_mask = outer[faces].all(axis=1) & (v[faces, 2].mean(axis=1) > -0.04)
@@ -492,22 +602,102 @@ def _build_and_save_embedding(out_npz: Path) -> None:
     bary = tri_ops.points_to_barycentric(tri_vertices, closest_pts).astype(np.float32)
     bary = np.clip(bary, 0.0, 1.0)
     bary /= np.maximum(bary.sum(axis=1, keepdims=True), 1e-8)
+    return orig_face_indices, bary
 
+
+def embedding_from_targets(
+    mp_indices: np.ndarray,
+    targets: np.ndarray,
+    oblique_targets: np.ndarray | None = None,
+) -> LandmarkEmbedding:
+    """Şablon çerçevesindeki hedef noktalardan gömme kurar (kalibrasyon betiği için)."""
+    mp_arr = np.asarray(mp_indices, dtype=np.int64)
+    face_idx, bary = project_targets_to_template_surface(targets)
+    obl_face_idx: np.ndarray | None = None
+    obl_bary: np.ndarray | None = None
+    if oblique_targets is not None:
+        obl_face_idx, obl_bary = project_targets_to_template_surface(oblique_targets)
     weights = np.array(
-        [3.0 if idx in NOSE_MP_SET else (0.5 if idx in CONTOUR_MP_SET else 1.5) for idx in mp_idx_arr],
+        [3.0 if idx in NOSE_MP_SET else (0.5 if idx in CONTOUR_MP_SET else 1.5) for idx in mp_arr.tolist()],
         dtype=np.float32,
     )
+    return LandmarkEmbedding(
+        mp_indices=mp_arr,
+        face_indices=face_idx,
+        bary_coords=bary,
+        weights=weights,
+        oblique_face_indices=obl_face_idx,
+        oblique_bary_coords=obl_bary,
+    )
 
+
+def embedding_tag() -> str:
+    """Önbellek etiketi: üretim sürümü + kalibre hedeflerin özeti (hedefler değişince önbellek tazelenir)."""
+    import hashlib
+
+    payload = (sorted(CALIBRATED_TEMPLATE_TARGETS.items()), sorted(CALIBRATED_OBLIQUE_TARGETS.items()))
+    digest = hashlib.sha1(repr(payload).encode()).hexdigest()[:10]
+    return f"v{EMBEDDING_VERSION}-{digest}"
+
+
+def template_targets(calibrated: bool = True, oblique: bool = False) -> tuple[np.ndarray, np.ndarray]:
+    """Gömülecek MediaPipe indeksleri ve şablon çerçevesindeki 3D hedefleri (metre).
+
+    Hedefler sentetik FLAME çiziminde MediaPipe'ın bulduğu noktaların anatomik çapalara TPS ile bükülmesidir.
+    `calibrated` ise CALIBRATED_TEMPLATE_TARGETS'taki noktalar gerçek yüzlerde ölçülen konumla değiştirilir;
+    `oblique` ise çapraz görünüm kolumella hedefleri (CALIBRATED_OBLIQUE_TARGETS) üzerine yazılır.
+    """
+    from scipy.interpolate import RBFInterpolator
+
+    mp_canon = _canonical_mp_points_from_flame_render()
+    anchors = _find_extra_flame_anchors()
+    mp_idx_arr = np.array(FITTING_MP_INDICES, dtype=np.int64)
+    if mp_canon is not None:
+        anchor_keys = sorted(anchors.keys())
+        src_pts = mp_canon[anchor_keys]
+        dst_pts = np.stack([anchors[k] for k in anchor_keys], axis=0)
+        rbf = RBFInterpolator(src_pts, dst_pts, kernel="thin_plate_spline", smoothing=1e-5)
+        targets = rbf(mp_canon[mp_idx_arr])
+    else:
+        known = dict(anchors)
+        if calibrated:
+            known.update({k: np.asarray(val, dtype=np.float64) for k, val in CALIBRATED_TEMPLATE_TARGETS.items()})
+        anchor_keys = [k for k in FITTING_MP_INDICES if k in known]
+        mp_idx_arr = np.array(anchor_keys, dtype=np.int64)
+        targets = np.stack([known[k] for k in anchor_keys], axis=0)
+    if calibrated:
+        for row, mp_i in enumerate(mp_idx_arr.tolist()):
+            if mp_i in CALIBRATED_TEMPLATE_TARGETS:
+                targets[row] = CALIBRATED_TEMPLATE_TARGETS[mp_i]
+            if oblique and mp_i in CALIBRATED_OBLIQUE_TARGETS:
+                targets[row] = CALIBRATED_OBLIQUE_TARGETS[mp_i]
+    return mp_idx_arr, np.asarray(targets, dtype=np.float64)
+
+
+def _build_and_save_embedding(out_npz: Path) -> LandmarkEmbedding:
+    mp_idx_arr, targets = template_targets(calibrated=True, oblique=False)
+    obl_targets = targets.copy()
+    for row, mp_i in enumerate(mp_idx_arr.tolist()):
+        if mp_i in CALIBRATED_OBLIQUE_TARGETS:
+            obl_targets[row] = CALIBRATED_OBLIQUE_TARGETS[mp_i]
+    emb = embedding_from_targets(mp_idx_arr, targets, oblique_targets=obl_targets)
+    if len(emb.mp_indices) < len(FITTING_MP_INDICES):
+        # Testlerde landmarks.detect sahtelendiyse eksik gömmeyi diske yazıp gerçek önbelleği bozma
+        return emb
     out_npz.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(
         out_npz,
-        mp_indices=mp_idx_arr,
-        face_indices=orig_face_indices,
-        bary_coords=bary,
-        weights=weights,
-        flame_source=np.array(data.source_name),
+        mp_indices=emb.mp_indices,
+        face_indices=emb.face_indices,
+        bary_coords=emb.bary_coords,
+        oblique_face_indices=emb.oblique_face_indices,
+        oblique_bary_coords=emb.oblique_bary_coords,
+        weights=emb.weights,
+        flame_source=np.array(load_flame_data().source_name),
+        embedding_tag=np.array(embedding_tag()),
     )
-    log.info("MediaPipe -> FLAME gömmesi üretildi (%d nokta): %s", len(mp_idx_arr), out_npz)
+    log.info("MediaPipe -> FLAME gömmesi üretildi (%d nokta): %s", len(emb.mp_indices), out_npz)
+    return emb
 
 
 @lru_cache(maxsize=1)
@@ -516,17 +706,24 @@ def load_mp_flame_embedding() -> LandmarkEmbedding:
     npz_path = get_settings().assets_dir / "precomputed" / "mp_to_flame_embedding.npz"
     need_build = not npz_path.is_file()
     if not need_build:
-        # Gömme şablon geometrisinden üretilir: FLAME kaynağı değiştiyse yeniden üret.
+        # Gömme şablon geometrisinden üretilir: FLAME kaynağı ya da üretim sürümü değiştiyse yeniden üret.
         # Etiketsiz eski dosyalar generic_model.pkl ile üretilmişti.
         with np.load(npz_path, allow_pickle=False) as d:
             built_from = str(d["flame_source"]) if "flame_source" in d else LEGACY_EMBEDDING_SOURCE
-        need_build = built_from != load_flame_data().source_name
+            tag = str(d["embedding_tag"]) if "embedding_tag" in d else ""
+        need_build = built_from != load_flame_data().source_name or tag != embedding_tag()
     if need_build:
-        _build_and_save_embedding(npz_path)
+        built = _build_and_save_embedding(npz_path)
+        if built is not None and len(built.mp_indices) < len(FITTING_MP_INDICES):
+            return built
     with np.load(npz_path, allow_pickle=False) as d:
+        obl_f = d["oblique_face_indices"].astype(np.int64) if "oblique_face_indices" in d else None
+        obl_b = d["oblique_bary_coords"].astype(np.float32) if "oblique_bary_coords" in d else None
         return LandmarkEmbedding(
             mp_indices=d["mp_indices"].astype(np.int64),
             face_indices=d["face_indices"].astype(np.int64),
             bary_coords=d["bary_coords"].astype(np.float32),
             weights=d["weights"].astype(np.float32),
+            oblique_face_indices=obl_f,
+            oblique_bary_coords=obl_b,
         )

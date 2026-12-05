@@ -10,15 +10,21 @@ Projede kullanılan tüm modeller, veri setleri ve kütüphaneler aşağıdadır
 | MediaPipe Image Segmenter | `selfie_multiclass_256x256.tflite` | kişi / saç / ten maskesi | Apache-2.0 | ✔ | https://ai.google.dev/edge/mediapipe |
 | FLAME 2023 Open | `flame2023_Open.pkl` | parametrik kafa şablonu | CC-BY-4.0 (atıf zorunlu, aşağıda) | ✔ | https://flame.is.tue.mpg.de |
 | FLAME doku uzayı / UV düzeni | `FLAME_texture.npz` (yalnız kullanılırsa) | UV koordinatları | CC BY-NC-SA 4.0 | ✖ | https://flame.is.tue.mpg.de |
-| MediaPipe→FLAME nokta gömmesi | `assets/precomputed/mp_to_flame_embedding.npz` (kendi ürettiğimiz) | oturtmada nokta eşlemesi | FLAME 2023 Open türevi: CC-BY-4.0 (atıf aşağıda) | ✔ | `backend/app/pipeline/flame/embedding.py` |
-| Ultralytics YOLO (cls) | platformda eğitilen `gozluk`, `alin_kapali` | çekim koşulu sınıflandırma | AGPL-3.0 | ✖ (Enterprise lisansı gerekir) | https://www.ultralytics.com/license |
-| CelebA | Eyeglasses, Bangs, Wearing_Hat etiketleri | sınıflandırıcı eğitim verisi | yalnız ticari olmayan araştırma | ✖ | https://mmlab.ie.cuhk.edu.hk/projects/CelebA.html |
+| MediaPipe→FLAME nokta gömmesi | `assets/precomputed/mp_to_flame_embedding.npz` (kendi ürettiğimiz) | oturtmada nokta eşlemesi | FLAME 2023 Open türevi: CC-BY-4.0 (atıf aşağıda); burun/göz noktaları FEI + AxonData ile kalibre | ✖ (kalibrasyon verisi nedeniyle) | `backend/app/pipeline/flame/embedding.py`, `ml/calibrate_mp_embedding.py` |
+| Ultralytics YOLO26s-seg | `assets/weights/best_seg.pt` (512 px, 7 sınıf) | ten / burun / gözlük maskesi; `GLASSES`, `FOREHEAD_COVERED` uyarısı, dokuda ten maskesi | AGPL-3.0 | ✖ (Enterprise lisansı gerekir) | https://www.ultralytics.com/license |
+| Ultralytics YOLO26s-pose | `assets/weights/best_pose.pt` (512 px, 18 nokta) | MediaPipe'ın yüz bulamadığı profilde burun noktaları (yedek) | AGPL-3.0 | ✖ (Enterprise lisansı gerekir) | https://www.ultralytics.com/license |
+| CelebAMask-HQ (CelebA türevi) | 2.412 görüntü + elle çizilmiş maskeler | YOLO26s-seg eğitim verisi | yalnız ticari olmayan araştırma; kurum dışına kopyalama/dağıtım yok | ✖ | https://github.com/switchablenorms/CelebAMask-HQ |
+| AFLW2000-3D (AFLW türevi) | 2.000 görüntü | YOLO26s-pose eğitim verisi (MediaPipe ile etiketlendi) | yalnız ticari olmayan araştırma (türetilmiş veri dahil) | ✖ | https://www.tugraz.at/index.php?id=17757 |
+| FEI Face Database | 200 kişi × 14 poz | YOLO26s-pose eğitimi, gömme kalibrasyonu, geliştirme ölçümleri | yalnız araştırma; dağıtım ve çoğaltma yok | ✖ | https://fei.edu.br/~cet/facedatabase.html |
+| AxonData yüz/video örnek seti | telefon fotoğrafı + baş çevirme videosu | YOLO26s-pose eğitimi, gömme kalibrasyonu, geliştirme ölçümleri | CC BY-NC 4.0 (tam sürüm ücretli) | ✖ | https://axonlab.ai |
+| BIWI Kinect Head Pose | RGB kareler + baş pozu | yalnız geliştirmede yaw eşiği ölçümü (ürüne yalnız eşik değeri girer) | yalnız araştırma/eğitim, atıf zorunlu | ✖ | https://data.vision.ee.ethz.ch/cvl/gfanelli/head_pose/head_forest.html |
+| DirectMHP BIWI etiketleri | `BIWI_test.json` | BIWI açı etiketleri (yaw ölçümü) | kod GPL-3.0 (doğrulanacak), ağırlıklar MIT; veri BIWI şartlarına tabi | ✖ (BIWI nedeniyle) | https://github.com/hnuzhy/DirectMHP |
 
 Notlar:
 - Doku her zaman kişinin kendi fotoğraflarından üretilir. FLAME'in hazır doku (albedo) modeli kullanılmaz.
 - UV düzeni FLAME doku paketinden alınırsa ✖ geçerlidir. `xatlas` ile kendi UV'mizi üretirsek bu satır kalkar.
-- MediaPipe→FLAME gömmesi hazır alınmaz. `flame/embedding.py` onu FLAME 2023 Open şablonundan üretir: şablondaki anatomik noktalar, şablonun sentetik ön render'ında MediaPipe noktaları ve TPS + en yakın üçgen izdüşümü. Kişisel veri kullanılmaz. FLAME kaynağı değişince gömme yeniden üretilir.
-- Sınıflandırıcılar `BURUN_ENABLE_CLASSIFIERS=false` ile kapatılabilir. Çekirdek akış AGPL ya da CelebA bileşenlerine bağlı değildir.
+- MediaPipe→FLAME gömmesi hazır alınmaz. `flame/embedding.py` onu FLAME 2023 Open şablonundan üretir: şablondaki anatomik noktalar, şablonun sentetik ön render'ında MediaPipe noktaları ve TPS + en yakın üçgen izdüşümü. Kişisel veri kullanılmaz. FLAME kaynağı değişince gömme yeniden üretilir. Burun ve göz noktalarının konumu ayrıca FEI + AxonData yüzlerinde ölçülen kişiler arası medyanla düzeltilir (`CALIBRATED_TEMPLATE_TARGETS`, 35 nokta); dosyada görüntü ya da kişiye ait veri yoktur.
+- YOLO modelleri `BURUN_ENABLE_CLASSIFIERS=false` ile kapatılabilir; akış MediaPipe ile sürer (profilde YOLO-pose yedeği olmadan). Eğitim Ultralytics platformunda yapıldı; takım ve test fotoğrafları yüklenmedi.
 
 ## Kütüphaneler
 

@@ -4,11 +4,11 @@ Plan:
     check(image_rgb, slot, observation, masks=None) -> ValidationResult / list[Issue]
         Hata (yükleme ekranında kırmızı uyarı; üretimi durdurmaz, akış yedek yola geçer. /reconstruct yalnız
         MISSING_PHOTO ve UNSUPPORTED_FILE için 400 döner):
-            FACE_NOT_FOUND, MULTIPLE_FACES, WRONG_POSE (ön |yaw| ≤ 15°, çapraz 25–65° doğru yönde,
-            profil ≥ 70°), SWAPPED_SIDES
+            FACE_NOT_FOUND, MULTIPLE_FACES, WRONG_POSE (MediaPipe yaw'ı: ön |yaw| ≤ 18°, çapraz 15–68° doğru
+            yönde, profil ≥ 40°), SWAPPED_SIDES
         Uyarı:
             BLURRY (yüz kırpıntısında Laplacian varyansı), BAD_LIGHTING (parlaklık, sol/sağ fark),
-            FACE_TOO_SMALL (yüz yüksekliği < görüntünün %30'u), NOT_NEUTRAL (blendshape),
+            FACE_TOO_SMALL (yüz yüksekliği < görüntünün %22'si ya da < 150 px), NOT_NEUTRAL (blendshape),
             GLASSES / FOREHEAD_COVERED / NOSE_OCCLUDED (YOLO-seg; yoksa MediaPipe saç maskesi yedeği)
 """
 
@@ -20,17 +20,26 @@ import numpy as np
 from app.api.schemas import Issue, PhotoSlot
 from app.config import get_settings
 from app.core import errors
-from app.pipeline.landmarks import FaceObservation, classify_view, detect
+from app.pipeline.landmarks import FaceObservation, classify_view, detect, detect_pose_fallback
 from app.pipeline.segmentation import Masks, segment
 
 log = logging.getLogger(__name__)
 
-# Eşikler (dev set üzerinde kalibre edildi)
-BLUR_MIN_LAPLACIAN = 35.0
+# Eşikler (dev set üzerinde kalibre edildi: FEI 88 kişi 766 foto, axon, takım 4 kişi; 2026-12-05)
+# Netlik: yüz 256 px'e normalize Laplace varyansı. FEI (640×480, yumuşak) medyan 21, telefon ~1000; yüz ölçeğinde
+# σ=2 px Gauss bulanıklığı 3-12'ye iner. 10: FEI'de %1,5, takımda %0 yanlış alarm; σ=2 bulanığın %94-100'ü.
+BLUR_MIN_LAPLACIAN = 10.0
 MIN_LUMINANCE = 42.0
 MAX_LUMINANCE = 228.0
 MAX_LR_LIGHT_DIFF = 45.0
-MIN_FACE_HEIGHT_RATIO = 0.30
+# Takım telefon fotoğraflarında yüz %26-28 (yüz 420+ px): uyarı gereksizdi. Asıl sorun düşük çözünürlüklü yüz.
+MIN_FACE_HEIGHT_RATIO = 0.22
+MIN_FACE_HEIGHT_PX = 150.0
+# Poz pencereleri MediaPipe yaw'ıyla (derece). MediaPipe profile yaklaştıkça açıyı küçük okur: FEI 90° alanı
+# medyan 50, takımın 90° fotoğrafları 51-69 (bulamazsa YOLO-pose ±80 verir); 45° alanı FEI medyan 25, takım 30-44.
+FRONT_MAX_YAW = 18.0
+OBLIQUE_YAW = (15.0, 68.0)
+PROFILE_MIN_YAW = 40.0
 
 # Blendshape ifade eşikleri
 SMILE_MAX = 0.45
@@ -58,54 +67,23 @@ def _make_issue(code: str, fallback_msg: str) -> Issue:
     return Issue(code=code, severity="warning", message=fallback_msg)
 
 
-def _estimate_profile_silhouette_yaw(person_mask: np.ndarray) -> float | None:
-    """MediaPipe tam ±90° profilde yüz bulamazsa kişi silüetinin yatay burun çıkıntısından yaw tahmin eder."""
-    ys, xs = np.where(person_mask)
-    if len(xs) < 400:
-        return None
-    y_top, y_bot = float(np.percentile(ys, 5)), float(np.percentile(ys, 70))
-    head_band = (ys >= y_top) & (ys <= y_bot)
-    if head_band.sum() < 200:
-        return None
-    mid_band = (ys >= y_top + 0.30 * (y_bot - y_top)) & (ys <= y_top + 0.68 * (y_bot - y_top))
-    if mid_band.sum() < 50:
-        return None
-    center_x = float(np.median(xs[head_band]))
-    right_ext = float(np.percentile(xs[mid_band], 98)) - center_x
-    left_ext = center_x - float(np.percentile(xs[mid_band], 2))
-    if abs(right_ext - left_ext) < 6.0:
-        return None
-    # Burun görüntüde sağa (+X) uzanıyorsa kamera kişinin sağındadır (+yaw)
-    return 82.0 if right_ext > left_ext else -82.0
-
-
 def _check_pose(slot: PhotoSlot | None, yaw: float) -> list[Issue]:
     if slot is None:
         return []
     if slot == "front":
-        return [_make_issue("WRONG_POSE", "")] if abs(yaw) > 18.0 else []
-    if slot == "right45":
-        if -68.0 <= yaw <= -20.0:
+        return [_make_issue("WRONG_POSE", "")] if abs(yaw) > FRONT_MAX_YAW else []
+    signed = yaw if slot in ("right45", "right90") else -yaw  # + = doğru taraf
+    if slot in ("right45", "left45"):
+        lo, hi = OBLIQUE_YAW
+        if lo <= -signed <= hi:
             return [_make_issue("SWAPPED_SIDES", "")]
-        if not (20.0 <= yaw <= 68.0):
+        if not (lo <= signed <= hi):
             return [_make_issue("WRONG_POSE", "")]
         return []
-    if slot == "left45":
-        if 20.0 <= yaw <= 68.0:
+    if slot in ("right90", "left90"):
+        if signed <= -PROFILE_MIN_YAW:
             return [_make_issue("SWAPPED_SIDES", "")]
-        if not (-68.0 <= yaw <= -20.0):
-            return [_make_issue("WRONG_POSE", "")]
-        return []
-    if slot == "right90":
-        if yaw <= -62.0:
-            return [_make_issue("SWAPPED_SIDES", "")]
-        if yaw < 62.0:
-            return [_make_issue("WRONG_POSE", "")]
-        return []
-    if slot == "left90":
-        if yaw >= 62.0:
-            return [_make_issue("SWAPPED_SIDES", "")]
-        if yaw > -62.0:
+        if signed < PROFILE_MIN_YAW:
             return [_make_issue("WRONG_POSE", "")]
     return []
 
@@ -244,18 +222,19 @@ def evaluate(
     obs = observation if observation is not None else detect(image_rgb)
     seg_masks = masks
 
+    # Profilde MediaPipe yüz bulamazsa YOLO-pose burun doğrultusu açıyı verir. (Kişi silüetinin sağ-sol
+    # asimetrisiyle tahmin kaldırıldı: omuz ve saç yüzünden profili önden ayıramıyordu.)
+    if obs is None and slot in {"right90", "left90", None}:
+        try:
+            obs = detect_pose_fallback(image_rgb)
+        except Exception:
+            log.exception("YOLO-pose profil yedeği başarısız")
+    if obs is not None and obs.source != "mediapipe":
+        # Yalnız 18 nokta var (diğerleri NaN): MediaPipe'a özgü göz/alın/ifade denetimleri yapılmaz
+        return QualityReport(
+            detected_view=classify_view(obs.yaw), yaw=round(obs.yaw, 2), pitch=0.0, issues=_check_pose(slot, obs.yaw)
+        )
     if obs is None:
-        # Profil görünümde MediaPipe başarısız olursa kişi silüetiyle yedek açı kontrolü
-        if slot in {"right90", "left90", None}:
-            try:
-                seg_masks = seg_masks or segment(image_rgb, use_yolo=False)
-                sil_yaw = _estimate_profile_silhouette_yaw(seg_masks.person)
-                if sil_yaw is not None:
-                    det_view = classify_view(sil_yaw)
-                    pose_issues = _check_pose(slot, sil_yaw)
-                    return QualityReport(detected_view=det_view, yaw=sil_yaw, pitch=0.0, issues=pose_issues)
-            except Exception:
-                log.exception("silüet yedek kontrolü başarısız")
         return QualityReport(detected_view=slot, issues=[_make_issue("FACE_NOT_FOUND", "")])
 
     issues: list[Issue] = []
@@ -266,8 +245,9 @@ def evaluate(
     issues.extend(_check_pose(slot, obs.yaw))
 
     h = image_rgb.shape[0]
-    face_h_ratio = (obs.face_bbox[3] - obs.face_bbox[1]) / max(float(h), 1.0)
-    if face_h_ratio < MIN_FACE_HEIGHT_RATIO:
+    face_h_px = obs.face_bbox[3] - obs.face_bbox[1]
+    face_h_ratio = face_h_px / max(float(h), 1.0)
+    if face_h_ratio < MIN_FACE_HEIGHT_RATIO or face_h_px < MIN_FACE_HEIGHT_PX:
         issues.append(_make_issue("FACE_TOO_SMALL", ""))
 
     issues.extend(_check_blur_and_lighting(image_rgb, obs))

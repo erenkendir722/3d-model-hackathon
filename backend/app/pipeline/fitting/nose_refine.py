@@ -10,22 +10,23 @@ PLAN.md §3 şartnamesi:
 """
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
-from app.config import get_settings, resolve_device
+from app.config import get_settings
 from app.pipeline import landmarks
 from app.pipeline.fitting.losses import (
     build_mesh_laplacian_indices,
     differential_laplacian_loss,
 )
-from app.pipeline.fitting.multiview_fit import FitResult
+from app.pipeline.fitting.multiview_fit import FITTING_DEVICE, FitResult
 from app.pipeline.flame.embedding import (
     NOSE_MP_SET,
     build_nose_regions_proposal,
     find_anatomical_flame_vertices,
+    is_oblique_observation,
     load_mp_flame_embedding,
 )
 from app.pipeline.io import LoadedImage
@@ -34,6 +35,15 @@ from app.pipeline.segmentation import Masks, segment
 log = logging.getLogger(__name__)
 
 MAX_OFFSET_M = 0.012  # en fazla ±12 mm elastik ince ayar
+SILHOUETTE_BAND_MM = 1.5  # silüet eşleştirmesinde satır bandı: her bantta yalnız en öndeki nokta
+# Emniyet: ince ayar sonrası pronasale-subnasale-labrale superius açısı bu aralık dışındaysa sonuç atılır
+NASOLABIAL_RANGE_DEG = (75.0, 150.0)
+# Üst dudak (filtrum → labrale superius) subnasale'nin yer değiştirmesini izler. Dudakta gözlem yok; zarf dışında
+# kalınca subnasale 2-3 mm öne gelirken ls yerinde duruyor, aradaki basamak nazolabial açıyı 8-22° açıyordu.
+# Ağırlık ls'nin UPPER_LIP_FADE_M altında (stomion) ve yanlarda ağız köşesine varmadan 0'a söner.
+UPPER_LIP_FADE_M = 0.003
+UPPER_LIP_HALF_WIDTH_M = (0.010, 0.020)  # |x| bu aralıkta 1 → 0
+UPPER_LIP_FOLLOW = 3e-3  # izleme terimi ağırlığı, mm² başına
 
 
 @dataclass
@@ -41,9 +51,145 @@ class NoseRefineResult:
     """Burun ince ayarı çıktısı ve profil kontur hatası (mm)."""
 
     vertices: np.ndarray  # (5023, 3) float32, metre
-    cameras: list[dict[str, Any]]
+    cameras: list[dict[str, Any]]  # fotoğraf alanlarının kameraları (profil kamerası silüetle hizalanmış olabilir)
     contour_error_before_mm: float | None = None
     contour_error_after_mm: float | None = None
+    all_cameras: dict[str, dict[str, Any]] = field(default_factory=dict)  # video_<i> dahil; doku bunu kullanır
+    accepted: bool = True  # False: ince ayar emniyet denetiminden geçemedi, oturtma vertex'leri döndü
+    # FitResult.estimated_views: kamerası varsayım olan görünümler (silüete hizalansa da doku için güvenilmez)
+    estimated_views: list[str] = field(default_factory=list)
+
+
+def _nasolabial_deg(vertices: np.ndarray, lms_idx: dict[str, int]) -> float:
+    """Orta hat profil düzleminde (y, z) pronasale-subnasale-labrale superius açısı, derece."""
+    prn, sub, ls = (vertices[lms_idx[k], 1:].astype(np.float64) for k in ("pronasale", "subnasale", "labrale_superius"))
+    a, b = prn - sub, ls - sub
+    cos = float(a @ b / (np.linalg.norm(a) * np.linalg.norm(b) + 1e-12))
+    return float(np.degrees(np.arccos(np.clip(cos, -1.0, 1.0))))
+
+
+def _px_per_mm(cam_dict: dict[str, Any], z: np.ndarray) -> float:
+    return float(cam_dict["K"][0][0]) / max(float(np.median(z)), 1e-6) / 1000.0
+
+
+def _outermost_pairs(
+    px: np.ndarray,
+    is_right: bool,
+    contour_x: dict[int, float],
+    band_px: float,
+    y_range: tuple[float, float] | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Her yatay bantta silüeti oluşturan (en öndeki) mesh noktası ve o satırdaki fotoğraf silüeti x'i.
+
+    Profilde bir satırın silüetini yalnız en öndeki nokta oluşturur. Gerideki noktalar (kolumella altı,
+    burun deliği tabanı) da silüete çekilirse burun ile üst dudak arasındaki çukur dolar ve gaga oluşur.
+    """
+    sign = 1.0 if is_right else -1.0
+    bands = np.floor(px[:, 1] / max(band_px, 1.0)).astype(np.int64)
+    best: dict[int, int] = {}
+    for i, b in enumerate(bands.tolist()):
+        j = best.get(b)
+        if j is None or sign * px[i, 0] > sign * px[j, 0]:
+            best[b] = i
+    idx: list[int] = []
+    tgt: list[float] = []
+    for i in best.values():
+        if y_range is not None and not (y_range[0] <= px[i, 1] <= y_range[1]):
+            continue
+        yi = round(float(px[i, 1]))
+        if yi in contour_x:
+            idx.append(i)
+            tgt.append(contour_x[yi])
+    return np.asarray(idx, dtype=np.int64), np.asarray(tgt, dtype=np.float64)
+
+
+def _silhouette_landmark_rows(
+    contour_x: dict[int, float], is_right: bool, y_tip_pred: float, nose_len_px: float
+) -> dict[str, tuple[float, float]] | None:
+    """Profil silüetinden glabella, nasion, pronasale, subnasale ve labrale superius (x, y) noktalarını bulur.
+
+    Arama mesh'in tahmini burun ucu satırı çevresinde yapılır; dikey hizasızlık ±%80 burun boyuna kadar tolere edilir.
+    """
+    length = max(nose_len_px, 10.0)
+    y_lo, y_hi = int(y_tip_pred - 2.4 * length), int(y_tip_pred + 1.6 * length)
+    ys = np.arange(y_lo, y_hi + 1)
+    xs = np.array([contour_x.get(int(y), np.nan) for y in ys], dtype=np.float64)
+    ok = ~np.isnan(xs)
+    if ok.mean() < 0.7:
+        return None
+    xs = np.interp(ys, ys[ok], xs[ok])
+    sign = 1.0 if is_right else -1.0
+    k = max(3, int(0.06 * length) * 2 + 1)
+    fwd = np.convolve(np.pad(sign * xs, k // 2, mode="edge"), np.ones(k) / k, mode="valid")
+
+    def arg(lo: float, hi: float, fn: Any) -> int | None:
+        a, b = max(0, int(lo)), min(len(fwd), int(hi))
+        return a + int(fn(fwd[a:b])) if b - a >= 3 else None
+
+    off = y_lo  # dizi indeksi + off = piksel satırı
+    i_tip = arg(y_tip_pred - 0.8 * length - off, y_tip_pred + 0.8 * length - off, np.argmax)
+    if i_tip is None:
+        return None
+    i_nas = arg(i_tip - 1.5 * length, i_tip - 0.4 * length, np.argmin)
+    i_sub = arg(i_tip + 0.05 * length, i_tip + 0.6 * length, np.argmin)
+    if i_nas is None or i_sub is None:
+        return None
+    i_gl = arg(i_nas - 0.6 * length, i_nas - 0.1 * length, np.argmax)
+    i_ls = arg(i_sub + 0.05 * length, i_sub + 0.6 * length, np.argmax)
+    if i_gl is None or i_ls is None or not (i_gl < i_nas < i_tip < i_sub < i_ls):
+        return None
+    return {
+        name: (float(xs[i]), float(ys[i]))
+        for name, i in (
+            ("glabella", i_gl),
+            ("nasion", i_nas),
+            ("pronasale", i_tip),
+            ("subnasale", i_sub),
+            ("labrale_superius", i_ls),
+        )
+    }
+
+
+def _align_profile_camera_similarity(
+    vertices: np.ndarray,
+    lms_idx: dict[str, int],
+    cam_dict: dict[str, Any],
+    contour_x: dict[int, float],
+    is_right: bool,
+) -> dict[str, Any] | None:
+    """MediaPipe'ın yüz bulamadığı profilde kamerayı silüete 2D benzerlikle (ölçek + yatay + dikey) hizalar.
+
+    Hizalama burun DIŞI noktalarla yapılır (glabella, nasion, labrale superius): burun ucu ve subnasale
+    ince ayarın kendisinin bulacağı şeydir, onlara hizalamak burun farkını ölçeğe gömerdi.
+    Görüntü düzleminde u' = s·u + t, K matrisine yazılır: K' = [[s·fx, 0, s·cx+tx], [0, s·fy, s·cy+ty], [0, 0, 1]].
+    """
+    names = ("glabella", "nasion", "pronasale", "labrale_superius")
+    px, _ = _project_np(vertices[[lms_idx[n] for n in names]], cam_dict)
+    pred = dict(zip(names, px, strict=True))
+    nose_len_px = float(np.linalg.norm(pred["pronasale"] - pred["nasion"]))
+    sil = _silhouette_landmark_rows(contour_x, is_right, float(pred["pronasale"][1]), nose_len_px)
+    if sil is None:
+        return None
+    anchors = ("glabella", "nasion", "labrale_superius")
+    p = np.stack([pred[n] for n in anchors])
+    q = np.array([sil[n] for n in anchors], dtype=np.float64)
+    pc, qc = p.mean(axis=0), q.mean(axis=0)
+    denom = float(((p - pc) ** 2).sum())
+    if denom < 1e-6:
+        return None
+    s = float(np.clip(((p - pc) * (q - qc)).sum() / denom, 0.85, 1.18))
+    t = qc - s * pc
+    resid = float(np.sqrt((((s * p + t) - q) ** 2).sum(axis=1).mean()))
+    if resid > 0.15 * nose_len_px * s:
+        log.warning("profil silüet hizası tutarsız (artık %.1f px)", resid)
+        return None
+    k_old = np.asarray(cam_dict["K"], dtype=np.float64)
+    k_new = [
+        [s * k_old[0, 0], 0.0, s * k_old[0, 2] + t[0]],
+        [0.0, s * k_old[1, 1], s * k_old[1, 2] + t[1]],
+        [0.0, 0.0, 1.0],
+    ]
+    return {**cam_dict, "K": k_new}
 
 
 def _build_two_ring_nose_envelope(faces: np.ndarray, n_verts: int, core_ids: list[int]) -> np.ndarray:
@@ -71,6 +217,19 @@ def _build_two_ring_nose_envelope(faces: np.ndarray, n_verts: int, core_ids: lis
     for vi in ring2:
         env[vi] = 0.22
     return env
+
+
+def _upper_lip_weights(v: np.ndarray, lms_idx: dict[str, int]) -> np.ndarray:
+    """Üst dudak ön yüzü için 0-1 ağırlık: subnasale altından ls'ye 1, ls altında stomiona doğru ve yanlarda
+    ağız köşesine doğru doğrusal sönüm. `v` kanonik çerçevede (şablon ya da oturtma)."""
+    sub, ls = v[lms_idx["subnasale"]], v[lms_idx["labrale_superius"]]
+    y, ax = v[:, 1], np.abs(v[:, 0])
+    vert = np.clip((y - (ls[1] - UPPER_LIP_FADE_M)) / UPPER_LIP_FADE_M, 0.0, 1.0)
+    x0, x1 = UPPER_LIP_HALF_WIDTH_M
+    lat = np.clip((x1 - ax) / (x1 - x0), 0.0, 1.0)
+    # Yalnız ön yüz: ağız içi ve yanak arkası dışarıda kalır
+    region = (y <= sub[1]) & (v[:, 2] >= ls[2] - 0.010)
+    return np.where(region, vert * lat, 0.0).astype(np.float32)
 
 
 def _extract_profile_front_contour(person_mask: np.ndarray, is_right_profile: bool) -> dict[int, float]:
@@ -105,40 +264,6 @@ def _project_np(pts: np.ndarray, cam_dict: dict[str, Any]) -> tuple[np.ndarray, 
     return (uvw[:, :2] / z[:, None]).astype(np.float64), z
 
 
-def _align_profile_camera_2d(
-    vertices: np.ndarray,
-    lms_idx: dict[str, int],
-    cam_dict: dict[str, Any],
-    contour_x: dict[int, float],
-    is_right_profile: bool,
-) -> dict[str, Any]:
-    """Profil kamerasını burun DIŞI alın ve üst dudak/çene konturuna yatay öteleme ile hizalar."""
-    anchor_vids = [lms_idx["glabella"], lms_idx["nasion"], lms_idx["labrale_superius"]]
-    px, z = _project_np(vertices[anchor_vids], cam_dict)
-
-    dx_samples: list[float] = []
-    for (x_pred, y_pred) in px:
-        yi = round(float(y_pred))
-        if yi in contour_x:
-            dx_samples.append(contour_x[yi] - x_pred)
-
-    if not dx_samples:
-        return cam_dict
-
-    # Medyan piksel kaymasını kamera t_x ötelemesine çevir: dx_px ≈ f * dt_x / z
-    dx_med = float(np.median(dx_samples))
-    # Aşırı sıçramayı sınırla (en çok görüntünün %18'i)
-    dx_med = float(np.clip(dx_med, -0.18 * cam_dict["width"], 0.18 * cam_dict["width"]))
-    f_px = float(cam_dict["K"][0][0])
-    z_med = float(np.median(z))
-    dt_x = dx_med * z_med / max(f_px, 1.0)
-
-    t_new = np.asarray(cam_dict["t"], dtype=np.float64).reshape(3).copy()
-    t_new[0] += dt_x
-    del is_right_profile
-    return {**cam_dict, "t": t_new.tolist()}
-
-
 def _dorsum_profile_chain_indices(vertices: np.ndarray, nose_ids: list[int], lms_idx: dict[str, int]) -> np.ndarray:
     """Nasion ile Subnasale arasında orta hat burun sırtı/ucu/kolumella omurga vertex'lerini sıralı döndürür."""
     nas_y = float(vertices[lms_idx["nasion"], 1])
@@ -166,16 +291,15 @@ def _measure_profile_contour_error_mm(
     chain_idx: np.ndarray,
     cam_dict: dict[str, Any],
     contour_x: dict[int, float],
+    is_right: bool,
 ) -> float | None:
+    """Mesh'in izdüşen burun profili (her bantta en öndeki nokta) ile fotoğraf silüeti arasındaki ortalama fark, mm."""
     px, z = _project_np(vertices[chain_idx], cam_dict)
-    f_px = float(cam_dict["K"][0][0])
-    errs_mm: list[float] = []
-    for (xp, yp), zp in zip(px, z, strict=False):
-        yi = round(float(yp))
-        if yi in contour_x:
-            err_px = abs(xp - contour_x[yi])
-            errs_mm.append((err_px * zp / max(f_px, 1.0)) * 1000.0)
-    return float(np.mean(errs_mm)) if errs_mm else None
+    ppm = _px_per_mm(cam_dict, z)
+    idx, tgt = _outermost_pairs(px, is_right, contour_x, SILHOUETTE_BAND_MM * ppm)
+    if len(idx) < 5:
+        return None
+    return float(np.mean(np.abs(px[idx, 0] - tgt))) / ppm
 
 
 def refine_nose(
@@ -189,7 +313,7 @@ def refine_nose(
     import torch
     import torch.nn.functional as f_nn
 
-    device_str = resolve_device(get_settings().device)
+    device_str = FITTING_DEVICE
     device = torch.device(device_str)
 
     v_base_np = fit.vertices.astype(np.float32).copy()
@@ -198,7 +322,9 @@ def refine_nose(
 
     regions = build_nose_regions_proposal()["regions"]
     lms_idx = find_anatomical_flame_vertices()
-    envelope_np = _build_two_ring_nose_envelope(faces, n_verts, regions["nose_all"])
+    lip_w_np = _upper_lip_weights(v_base_np, lms_idx)
+    lip_w_np[regions["nose_all"]] = 0.0  # burun çekirdeği kendi gözlemleriyle oturur, dudağı izlemez
+    envelope_np = np.maximum(_build_two_ring_nose_envelope(faces, n_verts, regions["nose_all"]), lip_w_np)
     chain_idx_np = _dorsum_profile_chain_indices(v_base_np, regions["nose_all"], lms_idx)
 
     emb = load_mp_flame_embedding()
@@ -230,10 +356,16 @@ def refine_nose(
             contour_x = _extract_profile_front_contour(m_prof.person, is_right_profile=is_right)
             if len(contour_x) < 40:
                 continue
-            # Eğer bu profil görünümünde MediaPipe gözlemi yoksa kamerayı 2D silüetle hizala
+            # Kamera yüz noktasıyla kurulmadıysa (varsayılan ±90°) silüete ölçek + yatay + dikey hizala.
+            # Hiza tutmazsa bu profil silüeti kullanılmaz: yalnız yatay hizalı kamera burnu alın ya da dudak
+            # satırına göre iter ve önce/sonra hatası aynı yanlış kamerayla ölçüldüğü için fark edilmez.
             cam_aligned = cam_by_view[p_slot]
-            if p_slot not in obs_map:
-                cam_aligned = _align_profile_camera_2d(v_base_np, lms_idx, cam_aligned, contour_x, is_right)
+            if p_slot in fit.estimated_views or p_slot not in obs_map:
+                cam_sim = _align_profile_camera_similarity(v_base_np, lms_idx, cam_aligned, contour_x, is_right)
+                if cam_sim is None:
+                    log.warning("profil kamerası silüete hizalanamadı, %s silüeti kullanılmıyor", p_slot)
+                    continue
+                cam_aligned = cam_sim
                 cam_by_view[p_slot] = cam_aligned
             profile_targets.append((p_slot, is_right, cam_aligned, contour_x))
         except Exception:
@@ -258,8 +390,8 @@ def refine_nose(
     # Başlangıç profil kontur hatasını ölç
     err_before_list = [
         e
-        for (_, _, c_al, cx_map) in profile_targets
-        if (e := _measure_profile_contour_error_mm(v_base_np, chain_idx_np, c_al, cx_map)) is not None
+        for (_, is_r, c_al, cx_map) in profile_targets
+        if (e := _measure_profile_contour_error_mm(v_base_np, chain_idx_np, c_al, cx_map, is_r)) is not None
     ]
     err_before = float(np.mean(err_before_list)) if err_before_list else None
 
@@ -267,7 +399,12 @@ def refine_nose(
     has_obs = any(s in cam_by_view for s in obs_map)
     if not has_obs and not profile_targets and front_alar_span_px is None:
         updated_photo_cams = [cam_by_view[c["view"]] for c in fit.cameras]
-        return NoseRefineResult(vertices=v_base_np, cameras=updated_photo_cams)
+        return NoseRefineResult(
+            vertices=v_base_np,
+            cameras=updated_photo_cams,
+            all_cameras={k: cam_by_view.get(k, c) for k, c in fit.all_cameras.items()},
+            estimated_views=list(fit.estimated_views),
+        )
 
     v_base_t = torch.tensor(v_base_np, dtype=torch.float32, device=device)
     faces_t = torch.tensor(faces, dtype=torch.long, device=device)
@@ -279,12 +416,18 @@ def refine_nose(
     deg_t = torch.tensor(deg_inv, dtype=torch.float32, device=device)
     lap_w_t = torch.tensor((envelope_np > 0).astype(np.float32), device=device)
 
+    lip_ids_np = np.flatnonzero(lip_w_np > 0)
+    lip_ids_t = torch.as_tensor(lip_ids_np, dtype=torch.long, device=device)
+    lip_f_t = torch.as_tensor(lip_w_np[lip_ids_np], dtype=torch.float32, device=device).view(-1, 1)
     raw_delta = torch.zeros((n_verts, 3), dtype=torch.float32, device=device, requires_grad=True)
     opt = torch.optim.Adam([raw_delta], lr=0.0008)
 
+    emb_obl = emb.for_view(oblique=True)
     nose_mp_idx = emb.mp_indices[nose_emb_mask]
     nose_f_idx = torch.tensor(emb.face_indices[nose_emb_mask], dtype=torch.long, device=device)
     nose_bary = torch.tensor(emb.bary_coords[nose_emb_mask], dtype=torch.float32, device=device)
+    nose_f_idx_obl = torch.tensor(emb_obl.face_indices[nose_emb_mask], dtype=torch.long, device=device)
+    nose_bary_obl = torch.tensor(emb_obl.bary_coords[nose_emb_mask], dtype=torch.float32, device=device)
     chain_t = torch.tensor(chain_idx_np, dtype=torch.long, device=device)
 
     def cam_tensors(cdict: dict[str, Any]) -> tuple[Any, Any, Any, float]:
@@ -299,13 +442,21 @@ def refine_nose(
         if vname not in cam_by_view:
             continue
         kt, rt, tt, diag = cam_tensors(cam_by_view[vname])
-        tgt = torch.tensor(ob.landmarks_px[nose_mp_idx], dtype=torch.float32, device=device)
-        obs_cam_cache.append((kt, rt, tt, diag, tgt))
+        # YOLO-pose gözleminde yalnız ölçülen noktalar (valid) hedeftir; diğerleri NaN
+        ok = ob.valid[nose_mp_idx] if ob.valid is not None else np.ones(len(nose_mp_idx), dtype=bool)
+        if not ok.any():
+            continue
+        sel_t = torch.as_tensor(np.flatnonzero(ok), dtype=torch.long, device=device)
+        tgt = torch.tensor(ob.landmarks_px[nose_mp_idx][ok], dtype=torch.float32, device=device)
+        obs_cam_cache.append((kt, rt, tt, diag, tgt, sel_t, is_oblique_observation(ob)))
+    has_obl_obs = any(item[6] for item in obs_cam_cache)
 
     prof_cache = []
     for _, is_right, cdict, cx_map in profile_targets:
         kt, rt, tt, diag = cam_tensors(cdict)
-        prof_cache.append((is_right, kt, rt, tt, diag, cx_map))
+        _, z_chain = _project_np(v_base_np[chain_idx_np], cdict)
+        band_px = SILHOUETTE_BAND_MM * _px_per_mm(cdict, z_chain)
+        prof_cache.append((is_right, kt, rt, tt, diag, cx_map, band_px))
 
     for _ in range(iters):
         opt.zero_grad()
@@ -315,40 +466,43 @@ def refine_nose(
 
         loss = torch.zeros((), dtype=torch.float32, device=device)
 
-        # Terim 1: Çok açılı yoğun burun noktaları
+        # Terim 1: Çok açılı yoğun burun noktaları (çapraz MediaPipe görünümleri ayrı kolumella hedefiyle)
         if obs_cam_cache:
             tri_v = v_cur[faces_t[nose_f_idx]]  # (Kn, 3, 3)
             pts_nose_3d = torch.einsum("kij,ki->kj", tri_v, nose_bary)
+            pts_nose_obl_3d = (
+                torch.einsum("kij,ki->kj", v_cur[faces_t[nose_f_idx_obl]], nose_bary_obl)
+                if has_obl_obs
+                else pts_nose_3d
+            )
             lm_loss = torch.zeros((), dtype=torch.float32, device=device)
-            for kt, rt, tt, diag, tgt in obs_cam_cache:
-                c_pts = pts_nose_3d @ rt.T + tt
+            for kt, rt, tt, diag, tgt, sel_t, is_obl in obs_cam_cache:
+                pts_src = pts_nose_obl_3d if is_obl else pts_nose_3d
+                c_pts = pts_src[sel_t] @ rt.T + tt
                 px = (c_pts @ kt.T)[:, :2] / c_pts[:, 2:3].clamp(min=1e-4)
                 lm_loss = lm_loss + f_nn.huber_loss(px / diag, tgt / diag, delta=0.015)
             loss = loss + 1.0 * (lm_loss / float(len(obs_cam_cache)))
 
-        # Terim 2: ±90° profil silüet eğrisi uyumu
+        # Terim 2: ±90° profil silüeti, yalnız burun SIRTINDA (nasion -> pronasale satırları).
+        # Satır başına yatay fark ancak eğrinin dik olduğu sırtta anlamlıdır; uç ve kolumellada eğri yataylaşır,
+        # orada yatay çekim burun altını doldurur (gaga). Uç/kolumella/subnasale 2D noktalarla (terim 1) oturur.
         if prof_cache:
             p_loss = torch.zeros((), dtype=torch.float32, device=device)
             chain_3d = v_cur[chain_t]
-            for _, kt, rt, tt, diag, cx_map in prof_cache:
+            dorsum_ends = v_cur[[lms_idx["nasion"], lms_idx["pronasale"]]].detach()
+            for is_right, kt, rt, tt, diag, cx_map, band_px in prof_cache:
                 c_pts = chain_3d @ rt.T + tt
                 px = (c_pts @ kt.T)[:, :2] / c_pts[:, 2:3].clamp(min=1e-4)
-                # Her omurga noktasının mevcut y satırındaki hedef silüet x'i ile yatay farkı
-                y_np = px[:, 1].detach().cpu().numpy()
-                valid_mask = []
-                target_xs = []
-                for yv in y_np:
-                    yi = round(float(yv))
-                    if yi in cx_map:
-                        valid_mask.append(True)
-                        target_xs.append(cx_map[yi])
-                    else:
-                        valid_mask.append(False)
-                        target_xs.append(0.0)
-                vm_t = torch.tensor(valid_mask, dtype=torch.bool, device=device)
-                if vm_t.any():
-                    tx_t = torch.tensor(target_xs, dtype=torch.float32, device=device)[vm_t]
-                    p_loss = p_loss + f_nn.huber_loss(px[vm_t, 0] / diag, tx_t / diag, delta=0.012)
+                e_pts = dorsum_ends @ rt.T + tt
+                e_y = ((e_pts @ kt.T)[:, 1] / e_pts[:, 2].clamp(min=1e-4)).cpu().numpy()
+                # Yalnız her bantta silüeti oluşturan (en öndeki) nokta silüete çekilir; seçim her adımda yenilenir
+                sel, tgt = _outermost_pairs(
+                    px.detach().cpu().numpy(), is_right, cx_map, band_px, (float(e_y.min()), float(e_y.max()))
+                )
+                if len(sel):
+                    sel_t = torch.as_tensor(sel, dtype=torch.long, device=device)
+                    tx_t = torch.as_tensor(tgt, dtype=torch.float32, device=device)
+                    p_loss = p_loss + f_nn.huber_loss(px[sel_t, 0] / diag, tx_t / diag, delta=0.012)
             loss = loss + 1.8 * (p_loss / float(len(prof_cache)))
 
         # Terim 3: Önden YOLO-seg burun kanadı genişliği (A4)
@@ -365,6 +519,12 @@ def refine_nose(
         mag_reg = (delta**2).mean()
         loss = loss + 350.0 * lap_reg + 15.0 * mag_reg
 
+        # Terim 5: üst dudak subnasale'nin yer değiştirmesini sönüm ağırlığıyla izler (subnasale'ye geri etki
+        # yok: detach). Laplace tek başına bunu 90 adımda dudağa yayamıyor.
+        if len(lip_ids_np):
+            follow = delta[lip_ids_t] - lip_f_t * delta[lms_idx["subnasale"]].detach()
+            loss = loss + UPPER_LIP_FOLLOW * ((follow / 1e-3) ** 2).sum(dim=1).mean()
+
         loss.backward()
         opt.step()
 
@@ -374,10 +534,30 @@ def refine_nose(
 
     err_after_list = [
         e
-        for (_, _, c_al, cx_map) in profile_targets
-        if (e := _measure_profile_contour_error_mm(v_refined, chain_idx_np, c_al, cx_map)) is not None
+        for (_, is_r, c_al, cx_map) in profile_targets
+        if (e := _measure_profile_contour_error_mm(v_refined, chain_idx_np, c_al, cx_map, is_r)) is not None
     ]
     err_after = float(np.mean(err_after_list)) if err_after_list else None
+
+    # Emniyet: anatomik olarak saçma ya da silüete daha kötü uyan sonuç atılır, oturtma burnu kalır
+    angle = _nasolabial_deg(v_refined, lms_idx)
+    worse = err_before is not None and err_after is not None and err_after > err_before + 0.5
+    if not (NASOLABIAL_RANGE_DEG[0] <= angle <= NASOLABIAL_RANGE_DEG[1]) or worse:
+        log.warning(
+            "burun ince ayarı reddedildi (nazolabial %.0f°, kontur %s -> %s mm); oturtma burnu kullanılıyor",
+            angle,
+            f"{err_before:.2f}" if err_before is not None else "N/A",
+            f"{err_after:.2f}" if err_after is not None else "N/A",
+        )
+        return NoseRefineResult(
+            vertices=v_base_np,
+            cameras=[dict(c) for c in fit.cameras],
+            contour_error_before_mm=err_before,
+            contour_error_after_mm=err_before,
+            all_cameras={k: dict(c) for k, c in fit.all_cameras.items()},
+            estimated_views=list(fit.estimated_views),
+            accepted=False,
+        )
 
     updated_photo_cams = [cam_by_view[c["view"]] for c in fit.cameras]
     log.info(
@@ -391,4 +571,6 @@ def refine_nose(
         cameras=updated_photo_cams,
         contour_error_before_mm=err_before,
         contour_error_after_mm=err_after,
+        all_cameras={k: cam_by_view.get(k, c) for k, c in fit.all_cameras.items()},
+        estimated_views=list(fit.estimated_views),
     )

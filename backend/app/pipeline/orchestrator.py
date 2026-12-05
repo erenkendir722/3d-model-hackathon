@@ -82,7 +82,7 @@ class Context:
     inputs: JobInputs
     images: dict[str, LoadedImage] = field(default_factory=dict)
     video_frames: list[VideoFrame] = field(default_factory=list)  # kamera görünüm adı: video_<i>
-    observations: dict[str, Any] = field(default_factory=dict)  # Ayhan: alan → landmarks.detect çıktısı
+    observations: dict[str, Any] = field(default_factory=dict)  # alan → landmarks.detect_with_fallback çıktısı
     fit: Any = None  # Ayhan'ın oturtma çıktısı (ham)
     # Kaynak topolojideki geometri: oturtma varsa FLAME (5023 vertex), yoksa yer tutucu elipsoit.
     vertices: np.ndarray | None = None
@@ -122,21 +122,22 @@ def _warn(ctx: Context, code: str) -> None:
 
 
 def _run_landmarks(ctx: Context) -> None:
-    """Her fotoğrafta yüz noktaları (Ayhan: landmarks.detect) → ctx.observations[slot].
+    """Her fotoğrafta yüz noktaları (Ayhan: landmarks.detect_with_fallback) → ctx.observations[slot].
 
-    Bir görünümde hata olursa oturtma o görünümün noktalarını kendisi arar. Ön fotoğrafta yüz yoksa
-    üretim sürer (yedek yol), FACE_NOT_FOUND uyarısı döner.
+    MediaPipe profilde yüz bulamazsa YOLO-pose'un 18 noktası gelir (yalnız ±90° alanlarında). Hata alan ya da
+    yüz bulunmayan görünüm None olur; oturtma None profilde yalnız YOLO-pose'u yeniden dener. Ön fotoğrafta
+    yüz yoksa üretim sürer (yedek yol), FACE_NOT_FOUND uyarısı döner.
     """
     if not get_settings().enable_fitting:
         return
     try:
-        from app.pipeline.landmarks import detect
+        from app.pipeline.landmarks import detect_with_fallback
     except ImportError:
         log.warning("landmarks modülü yok (make setup-pipeline?); oturtma atlanacak")
         return
     for slot, img in ctx.images.items():
         try:
-            observation = detect(img.rgb)
+            observation = detect_with_fallback(img.rgb, slot)
         except Exception:
             log.exception("yüz noktaları çıkarılamadı: %s", slot)
             ctx.observations[slot] = None  # gözlemsiz: kamerası tahmini sayılır (_observed_cameras)
@@ -185,7 +186,9 @@ def _run_nose_refine(ctx: Context) -> None:
         from app.pipeline.fitting import refine_nose
         from app.pipeline.flame import flame_pivot
 
-        refined = refine_nose(ctx.fit, _observed_images(ctx), ctx.observations)
+        # Bütün fotoğraflar gider: gözlemsiz profilin kamerasını ince ayar silüete ölçek + yatay + dikey hizalar,
+        # hiza tutmazsa o silüeti kullanmaz. Doku yine yalnız gözlemli kameraları alır (_observed_cameras).
+        refined = refine_nose(ctx.fit, ctx.images, ctx.observations)
         if np.shape(refined.vertices) != np.shape(ctx.vertices):
             raise ValueError(f"ince ayar vertex sayısını değiştirdi: {np.shape(refined.vertices)}")
         _check_geometry(refined.vertices, ctx.faces)
@@ -234,16 +237,6 @@ def _observed_cameras(ctx: Context, cameras: list[dict[str, Any]]) -> list[dict[
     if dropped:
         log.info("tahmini kameralar doku ve bindirmeden çıkarıldı: %s", dropped)
     return kept
-
-
-def _observed_images(ctx: Context) -> dict[str, LoadedImage]:
-    """İnce ayara giden fotoğraflar: yüz noktaları bulunanlar.
-
-    Gözlemsiz profilin kamerası yalnız yatayda hizalanıyor; silüet terimi burnu alın ya da dudak satırlarına
-    göre itebilir ve profil hatası aynı yanlış kamerayla ölçüldüğü için REFINE_MAX_WORSENING_MM bunu yakalamaz.
-    Oturtma profil kamerasını dikeyde ve ölçekte de hizalayınca bu süzgeç kalkar.
-    """
-    return {slot: img for slot, img in ctx.images.items() if ctx.observations.get(slot) is not None}
 
 
 def _with_video_cameras(

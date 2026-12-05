@@ -81,6 +81,14 @@ def _get_yolo_seg() -> Any | None:
         return None
 
 
+def warmup() -> None:
+    """Sunucu açılışında MediaPipe segmenter'ı ve (varsa) YOLO-seg'i belleğe alıp küçük görüntüyle ısıtır."""
+    try:
+        segment(np.zeros((128, 128, 3), dtype=np.uint8), use_yolo=True)
+    except Exception:
+        log.exception("segmentasyon ısınması başarısız")
+
+
 def _run_yolo_seg(image_rgb: np.ndarray) -> tuple[dict[int, np.ndarray], dict[int, float]] | None:
     model = _get_yolo_seg()
     if model is None:
