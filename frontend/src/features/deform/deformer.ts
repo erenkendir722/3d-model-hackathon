@@ -8,6 +8,7 @@ import { BufferAttribute, type BufferGeometry } from 'three';
 import { TOOL_IDS, TOOLS, type ToolId } from '../../config/tools';
 import { computeSeamlessNormals, weldGroups, type WeldGroups } from '../../three/headModel';
 import { buildToolFields, type ToolField, type ToolRange } from './fields';
+import { createFoldGuard } from './foldGuard';
 import {
   anchorsFromPivot,
   buildNoseFrame,
@@ -37,6 +38,8 @@ export interface Deformer {
   readonly limits: Readonly<Partial<Record<ToolId, ToolRange>>>;
   /** Son uygulanan yer değiştirme, kaynak vertex başına xyz (m). Fark haritası ve ölçümler okur; değiştirmeyin. */
   readonly displacement: Float64Array;
+  /** Son uygulamada katlanma korumasının yumuşatma turu (0 = gerek olmadı). Tanı ve testler için. */
+  readonly foldFixRounds: number;
   /** Kaynak vertex'lerin düzenlenmemiş konumları, xyz (m). */
   readonly source: Float64Array;
   /** GLB vertex → kaynak vertex. */
@@ -101,6 +104,21 @@ function groupsFromVertexMap(vertexMap: ArrayLike<number> | null | undefined, co
   return { groupOf, groupCount };
 }
 
+/** Üçgenleri kaynak vertex üçlülerine çevirir; yalnız en az bir köşesi oynayabilenler (index yoksa ardışık üçlüler). */
+function sourceTriangles(geometry: BufferGeometry, groupOf: Uint32Array, movable: Uint8Array): Uint32Array {
+  const index = geometry.getIndex();
+  const count = index ? index.count : groupOf.length;
+  const out: number[] = [];
+  for (let t = 0; t + 2 < count; t += 3) {
+    const a = groupOf[index ? index.getX(t) : t];
+    const b = groupOf[index ? index.getX(t + 1) : t + 1];
+    const c = groupOf[index ? index.getX(t + 2) : t + 2];
+    if (a === undefined || b === undefined || c === undefined || a === b || b === c || a === c) continue;
+    if (movable[a] || movable[b] || movable[c]) out.push(a, b, c);
+  }
+  return Uint32Array.from(out);
+}
+
 function resolveAnchors(pivot: unknown, positions: Float32Array): NoseAnchors | null {
   const anchors = anchorsFromPivot(pivot) ?? estimateAnchors(positions);
   if (!anchors) return null;
@@ -143,6 +161,9 @@ export function createDeformer(geometry: BufferGeometry, options: DeformerOption
   const touched: number[] = [];
   for (let i = 0; i < count; i++) if (movable[groupOf[i]]) touched.push(i);
   const affected = Uint32Array.from(touched);
+  // Birkaç araç uç değerde aynı bölgede toplanınca katlanmayı önler (foldGuard.ts).
+  const guard = active.length > 0 ? createFoldGuard(sourceTriangles(geometry, groupOf, movable), movable, source) : null;
+  let foldFixRounds = 0;
 
   const displacement = new Float64Array(groupCount * 3);
   const array = position.array as Float32Array;
@@ -154,6 +175,9 @@ export function createDeformer(geometry: BufferGeometry, options: DeformerOption
     tools: active.map(([id]) => id),
     limits: built.limits,
     displacement,
+    get foldFixRounds() {
+      return foldFixRounds;
+    },
     source,
     sourceOf: groupOf,
     apply(values) {
@@ -165,6 +189,7 @@ export function createDeformer(geometry: BufferGeometry, options: DeformerOption
       active.forEach(([, field], t) => {
         if (current[t] !== 0) field.accumulate(current[t], source, displacement);
       });
+      foldFixRounds = guard ? guard.apply(displacement) : 0;
       for (let k = 0; k < affected.length; k++) {
         const i = affected[k];
         const o = 3 * i;

@@ -3,12 +3,13 @@ import { BufferAttribute } from 'three';
 import { TOOL_IDS, TOOLS, type ToolId } from '../../config/tools';
 import { createSyntheticFace, type SyntheticFaceOptions } from '../../dev/syntheticFace';
 import { clampToolValue, createDeformer } from './deformer';
+import { createFoldGuard, MIN_AREA_RATIO } from './foldGuard';
 import { buildNoseFrame, estimateAnchors } from './noseFrame';
 
 const MM = 0.001;
 const DEG = Math.PI / 180;
 /** Genişlik araçlarında değer toplam değişimdir: her taraf değer/2. */
-const WIDTH_TOOLS: readonly ToolId[] = ['tip_width', 'alar_base_width', 'dorsum_width'];
+const WIDTH_TOOLS: readonly ToolId[] = ['tip_width', 'alar_base_width', 'dorsum_width', 'alar_flare'];
 const SYMMETRIC_TOOLS = TOOL_IDS.filter((id) => TOOLS[id].symmetric);
 
 function setup(options: SyntheticFaceOptions = {}) {
@@ -55,6 +56,33 @@ function nearestVertex({ base }: Setup, point: readonly number[]): number {
 /** Aracın uç değerleri: sıfır olmayan min ve max. */
 function extremes(id: ToolId): number[] {
   return [TOOLS[id].min, TOOLS[id].max].filter((v) => v !== 0);
+}
+
+/**
+ * Üçgenlerin izdüşüm alanı oranı: deforme normalin ilk normale izdüşümü / ilk alan.
+ * 1 = değişmedi, ≤ 0 = ters döndü (katlandı). En kötüsünü ve ters dönenlerin sayısını verir.
+ */
+function foldState({ face, position, base }: Setup): { worst: number; flipped: number } {
+  const index = face.geometry.getIndex()!.array;
+  const p = position.array as Float32Array;
+  const normal = (a: ArrayLike<number>, t: number) => {
+    const i = 3 * index[t];
+    const j = 3 * index[t + 1];
+    const k = 3 * index[t + 2];
+    const u = [a[j] - a[i], a[j + 1] - a[i + 1], a[j + 2] - a[i + 2]];
+    const v = [a[k] - a[i], a[k + 1] - a[i + 1], a[k + 2] - a[i + 2]];
+    return [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+  };
+  let worst = Infinity;
+  let flipped = 0;
+  for (let t = 0; t < index.length; t += 3) {
+    const n0 = normal(base, t);
+    const n1 = normal(p, t);
+    const ratio = (n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2]) / (n0[0] * n0[0] + n0[1] * n0[1] + n0[2] * n0[2]);
+    if (ratio <= 0) flipped++;
+    worst = Math.min(worst, ratio);
+  }
+  return { worst, flipped };
 }
 
 // Kemer azaltmanın tam aralığını (−4 mm) sınamak için kemeri 4 mm'den yüksek bir burun.
@@ -279,6 +307,100 @@ describe('PDF §6.3 kuralları', () => {
     expect(s.deformer.limits.dorsal_hump?.min ?? 0).toBeGreaterThan(-0.3);
     s.deformer.apply({ dorsal_hump: 2 });
     expect(largestMove(s).distance / MM).toBeCloseTo(2, 2);
+  });
+});
+
+describe('birlikte kullanım: katlanma yok', () => {
+  const faces: [string, SyntheticFaceOptions][] = [['düz', {}], ['kemerli', HUMPY]];
+
+  it("Eren'in iki örneği: uç kalkıklığı −15 + uzunluk +5, kanat tabanı −4 + açıklık −2", () => {
+    // Önce: 21-23 ve 21 üçgen ters dönüyordu. Kök nedenler fields.ts'te düzeltildi; koruma devreye girmez.
+    for (const [name, options] of faces) {
+      const s = setup(options);
+      for (const values of [{ tip_rotation: -15, nose_length: 5 }, { alar_base_width: -4, alar_flare: -2 }]) {
+        s.deformer.apply(values);
+        const { worst, flipped } = foldState(s);
+        expect(flipped, `${name} ${JSON.stringify(values)}`).toBe(0);
+        expect(worst).toBeGreaterThan(MIN_AREA_RATIO);
+        expect(s.deformer.foldFixRounds).toBe(0);
+      }
+    }
+  });
+
+  it('tek araçlar ve bütün araç çiftleri uç değerlerde katlanmaz; koruma hiç devreye girmez (Δ = değer korunur)', () => {
+    for (const [name, options] of faces) {
+      const s = setup(options);
+      let worstPair = { worst: Infinity, label: '' };
+      for (let a = 0; a < TOOL_IDS.length; a++) {
+        for (let b = a; b < TOOL_IDS.length; b++) {
+          for (const va of extremes(TOOL_IDS[a])) {
+            for (const vb of a === b ? [va] : extremes(TOOL_IDS[b])) {
+              const label = `${name}: ${TOOL_IDS[a]} ${va} + ${TOOL_IDS[b]} ${vb}`;
+              s.deformer.apply({ [TOOL_IDS[a]]: va, [TOOL_IDS[b]]: vb });
+              const { worst, flipped } = foldState(s);
+              expect(flipped, label).toBe(0);
+              expect(s.deformer.foldFixRounds, label).toBe(0);
+              if (worst < worstPair.worst) worstPair = { worst, label };
+            }
+          }
+        }
+      }
+      console.info(`en sıkışan çift: ${worstPair.label}, alan oranı ${worstPair.worst.toFixed(2)}`);
+    }
+  });
+
+  it('bütün araçlar birlikte uç değerlerde: hiçbir üçgen ters dönmez (koruma gerekirse yumuşatır)', () => {
+    for (const [name, options] of faces) {
+      const s = setup(options);
+      let seed = 7;
+      const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+      let worst = Infinity;
+      let guarded = 0;
+      for (let r = 0; r < 150; r++) {
+        const values = Object.fromEntries(TOOL_IDS.map((id) => [id, random() < 0.5 ? TOOLS[id].min : TOOLS[id].max]));
+        s.deformer.apply(values);
+        const state = foldState(s);
+        expect(state.flipped, `${name} ${JSON.stringify(values)}`).toBe(0);
+        worst = Math.min(worst, state.worst);
+        if (s.deformer.foldFixRounds > 0) guarded++;
+      }
+      console.info(`${name}: koruma 150 uç birleşimden ${guarded} tanesinde devrede; en kötü alan oranı ${worst.toFixed(2)}`);
+    }
+  });
+
+  it('koruma: katlanan yer değiştirmeyi yalnız çevresinde yumuşatır; katlanma yoksa dokunmaz', () => {
+    // 1 mm'lik 21×21 düz ızgara (z = 0); ortadaki 3 sütunu 3 mm sola iten keskin bir alan katlar.
+    const n = 21;
+    const source = new Float64Array(3 * n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) source.set([i * MM, j * MM, 0], 3 * (j * n + i));
+    const triangles: number[] = [];
+    for (let j = 0; j + 1 < n; j++) {
+      for (let i = 0; i + 1 < n; i++) {
+        const v = j * n + i;
+        triangles.push(v, v + 1, v + n, v + 1, v + n + 1, v + n);
+      }
+    }
+    const movable = new Uint8Array(n * n);
+    for (let j = 3; j < n - 3; j++) for (let i = 3; i < n - 3; i++) movable[j * n + i] = 1;
+    const guard = createFoldGuard(Uint32Array.from(triangles), movable, source)!;
+
+    const gentle = new Float64Array(3 * n * n);
+    gentle[3 * (10 * n + 10)] = 0.3 * MM;
+    const copy = Float64Array.from(gentle);
+    expect(guard.apply(gentle)).toBe(0);
+    expect(gentle).toEqual(copy);
+
+    const sharp = new Float64Array(3 * n * n);
+    for (let j = 8; j <= 12; j++) for (let i = 9; i <= 11; i++) sharp[3 * (j * n + i)] = -3 * MM;
+    expect(guard.apply(sharp)).toBeGreaterThan(0);
+    for (let t = 0; t < triangles.length; t += 3) {
+      const [a, b, c] = [triangles[t], triangles[t + 1], triangles[t + 2]];
+      const x = (v: number) => source[3 * v] + sharp[3 * v];
+      const y = (v: number) => source[3 * v + 1] + sharp[3 * v + 1];
+      const area = (x(b) - x(a)) * (y(c) - y(a)) - (y(b) - y(a)) * (x(c) - x(a)); // ilk hâli +1 mm²
+      expect(area / (MM * MM)).toBeGreaterThan(0);
+    }
+    for (let v = 0; v < n * n; v++) if (!movable[v]) expect(sharp[3 * v]).toBe(0); // bölge dışı kıpırdamaz
   });
 });
 

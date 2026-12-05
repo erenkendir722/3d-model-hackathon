@@ -40,7 +40,7 @@ Araçlar `frontend/src/config/tools.ts` içinde tanımlıdır.
 
 **Değer tanımı:**
 - Kaydırıcı değeri, **en büyük yer değiştirmeye** (mm) ya da açıya (°) eşittir.
-- Genişlik araçlarında değer, **toplam genişlik değişimidir**; her tarafa değer/2 uygulanır.
+- Genişlik araçlarında (`tip_width`, `alar_base_width`, `dorsum_width`, `alar_flare`) değer, **toplam genişlik değişimidir**; her tarafa değer/2 uygulanır.
 
 **PDF §6.3 kuralları:**
 - Bölge kenarına doğru yumuşak azalma.
