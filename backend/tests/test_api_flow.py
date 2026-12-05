@@ -16,6 +16,14 @@ from app.config import get_settings
 from app.main import create_app
 from app.pipeline.io import load_image
 
+try:  # temel kurulumda (make setup-backend) doku pişirme yok; akış ön izdüşüm yedeğiyle çalışır
+    import open3d  # noqa: F401
+    import xatlas  # noqa: F401
+
+    _HAS_PIPELINE = True
+except ImportError:
+    _HAS_PIPELINE = False
+
 
 def _jpeg(w: int = 800, h: int = 1000, exif_orientation: int | None = None) -> bytes:
     x = np.linspace(0, 255, w, dtype=np.uint8)
@@ -95,8 +103,9 @@ def test_full_flow(client: TestClient) -> None:
     meta = client.get(f"/api/jobs/{job_id}/metadata.json").json()
     assert meta["units"] == "m" and meta["frame"] == {"up": "+Y", "forward": "+Z", "left": "+X"}
     assert len(meta["vertex_map"]) == n_vertices
-    # UV atlası dikişlerde vertex çoğaltır; çoğaltma yoksa doku pişirme yedeğe düşmüş demektir
-    assert meta["flame_vertex_count"] < len(meta["vertex_map"])
+    if _HAS_PIPELINE:
+        # UV atlası dikişlerde vertex çoğaltır; çoğaltma yoksa doku pişirme yedeğe düşmüş demektir
+        assert meta["flame_vertex_count"] < len(meta["vertex_map"])
     assert meta["inputs_used"]["right90"] is True and meta["inputs_used"]["left90"] is False
     assert meta["cameras"][0]["view"] == "front"
     assert set(meta["pivot"]) == {"nasion", "pronasale", "subnasale"}
