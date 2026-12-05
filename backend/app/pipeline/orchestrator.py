@@ -12,6 +12,7 @@ ya da video karesi için "video_<i>" (i = ctx.video_frames sırası). Doku tüm 
 metadata.cameras yalnız fotoğraf alanlarını taşır (bindirme görünümü).
 """
 
+import hashlib
 import io
 import logging
 import time
@@ -31,7 +32,7 @@ from app.pipeline import export
 from app.pipeline.io import LoadedImage, UnsupportedFileError, VideoFrame, extract_video_frames, load_image
 from app.pipeline.texture import bake_texture
 from app.pipeline.texture.projection import Camera, project
-from app.pipeline.texture.uv_raster import UVAtlas, build_atlas
+from app.pipeline.texture.uv_raster import UVAtlas, atlas_from_uv_layout, build_atlas, read_obj_uv_layout
 
 log = logging.getLogger(__name__)
 
@@ -74,7 +75,7 @@ class Context:
     # Kaynak topolojideki geometri: oturtma varsa FLAME (5023 vertex), yoksa yer tutucu elipsoit.
     vertices: np.ndarray | None = None
     faces: np.ndarray | None = None
-    atlas: UVAtlas | None = None  # FLAME için açılışta hazırlanır; yoksa yer tutucu atlası
+    atlas: UVAtlas | None = None  # boşsa topolojinin önbellekteki atlası kullanılır (prepare_topology)
     mesh: export.MeshData | None = None  # GLB'ye giden (UV dikişlerinde çoğaltılmış) mesh
     texture_jpeg: bytes | None = None
     topology: str = "PLACEHOLDER"
@@ -126,7 +127,7 @@ def _stage_texture(ctx: Context) -> None:
 
 def _bake(ctx: Context) -> None:
     assert ctx.vertices is not None and ctx.faces is not None
-    atlas = ctx.atlas if ctx.atlas is not None else _placeholder_atlas()
+    atlas = ctx.atlas if _atlas_fits(ctx.atlas, ctx) else _atlas_for(ctx.vertices, ctx.faces)
     views = [
         (Camera.from_dict(c), img) for c in ctx.cameras if (img := _view_image(ctx, c["view"])) is not None
     ]
@@ -183,6 +184,60 @@ def _stage_export(ctx: Context, out_dir: Path) -> None:
         log.exception("export.zip yazılamadı")
 
 
+# ---------------------------------------------------------------- UV atlası (topoloji başına bir kez)
+
+# Yüz dizisinin özeti → atlas. FLAME'de topoloji sabittir: atlas ve raster açılışta bir kez hazırlanır,
+# her iş aynı UV'yi kullanır ve xatlas + raster süresi işe girmez. Atlas her zaman mesh'in kendi
+# topolojisinden seçilir: başka topolojinin atlası FLAME vertex'lerine yanlış yüzler bağlar (bozuk GLB).
+_ATLASES: dict[bytes, UVAtlas] = {}
+
+
+def _topology_key(faces: np.ndarray) -> bytes:
+    return hashlib.sha1(np.ascontiguousarray(faces, dtype=np.int64).tobytes()).digest()
+
+
+def prepare_topology(vertices: np.ndarray, faces: np.ndarray, uv_layout_obj: Path | None = None) -> UVAtlas:
+    """Sabit bir topolojinin (FLAME) atlasını kurar ve saklar. Açılışta şablon (ortalama şekil) ile çağrılır.
+
+    uv_layout_obj verilir ve yüzleri birebir uyarsa onun UV'si kullanılır (FLAME'in kendi UV düzeni;
+    lisansı assets/flame/README.md'de). Yoksa ya da uymazsa xatlas.
+    """
+    atlas: UVAtlas | None = None
+    if uv_layout_obj is not None:
+        try:
+            obj_faces, uv_coords, uv_faces = read_obj_uv_layout(uv_layout_obj)
+            if np.array_equal(obj_faces, faces):
+                atlas = atlas_from_uv_layout(obj_faces, uv_coords, uv_faces)
+            else:
+                log.warning("UV OBJ'sinin yüzleri topolojiyle uyuşmuyor; xatlas kullanılıyor")
+        except (OSError, ValueError):
+            log.exception("UV OBJ'si okunamadı; xatlas kullanılıyor")
+    if atlas is None:
+        atlas = build_atlas(vertices, faces)
+    _ATLASES[_topology_key(faces)] = atlas
+    return atlas
+
+
+def _atlas_for(vertices: np.ndarray, faces: np.ndarray) -> UVAtlas:
+    """Bu topolojinin atlası; açılışta hazırlanmadıysa şimdi kurulur (yalnız ilk iş yavaşlar)."""
+    atlas = _ATLASES.get(_topology_key(faces))
+    if atlas is None:
+        t0 = time.perf_counter()
+        atlas = prepare_topology(vertices, faces)
+        log.info("atlas iş sırasında kuruldu (%d vertex, %.2f sn)", len(vertices), time.perf_counter() - t0)
+    return atlas
+
+
+def _atlas_fits(atlas: UVAtlas | None, ctx: Context) -> bool:
+    """ctx.atlas gerçekten bu mesh'in mi? (yüz sayısı ve vertex aralığı)"""
+    assert ctx.vertices is not None and ctx.faces is not None
+    return (
+        atlas is not None
+        and len(atlas.faces) == len(ctx.faces)
+        and int(atlas.vmapping.max()) < len(ctx.vertices)
+    )
+
+
 # ---------------------------------------------------------------- yer tutucu (son yedek)
 
 
@@ -222,10 +277,8 @@ def _ellipsoid_faces(n_lat: int, n_lon: int) -> np.ndarray:
     return np.asarray(faces, dtype=np.int64)
 
 
-@lru_cache
 def _placeholder_atlas() -> UVAtlas:
-    verts, faces = _ellipsoid_head()
-    return build_atlas(verts, faces)
+    return _atlas_for(*_ellipsoid_head())
 
 
 def _default_front_camera(front: LoadedImage) -> dict[str, Any]:
@@ -266,7 +319,9 @@ def warmup() -> None:
         import open3d  # noqa: F401
 
         _placeholder_atlas().raster(get_settings().texture_size)
-        # TODO(Eren): FLAME atlası + raster; TODO(Ayhan): MediaPipe ve torch ısınması
+        # TODO(Eren, CP1): FLAME şablonu gelince
+        #   prepare_topology(şablon_vertex, flame_faces[, assets/flame/<UV'li şablon>.obj]).raster(boyut)
+        # TODO(Ayhan): MediaPipe ve torch ısınması
     except Exception:
         log.exception("ısınma tamamlanamadı (pipeline bağımlılıkları kurulu mu? make setup-pipeline)")
         return
