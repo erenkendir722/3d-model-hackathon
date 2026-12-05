@@ -5,6 +5,7 @@ import { type Camera, type DirectionalLight, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { followsOwnTween, leadCameraLink, leaveCameraLink, syncCameraLink, type CameraLink } from './cameraLink';
 import { VIEW_DISTANCE_M, VIEW_FOV_DEG, VIEW_PRESETS, cameraPosition, type Vec3 } from './cameraPresets';
+import { HEMI_GROUND, HEMI_INTENSITY, HEMI_SKY, KEY_INTENSITY, keyLightPosition } from './lighting';
 import {
   VIEW_TWEEN_S,
   easeInOutCubic,
@@ -37,20 +38,11 @@ import {
   type MeasurementSet,
 } from '../features/measure/measurements';
 
-// Işık: three.js fiziksel birimlerinde önden bakan beyaz yüzeyin parlaklığı ≈ (yarımküre + anahtar) / π.
-// Toplam ≈ π tutulur: doku renkleri fotoğraftaki gibi kalır, gölgelenme burnun biçimini gösterir.
-const HEMI_SKY = '#ffffff';
-const HEMI_GROUND = '#a89b90';
-const HEMI_INTENSITY = 1.6;
-const KEY_INTENSITY = 2.2;
-/** Anahtar ışık kameranın sağ-üstünde; kamera uzayında ve mesafeyle ölçekli, her yakınlıkta ≈33° yandan. */
-const KEY_OFFSET = new Vector3(0.4, 0.5, 0);
 const MIN_DISTANCE_M = 0.2;
 const MAX_DISTANCE_M = 1.5;
 const ORIGIN: Vec3 = [0, 0, 0];
 const ORIGIN_VECTOR = new Vector3();
 const DEFAULT_VIEW: ViewRequest = { id: 'front', seq: 0 };
-const scratch = new Vector3();
 
 /** drei OrbitControls'ün bize gereken kısmı (makeDefault ile R3F store'una yazılır). */
 interface OrbitLike {
@@ -63,16 +55,14 @@ function asOrbit(controls: unknown): OrbitLike | null {
   return (controls as OrbitLike | null) ?? null;
 }
 
-/** Kamerayı izleyen anahtar ışık: her görünümde aynı aydınlatma; öncesi/sonrası ve pafta tutarlı olur. */
+/** Kamerayı izleyen anahtar ışık (lighting.ts): her görünümde aynı aydınlatma; öncesi/sonrası ve pafta tutarlı olur. */
 function CameraKeyLight() {
   const light = useRef<DirectionalLight>(null);
   useFrame(({ camera, controls }) => {
     const key = light.current;
     if (!key) return;
     const target = asOrbit(controls)?.target ?? ORIGIN_VECTOR;
-    const distance = camera.position.distanceTo(target);
-    scratch.copy(KEY_OFFSET).multiplyScalar(distance).applyQuaternion(camera.quaternion);
-    key.position.copy(camera.position).add(scratch);
+    keyLightPosition(camera, target, key.position);
     key.target.position.copy(target);
     key.target.updateMatrixWorld();
   });

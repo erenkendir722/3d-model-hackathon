@@ -1,5 +1,19 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react';
-import { Badge, Button, Group, Paper, SegmentedControl, Select, Slider, Stack, Switch, Text, Title } from '@mantine/core';
+import {
+  Badge,
+  Button,
+  Group,
+  Modal,
+  Paper,
+  SegmentedControl,
+  Select,
+  SimpleGrid,
+  Slider,
+  Stack,
+  Switch,
+  Text,
+  Title,
+} from '@mantine/core';
 import { Mesh, MeshStandardMaterial } from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { TOOL_IDS, TOOLS, formatToolValue, type ToolId } from '../config/tools';
@@ -13,6 +27,7 @@ import { useCameraLink } from '../three/cameraLink';
 import { referenceView } from '../three/cameraMotion';
 import { VIEW_IDS, type ViewId } from '../three/cameraPresets';
 import { pivotCenter, type ShadingMode } from '../three/headModel';
+import { renderPaftaViews, type PaftaTile } from '../three/offscreenRender';
 import { useViewRequest } from '../three/useViewRequest';
 import { createSyntheticFace } from './syntheticFace';
 
@@ -50,6 +65,22 @@ function fromQuery(): { values: ToolValues; view: ViewId; heatmap: boolean; meas
   };
 }
 
+/** Ekran dışı çizilmiş bir pafta karesini (2D canvas) yerleştirir. */
+function TileCanvas({ canvas, view, side }: { canvas: HTMLCanvasElement; view: ViewId; side: 'before' | 'after' }) {
+  return (
+    <div
+      data-pafta-view={view}
+      data-pafta-side={side}
+      ref={(element) => {
+        if (!element || element.firstChild === canvas) return;
+        canvas.style.width = '100%';
+        canvas.style.display = 'block';
+        element.replaceChildren(canvas);
+      }}
+    />
+  );
+}
+
 /** Sentetik yüzü (kişisel veri yok) tarayıcıda GLB'ye çevirir; model gerçek yükleme yolundan geçer. */
 async function syntheticFaceGlb(): Promise<{ url: string; metadata: Metadata }> {
   const face = createSyntheticFace({ spacingMm: 1.5, humpMm: 3 });
@@ -77,6 +108,7 @@ function parseMetadata(text: string): Metadata {
  * dosyalar tarayıcıda blob: URL olarak açılır, hiçbir yere yüklenmez. metadata yoksa burun mesh'ten bulunur.
  * Görünüm düğmeleri F10'u, araç seçimi F7'yi, kaydırıcılar F6'yı, fark haritası anahtarı F16'yı, ölçümler anahtarı F15'i dener.
  * Yan yana anahtarı karşılaştırmadaki ortak kamerayı (cameraLink.ts) dener: solda öncesi, sağda sonrası.
+ * Pafta düğmesi F17'nin ekran dışı çizimini (offscreenRender.ts) dener: 6 görünüm × öncesi/sonrası.
  */
 export function ViewerPlayground() {
   const initial = useMemo(fromQuery, []);
@@ -91,6 +123,8 @@ export function ViewerPlayground() {
   const [view, goToView] = useViewRequest(initial.view);
   const [paired, setPaired] = useState(initial.paired);
   const cameraLink = useCameraLink();
+  const [tiles, setTiles] = useState<PaftaTile[] | null>(null);
+  const [paftaSeconds, setPaftaSeconds] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -134,6 +168,27 @@ export function ViewerPlayground() {
   const pickTool = (value: string | null) => {
     const tool = TOOL_IDS.find((id) => id === value);
     if (tool) goToView(referenceView(tool));
+  };
+
+  const makePafta = async () => {
+    if (!url) return;
+    const started = performance.now();
+    try {
+      const next = await renderPaftaViews({
+        model: url,
+        values,
+        vertexMap: metadata?.vertexMap ?? null,
+        pivot: metadata?.pivot ?? null,
+        shading,
+        heatmap,
+        width: 400,
+        height: 400,
+      });
+      setPaftaSeconds((performance.now() - started) / 1000);
+      setTiles(next);
+    } catch (error) {
+      console.error('Pafta çizilemedi', error);
+    }
   };
 
   const onDeformer = useCallback((next: Deformer | null) => setDeformer(next), []);
@@ -225,8 +280,29 @@ export function ViewerPlayground() {
             ))}
           </Group>
           <Select data={TOOL_GROUPS} onChange={pickTool} />
+          <Button size="xs" variant="default" disabled={!url} onClick={() => void makePafta()}>
+            {tr.export.paftaPng}
+          </Button>
         </Stack>
       </Paper>
+      <Modal opened={tiles !== null} onClose={() => setTiles(null)} size="xl" title={tr.export.paftaPng}>
+        <Stack gap="xs" data-pafta-seconds={paftaSeconds}>
+          <Text size="xs" c="dimmed">
+            {tr.common.seconds(paftaSeconds)}
+          </Text>
+          {tiles?.map((tile) => (
+            <div key={tile.view}>
+              <Text size="sm" fw={600}>
+                {tr.viewer.views[tile.view]}
+              </Text>
+              <SimpleGrid cols={2} spacing="xs">
+                <TileCanvas canvas={tile.before} view={tile.view} side="before" />
+                <TileCanvas canvas={tile.after} view={tile.view} side="after" />
+              </SimpleGrid>
+            </div>
+          ))}
+        </Stack>
+      </Modal>
       <Paper
         withBorder
         shadow="sm"
