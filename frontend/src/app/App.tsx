@@ -82,7 +82,10 @@ export function App() {
         </Group>
       </AppShell.Header>
       <AppShell.Main>
-        <Box h="calc(100dvh - var(--app-shell-header-height, 56px) - 2 * var(--mantine-spacing-md))">
+        <Box
+          h="calc(100dvh - var(--app-shell-header-height, 56px) - 2 * var(--mantine-spacing-md))"
+          style={{ overflowY: 'auto' }}
+        >
           <ScreenView />
         </Box>
       </AppShell.Main>
