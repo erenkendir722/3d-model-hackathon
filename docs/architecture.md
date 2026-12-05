@@ -40,7 +40,7 @@ Demo makinesinde hedef ≤30 sn, kesin sınır 60 sn.
 | GLB yazma + indirme + ilk kare | ≤3 sn |
 | **Toplam** | **≈24 sn** |
 
-Süreye dahil olmayan ön hazırlık sunucu açılırken yapılır: MediaPipe ve torch ısınması, UV raster yüklemesi.
+Süreye dahil olmayan ön hazırlık sunucu açılırken yapılır: MediaPipe ve torch ısınması, FLAME şablonu ve MediaPipe gömmesi, FLAME UV atlası (xatlas) ve raster.
 
 01:00'den itibaren her merge'den sonra süre ölçülür (`scripts/benchmark_pipeline.py`).
 
@@ -49,9 +49,9 @@ Süreye dahil olmayan ön hazırlık sunucu açılırken yapılır: MediaPipe ve
 | Aşama | Normal yol | Başarısız olursa |
 |---|---|---|
 | io | EXIF + HEIC + yeniden boyut | Dosya atlanır. Zorunlu bir alansa `MISSING_PHOTO` ya da `UNSUPPORTED_FILE` döner |
-| landmarks | MediaPipe her görünümde | Profilde silüete geçilir. Çaprazda bulunamazsa o görünüm oturtmadan çıkar (uyarı) |
-| fitting | Çok açılı FLAME + iris ölçeği | Yalnız ön görünüm ve PnP ile kaba oturtma; o da olmazsa ortalama şekil ve sabit ölçek |
-| nose_refine | Silüet + yoğun burun noktaları | Atlanır; oturtulmuş burun kalır |
+| landmarks | MediaPipe her görünümde | Hata olursa oturtma o görünümü kendisi dener; yüz yoksa görünüm oturtmadan çıkar, profilde silüet kullanılır. Ön fotoğrafta yüz yoksa üretim sürer, `FACE_NOT_FOUND` uyarı olarak döner |
+| fitting | Çok açılı FLAME + iris ölçeği | Hiçbir görünümde yüz oturtulamazsa ortalama FLAME + varsayılan ön kamera. Oturtma çökerse, sonuç akla yatkın değilse (NaN, kafa boyu 10–45 cm dışında) ya da FLAME dosyası yoksa yer tutucu kafa. Acil durum anahtarı: `BURUN_ENABLE_FITTING=false` |
+| nose_refine | Silüet + yoğun burun noktaları | Başarısızsa ya da profil kontur hatasını 0,5 mm'den fazla büyütürse atlanır; oturtulmuş burun kalır. `BURUN_ENABLE_NOSE_REFINE=false` ile kapanır |
 | texture | v2: renk eşitleme + çok bantlı harmanlama | v1 ağırlıklı ortalama; o da olmazsa yalnız ön izdüşüm + dolgu. **Gri mesh asla çıkmaz** |
 | export | GLB + metadata + zip | zip atlanır; GLB ve metadata her zaman yazılır |
 | sınıflandırıcılar | YOLO-cls (gözlük, alın) | Saç maskesi oranına bakılır ya da kontrol devre dışı kalır; akış etkilenmez |
