@@ -4,11 +4,11 @@ Plan:
     check(image_rgb, slot, observation, masks=None) -> ValidationResult / list[Issue]
         Hata (yükleme ekranında kırmızı uyarı; üretimi durdurmaz, akış yedek yola geçer. /reconstruct yalnız
         MISSING_PHOTO ve UNSUPPORTED_FILE için 400 döner):
-            FACE_NOT_FOUND, MULTIPLE_FACES, WRONG_POSE (ön |yaw| ≤ 15°, çapraz 25–65° doğru yönde,
-            profil ≥ 70°), SWAPPED_SIDES
+            FACE_NOT_FOUND, MULTIPLE_FACES, WRONG_POSE (MediaPipe yaw'ı: ön |yaw| ≤ 18°, çapraz 15–68° doğru
+            yönde, profil ≥ 40°), SWAPPED_SIDES
         Uyarı:
             BLURRY (yüz kırpıntısında Laplacian varyansı), BAD_LIGHTING (parlaklık, sol/sağ fark),
-            FACE_TOO_SMALL (yüz yüksekliği < görüntünün %30'u), NOT_NEUTRAL (blendshape),
+            FACE_TOO_SMALL (yüz yüksekliği < görüntünün %22'si ya da < 150 px), NOT_NEUTRAL (blendshape),
             GLASSES / FOREHEAD_COVERED / NOSE_OCCLUDED (YOLO-seg; yoksa MediaPipe saç maskesi yedeği)
 """
 
@@ -25,12 +25,21 @@ from app.pipeline.segmentation import Masks, segment
 
 log = logging.getLogger(__name__)
 
-# Eşikler (dev set üzerinde kalibre edildi)
-BLUR_MIN_LAPLACIAN = 35.0
+# Eşikler (dev set üzerinde kalibre edildi: FEI 88 kişi 766 foto, axon, takım 4 kişi; 2026-12-05)
+# Netlik: yüz 256 px'e normalize Laplace varyansı. FEI (640×480, yumuşak) medyan 21, telefon ~1000; yüz ölçeğinde
+# σ=2 px Gauss bulanıklığı 3-12'ye iner. 10: FEI'de %1,5, takımda %0 yanlış alarm; σ=2 bulanığın %94-100'ü.
+BLUR_MIN_LAPLACIAN = 10.0
 MIN_LUMINANCE = 42.0
 MAX_LUMINANCE = 228.0
 MAX_LR_LIGHT_DIFF = 45.0
-MIN_FACE_HEIGHT_RATIO = 0.30
+# Takım telefon fotoğraflarında yüz %26-28 (yüz 420+ px): uyarı gereksizdi. Asıl sorun düşük çözünürlüklü yüz.
+MIN_FACE_HEIGHT_RATIO = 0.22
+MIN_FACE_HEIGHT_PX = 150.0
+# Poz pencereleri MediaPipe yaw'ıyla (derece). MediaPipe profile yaklaştıkça açıyı küçük okur: FEI 90° alanı
+# medyan 50, takımın 90° fotoğrafları 51-69 (bulamazsa YOLO-pose ±80 verir); 45° alanı FEI medyan 25, takım 30-44.
+FRONT_MAX_YAW = 18.0
+OBLIQUE_YAW = (15.0, 68.0)
+PROFILE_MIN_YAW = 40.0
 
 # Blendshape ifade eşikleri
 SMILE_MAX = 0.45
@@ -62,29 +71,19 @@ def _check_pose(slot: PhotoSlot | None, yaw: float) -> list[Issue]:
     if slot is None:
         return []
     if slot == "front":
-        return [_make_issue("WRONG_POSE", "")] if abs(yaw) > 18.0 else []
-    if slot == "right45":
-        if -68.0 <= yaw <= -20.0:
+        return [_make_issue("WRONG_POSE", "")] if abs(yaw) > FRONT_MAX_YAW else []
+    signed = yaw if slot in ("right45", "right90") else -yaw  # + = doğru taraf
+    if slot in ("right45", "left45"):
+        lo, hi = OBLIQUE_YAW
+        if lo <= -signed <= hi:
             return [_make_issue("SWAPPED_SIDES", "")]
-        if not (20.0 <= yaw <= 68.0):
+        if not (lo <= signed <= hi):
             return [_make_issue("WRONG_POSE", "")]
         return []
-    if slot == "left45":
-        if 20.0 <= yaw <= 68.0:
+    if slot in ("right90", "left90"):
+        if signed <= -PROFILE_MIN_YAW:
             return [_make_issue("SWAPPED_SIDES", "")]
-        if not (-68.0 <= yaw <= -20.0):
-            return [_make_issue("WRONG_POSE", "")]
-        return []
-    if slot == "right90":
-        if yaw <= -62.0:
-            return [_make_issue("SWAPPED_SIDES", "")]
-        if yaw < 62.0:
-            return [_make_issue("WRONG_POSE", "")]
-        return []
-    if slot == "left90":
-        if yaw >= 62.0:
-            return [_make_issue("SWAPPED_SIDES", "")]
-        if yaw > -62.0:
+        if signed < PROFILE_MIN_YAW:
             return [_make_issue("WRONG_POSE", "")]
     return []
 
@@ -246,8 +245,9 @@ def evaluate(
     issues.extend(_check_pose(slot, obs.yaw))
 
     h = image_rgb.shape[0]
-    face_h_ratio = (obs.face_bbox[3] - obs.face_bbox[1]) / max(float(h), 1.0)
-    if face_h_ratio < MIN_FACE_HEIGHT_RATIO:
+    face_h_px = obs.face_bbox[3] - obs.face_bbox[1]
+    face_h_ratio = face_h_px / max(float(h), 1.0)
+    if face_h_ratio < MIN_FACE_HEIGHT_RATIO or face_h_px < MIN_FACE_HEIGHT_PX:
         issues.append(_make_issue("FACE_TOO_SMALL", ""))
 
     issues.extend(_check_blur_and_lighting(image_rgb, obs))

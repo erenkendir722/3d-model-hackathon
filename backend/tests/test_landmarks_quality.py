@@ -4,6 +4,8 @@ Eşikler FEI/BIWI ölçümleriyle yeniden ayarlanabilir; buradaki durumlar her e
 ya da açıkça yanlış kalacak biçimde seçildi.
 """
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -78,6 +80,13 @@ IMG = np.full((H, W, 3), 128, dtype=np.uint8)
         ("right90", -85.0, {"SWAPPED_SIDES"}),
         ("left90", -85.0, set()),
         ("left90", 0.0, {"WRONG_POSE"}),
+        # MediaPipe profili küçük okur (FEI 90° medyanı 50): 40° üstü profil sayılır
+        ("right90", 50.0, set()),
+        ("left90", -45.0, set()),
+        ("right90", 35.0, {"WRONG_POSE"}),
+        ("left90", 50.0, {"SWAPPED_SIDES"}),
+        ("right45", 17.0, set()),
+        ("left45", -10.0, {"WRONG_POSE"}),
         (None, 40.0, set()),
     ],
 )
@@ -236,3 +245,16 @@ def test_yuz_hic_bulunamazsa_uyari(monkeypatch):
     monkeypatch.setattr(quality, "detect_pose_fallback", lambda rgb: None)
     rep = quality.evaluate(np.zeros((H, W, 3), dtype=np.uint8), slot="right90")
     assert _codes(rep.issues) == {"FACE_NOT_FOUND"}
+
+
+@pytest.mark.parametrize(
+    ("img_h", "bbox_h", "small"),
+    [(1600, 430.0, False), (1600, 330.0, True), (480, 184.0, False), (440, 113.0, True)],
+)
+def test_yuz_kucuk_orana_ve_piksele_bakar(monkeypatch, img_h, bbox_h, small):
+    """Takım telefon fotoğrafı (%27) uyarmaz; %21 ya da 150 px altı yüz uyarır."""
+    monkeypatch.setattr(quality, "get_settings", lambda: SimpleNamespace(enable_classifiers=False))
+    ob = _obs()
+    ob.face_bbox = (10.0, 10.0, 10.0 + 0.8 * bbox_h, 10.0 + bbox_h)
+    rep = quality.evaluate(np.full((img_h, 400, 3), 128, dtype=np.uint8), slot="front", observation=ob)
+    assert ("FACE_TOO_SMALL" in _codes(rep.issues)) is small
