@@ -2,6 +2,7 @@
 // Bileşenlere metin gömme; buraya ekle. Backend Issue.message yalnız yedek olarak gösterilir.
 
 import type { IssueCode, JobStage, PhotoSlot } from '../api/types';
+import type { MeasurementId } from '../features/measure/measurements';
 import type { ViewId } from '../three/cameraPresets';
 
 export const tr = {
@@ -145,6 +146,27 @@ export const tr = {
     curtainValue: (percent: number) => `%${Math.round(percent)}`,
     curtainHint: 'Çizgiyi fareyle ya da parmağınızla sürükleyin; ok tuşlarıyla da kaydırabilirsiniz.',
     rotationLocked: 'İki model hep aynı açıdan görünsün diye döndürme şimdilik kapalı.',
+  },
+  measure: {
+    /** Ölçüm adları (F15). Kimlikler ve sıra: features/measure/measurements.ts → MEASUREMENT_IDS. */
+    names: {
+      nasofrontal_angle: 'Alın–burun açısı',
+      nasolabial_angle: 'Burun–dudak açısı',
+      tip_projection: 'Burun ucu çıkıklığı',
+      goode_ratio: 'Uç çıkıklığı oranı (Goode)',
+      nose_length: 'Burun uzunluğu',
+      hump_height: 'Sırt kemeri yüksekliği',
+      midline_deviation: 'Orta hattan sapma',
+      alar_width: 'Kanat genişliği',
+      dorsum_width: 'Burun sırtı genişliği',
+      tip_width: 'Burun ucu genişliği',
+      alar_base_width: 'Kanat tabanı genişliği',
+      columella_length: 'Delikler arası köprü uzunluğu',
+    } satisfies Record<MeasurementId, string>,
+    /** Ölçüm tablosunun sütunları (features/measure/MeasurePanel). */
+    columns: { name: 'Ölçüm', before: 'Öncesi', after: 'Sonrası', delta: 'Fark' },
+    /** Nokta bulunamadığında değerin yerinde "—" durur; ipucu ve ekran okuyucu bunu söyler. */
+    unavailable: 'Bu modelde ölçülemedi',
   },
   export: {
     title: 'Dışa aktar',

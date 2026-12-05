@@ -1,4 +1,4 @@
-import { Component, Suspense, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { type Camera, type DirectionalLight, Vector3 } from 'three';
@@ -24,6 +24,15 @@ import {
 } from './headModel';
 import { createDeformer, type Deformer, type DeformerOptions, type ToolValueInput } from '../features/deform/deformer';
 import { createHeatmap, type Heatmap } from '../features/heatmap/heatmap';
+import { MeasureLayer, MeasureProjector } from '../features/measure/MeasureOverlay';
+import { findLandmarks, type Landmarks } from '../features/measure/landmarks';
+import {
+  compareMeasurements,
+  measure,
+  pointsOf,
+  type MeasurementRow,
+  type MeasurementSet,
+} from '../features/measure/measurements';
 
 // Işık: three.js fiziksel birimlerinde önden bakan beyaz yüzeyin parlaklığı ≈ (yarımküre + anahtar) / π.
 // Toplam ≈ π tutulur: doku renkleri fotoğraftaki gibi kalır, gölgelenme burnun biçimini gösterir.
@@ -156,12 +165,31 @@ function safeHeatmap(model: HeadModel | null, deformer: Deformer | null): Heatma
   }
 }
 
+/** Ölçüm noktaları bulunamazsa ölçümler "ölçülemedi" olur; görüntüleyici çökmez. */
+function safeLandmarks(model: HeadModel | null, deformer: Deformer | null): Landmarks | null {
+  if (!model || !deformer) return null;
+  try {
+    return findLandmarks(model.geometry, deformer);
+  } catch (error) {
+    console.error('Ölçüm noktaları bulunamadı', error);
+    return null;
+  }
+}
+
+/** Son uygulanan değerlerle ölçümler: çizim için sonrası, panel için öncesi/sonrası satırları. */
+interface MeasureSnapshot {
+  after: MeasurementSet;
+  rows: MeasurementRow[];
+}
+
 interface HeadMeshProps extends Pick<HeadViewerProps, 'values' | 'vertexMap' | 'pivot' | 'onDeformer' | 'heatmap'> {
   url: string;
   shading: ShadingMode;
+  /** Verilirse ölçümler her değer değişiminde hesaplanır ve buraya bildirilir (noktalar bulunamazsa null). */
+  onMeasured?: (snapshot: MeasureSnapshot | null) => void;
 }
 
-function HeadMesh({ url, shading, values, vertexMap, pivot, onDeformer, heatmap = false }: HeadMeshProps) {
+function HeadMesh({ url, shading, values, vertexMap, pivot, onDeformer, heatmap = false, onMeasured }: HeadMeshProps) {
   const gltf = useLoader(GLTFLoader, url);
   const model = useMemo(() => extractHeadModel(gltf.scene), [gltf]);
   const material = useMemo(() => (model ? createHeadMaterial(model, shading) : null), [model, shading]);
@@ -170,6 +198,13 @@ function HeadMesh({ url, shading, values, vertexMap, pivot, onDeformer, heatmap 
   // Fark haritası yalnız açıkken kurulur ve kendi geometrisini çizer; asıl geometri ve GLB renkleri değişmez.
   const heat = useMemo(() => (heatmap ? safeHeatmap(model, deformer) : null), [heatmap, model, deformer]);
   const heatMaterial = useMemo(() => (heat ? createHeatmapMaterial() : null), [heat]);
+  // Ölçüm noktaları yalnız ölçüm istenince, motor kurulunca bir kez bulunur (~10 ms); öncesi değerleri de bir kez.
+  const measuring = onMeasured !== undefined;
+  const landmarks = useMemo(() => (measuring ? safeLandmarks(model, deformer) : null), [measuring, model, deformer]);
+  const before = useMemo(
+    () => (landmarks && deformer ? measure(landmarks, pointsOf(deformer.source)) : null),
+    [landmarks, deformer],
+  );
   useEffect(() => () => model?.geometry.dispose(), [model]);
   useEffect(() => () => material?.dispose(), [material]);
   useEffect(() => () => heat?.dispose(), [heat]);
@@ -181,7 +216,20 @@ function HeadMesh({ url, shading, values, vertexMap, pivot, onDeformer, heatmap 
     } catch (error) {
       console.error('Deformasyon uygulanamadı', error);
     }
-  }, [deformer, values, heat]);
+    if (!onMeasured) return;
+    try {
+      if (landmarks && before && deformer) {
+        const after = measure(landmarks, pointsOf(deformer.source, deformer.displacement));
+        onMeasured({ after, rows: compareMeasurements(before, after) });
+      } else {
+        onMeasured(null);
+      }
+    } catch (error) {
+      console.error('Ölçüm yapılamadı', error);
+      onMeasured(null);
+    }
+  }, [deformer, values, heat, landmarks, before, onMeasured]);
+  useEffect(() => () => onMeasured?.(null), [onMeasured]);
   useEffect(() => {
     onDeformer?.(deformer);
     return () => onDeformer?.(null);
@@ -261,11 +309,21 @@ export interface HeadViewerProps {
    * Karşılaştırmada "sonrası" görüntüleyicide anlamlıdır; "öncesi"nde her yer nötr görünür.
    */
   heatmap?: boolean;
+  /**
+   * Ölçüm çizgileri (F15): profil görünümünde açılar ve uzunluklar, önde genişlikler ve orta hat, altta kanat
+   * tabanı ve kolumella. Kamera bu görünümlerden birine yakınken çizilir; değerler o anki (düzenlenmiş) modelden.
+   */
+  measurements?: boolean;
+  /**
+   * Ölçüm satırları (F15): her değer değişiminde "öncesi → sonrası (Δ)". Panel: features/measure/MeasurePanel.
+   * Noktalar bulunamazsa (burun yok) null. Sabit referans olmalı (useState'in set fonksiyonu ya da useCallback).
+   */
+  onMeasure?: (rows: MeasurementRow[] | null) => void;
 }
 
 /**
- * 3D kafa görüntüleyici (F5), görünüm geçişleri (F10, F7), burun deformasyonu (F6, features/deform) ve
- * fark haritası (F16, features/heatmap). Sahip: Anıl.
+ * 3D kafa görüntüleyici (F5), görünüm geçişleri (F10, F7), burun deformasyonu (F6, features/deform),
+ * ölçüm çizgileri (F15, features/measure) ve fark haritası (F16, features/heatmap). Sahip: Anıl.
  * Birim metre; görünümler cameraPresets.ts'de.
  * Fare: sol tuş döndür, tekerlek yakınlaştır, sağ tuş kaydır. Dokunma: tek parmak döndür, iki parmak yakınlaştır/kaydır.
  */
@@ -280,51 +338,71 @@ export function HeadViewer({
   pivot,
   onDeformer,
   heatmap = false,
+  measurements = false,
+  onMeasure,
 }: HeadViewerProps) {
   const handleError = (error: unknown) => {
     // Önbellekteki başarısız sonuç silinir; aynı adres yeniden denenince baştan yüklenir.
     if (url) useLoader.clear(GLTFLoader, url);
     onError?.(error);
   };
+  const [snapshot, setSnapshot] = useState<MeasureSnapshot | null>(null);
+  const onMeasureRef = useRef(onMeasure);
+  useEffect(() => {
+    onMeasureRef.current = onMeasure;
+  }, [onMeasure]);
+  const handleMeasured = useCallback((next: MeasureSnapshot | null) => {
+    setSnapshot(next);
+    onMeasureRef.current?.(next ? next.rows : null);
+  }, []);
+  const measuring = measurements || onMeasure !== undefined;
+  const layer = useRef<HTMLDivElement>(null);
+  const figures = measurements ? snapshot?.after : undefined;
 
   return (
-    <Canvas
-      flat // Ton eşleme kapalı: doku renkleri fotoğraftaki gibi kalır.
-      dpr={[1, 2]}
-      camera={{
-        fov: VIEW_FOV_DEG,
-        near: 0.01,
-        far: 10,
-        position: cameraPosition(VIEW_PRESETS[view.id], VIEW_DISTANCE_M, target),
-      }}
-    >
-      <hemisphereLight args={[HEMI_SKY, HEMI_GROUND, HEMI_INTENSITY]} />
-      <CameraKeyLight />
-      {url ? (
-        <ModelErrorBoundary key={url} onError={handleError}>
-          <Suspense fallback={null}>
-            <HeadMesh
-              url={url}
-              shading={shading}
-              values={values}
-              vertexMap={vertexMap}
-              pivot={pivot}
-              onDeformer={onDeformer}
-              heatmap={heatmap}
-            />
-          </Suspense>
-        </ModelErrorBoundary>
-      ) : (
-        <PlaceholderHead />
-      )}
-      <OrbitControls
-        makeDefault
-        enableDamping
-        dampingFactor={0.12}
-        minDistance={MIN_DISTANCE_M}
-        maxDistance={MAX_DISTANCE_M}
-      />
-      <CameraRig target={target} view={view} />
-    </Canvas>
+    // Ölçüm katmanı (SVG) Canvas'ın üstünde durur; kapsayıcı, Canvas'ın kendisi gibi ebeveynini doldurur.
+    <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+      <Canvas
+        flat // Ton eşleme kapalı: doku renkleri fotoğraftaki gibi kalır.
+        dpr={[1, 2]}
+        camera={{
+          fov: VIEW_FOV_DEG,
+          near: 0.01,
+          far: 10,
+          position: cameraPosition(VIEW_PRESETS[view.id], VIEW_DISTANCE_M, target),
+        }}
+      >
+        <hemisphereLight args={[HEMI_SKY, HEMI_GROUND, HEMI_INTENSITY]} />
+        <CameraKeyLight />
+        {url ? (
+          <ModelErrorBoundary key={url} onError={handleError}>
+            <Suspense fallback={null}>
+              <HeadMesh
+                url={url}
+                shading={shading}
+                values={values}
+                vertexMap={vertexMap}
+                pivot={pivot}
+                onDeformer={onDeformer}
+                heatmap={heatmap}
+                onMeasured={measuring ? handleMeasured : undefined}
+              />
+            </Suspense>
+          </ModelErrorBoundary>
+        ) : (
+          <PlaceholderHead />
+        )}
+        <OrbitControls
+          makeDefault
+          enableDamping
+          dampingFactor={0.12}
+          minDistance={MIN_DISTANCE_M}
+          maxDistance={MAX_DISTANCE_M}
+        />
+        <CameraRig target={target} view={view} />
+        {figures && <MeasureProjector set={figures} layer={layer} />}
+      </Canvas>
+      {figures && <MeasureLayer ref={layer} set={figures} />}
+    </div>
   );
 }
