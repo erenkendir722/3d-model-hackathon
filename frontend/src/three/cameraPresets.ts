@@ -21,13 +21,21 @@ export const VIEW_PRESETS: Record<ViewId, ViewPreset> = {
   bottom: { id: 'bottom', label: 'Alt', azimuthDeg: 0, elevationDeg: -65 },
 };
 
+/** Metre cinsinden nokta, kanonik çerçevede. */
+export type Vec3 = readonly [number, number, number];
+
+// Görüş açısı ve mesafe sabit: öncesi/sonrası ve pafta aynı kamerayla çizilir (docs/conventions.md).
+export const VIEW_FOV_DEG = 30;
+/** Hedeften (burnun ortası) uzaklık. Bu mesafede dikeyde ≈32 cm görünür: alından çeneye tüm yüz. */
+export const VIEW_DISTANCE_M = 0.6;
+
 const DEG = Math.PI / 180;
 
 /** Görünüm için kamera konumu; kamera `target`'a bakar, up = +Y. */
 export function cameraPosition(
   preset: ViewPreset,
   distance: number,
-  target: readonly [number, number, number] = [0, 0, 0],
+  target: Vec3 = [0, 0, 0],
 ): [number, number, number] {
   const az = preset.azimuthDeg * DEG;
   const el = preset.elevationDeg * DEG;
