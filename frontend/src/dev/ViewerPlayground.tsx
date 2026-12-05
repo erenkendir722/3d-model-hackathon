@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react';
-import { Button, Group, Paper, SegmentedControl, Select, Slider, Stack, Switch, Text, Title } from '@mantine/core';
+import { Badge, Button, Group, Paper, SegmentedControl, Select, Slider, Stack, Switch, Text, Title } from '@mantine/core';
 import { Mesh, MeshStandardMaterial } from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { TOOL_IDS, TOOLS, formatToolValue, type ToolId } from '../config/tools';
@@ -9,6 +9,7 @@ import { MeasurePanel } from '../features/measure/MeasurePanel';
 import type { MeasurementRow } from '../features/measure/measurements';
 import { tr } from '../i18n/tr';
 import { HeadViewer } from '../three/HeadViewer';
+import { useCameraLink } from '../three/cameraLink';
 import { referenceView } from '../three/cameraMotion';
 import { VIEW_IDS, type ViewId } from '../three/cameraPresets';
 import { pivotCenter, type ShadingMode } from '../three/headModel';
@@ -34,8 +35,8 @@ const TOOL_GROUPS = LEVELS.map(({ title, level }) => ({
 
 const zero = (): ToolValues => Object.fromEntries(TOOL_IDS.map((id) => [id, 0])) as ToolValues;
 
-/** Ekran görüntüsü ve paylaşım için: ?view=right90&tip_projection=4&dorsal_hump=-2&heatmap=1&measure=1 */
-function fromQuery(): { values: ToolValues; view: ViewId; heatmap: boolean; measurements: boolean } {
+/** Ekran görüntüsü ve paylaşım için: ?view=right90&tip_projection=4&dorsal_hump=-2&heatmap=1&measure=1&pair=1 */
+function fromQuery(): { values: ToolValues; view: ViewId; heatmap: boolean; measurements: boolean; paired: boolean } {
   const params = new URLSearchParams(window.location.search);
   const values = Object.fromEntries(
     TOOL_IDS.map((id) => [id, clampToolValue(id, Number(params.get(id) ?? 0))]),
@@ -45,6 +46,7 @@ function fromQuery(): { values: ToolValues; view: ViewId; heatmap: boolean; meas
     view: VIEW_IDS.find((id) => id === params.get('view')) ?? 'front',
     heatmap: params.get('heatmap') === '1',
     measurements: params.get('measure') === '1',
+    paired: params.get('pair') === '1',
   };
 }
 
@@ -74,6 +76,7 @@ function parseMetadata(text: string): Metadata {
  * Açılışta sentetik yüz yüklenir. Yerel model için model.glb ile metadata.json birlikte seçilebilir;
  * dosyalar tarayıcıda blob: URL olarak açılır, hiçbir yere yüklenmez. metadata yoksa burun mesh'ten bulunur.
  * Görünüm düğmeleri F10'u, araç seçimi F7'yi, kaydırıcılar F6'yı, fark haritası anahtarı F16'yı, ölçümler anahtarı F15'i dener.
+ * Yan yana anahtarı karşılaştırmadaki ortak kamerayı (cameraLink.ts) dener: solda öncesi, sağda sonrası.
  */
 export function ViewerPlayground() {
   const initial = useMemo(fromQuery, []);
@@ -86,6 +89,8 @@ export function ViewerPlayground() {
   const [values, setValues] = useState<ToolValues>(initial.values);
   const [deformer, setDeformer] = useState<Deformer | null>(null);
   const [view, goToView] = useViewRequest(initial.view);
+  const [paired, setPaired] = useState(initial.paired);
+  const cameraLink = useCameraLink();
 
   useEffect(() => {
     let cancelled = false;
@@ -135,21 +140,48 @@ export function ViewerPlayground() {
   const target = useMemo(() => pivotCenter(metadata?.pivot), [metadata]);
 
   return (
-    <div style={{ position: 'fixed', inset: 0 }}>
-      <HeadViewer
-        url={url}
-        shading={shading}
-        view={view}
-        target={target}
-        values={values}
-        vertexMap={metadata?.vertexMap}
-        pivot={metadata?.pivot}
-        onDeformer={onDeformer}
-        heatmap={heatmap}
-        measurements={measurements}
-        onMeasure={setRows}
-        onError={(error) => console.error('GLB yüklenemedi', error)}
-      />
+    <div style={{ position: 'fixed', inset: 0, display: 'flex' }}>
+      {/* Anahtarlarla sonrası görüntüleyicisi yerinde kalır (yeniden yüklenmez); öncesi solda eklenir. */}
+      {paired && (
+        <div key="before" style={{ position: 'relative', flex: 1, minWidth: 0, borderRight: '1px solid #ccc' }}>
+          <HeadViewer
+            url={url}
+            shading={shading}
+            view={view}
+            target={target}
+            vertexMap={metadata?.vertexMap}
+            pivot={metadata?.pivot}
+            measurements={measurements}
+            cameraLink={cameraLink}
+            onError={(error) => console.error('GLB yüklenemedi', error)}
+          />
+          <Badge color="dark" style={{ position: 'absolute', bottom: 12, right: 12 }}>
+            {tr.common.before}
+          </Badge>
+        </div>
+      )}
+      <div key="after" style={{ position: 'relative', flex: 1, minWidth: 0 }}>
+        <HeadViewer
+          url={url}
+          shading={shading}
+          view={view}
+          target={target}
+          values={values}
+          vertexMap={metadata?.vertexMap}
+          pivot={metadata?.pivot}
+          onDeformer={onDeformer}
+          heatmap={heatmap}
+          measurements={measurements}
+          onMeasure={setRows}
+          cameraLink={cameraLink}
+          onError={(error) => console.error('GLB yüklenemedi', error)}
+        />
+        {paired && (
+          <Badge color="dark" style={{ position: 'absolute', bottom: 12, left: 12 }}>
+            {tr.common.after}
+          </Badge>
+        )}
+      </div>
       <Stack gap="xs" align="flex-start" style={{ position: 'absolute', left: 12, bottom: 12 }}>
         {measurements && <MeasurePanel rows={rows} />}
         {heatmap && <HeatmapLegend />}
@@ -177,6 +209,12 @@ export function ViewerPlayground() {
               label={tr.compare.measurements}
               checked={measurements}
               onChange={(event) => setMeasurements(event.currentTarget.checked)}
+            />
+            <Switch
+              size="xs"
+              label={tr.compare.sideBySide}
+              checked={paired}
+              onChange={(event) => setPaired(event.currentTarget.checked)}
             />
           </Group>
           <Group gap={4}>
