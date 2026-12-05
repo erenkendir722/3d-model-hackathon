@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     enable_fitting: bool = True
     enable_nose_refine: bool = True  # profil silüetiyle burun ince ayarı (oturtma açıkken)
     texture_size: int = 2048
+    texture_equalize: bool = False  # v2 renk eşitleme (L*a*b*); dev setinde gözle kontrol edilince açılır
     mock_stage_delay_s: float = 0.0  # arayüz geliştirme: aşama başına yapay gecikme (ilerleme çubuğu)
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
