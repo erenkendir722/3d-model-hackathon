@@ -114,6 +114,9 @@ export const tr = {
     pipelineNotes: 'Bilgi',
     textureMode: 'Doku',
     clayMode: 'Kil',
+    rangeLimited: 'Bu burnun ölçülerine göre sınırlandı',
+    toolUnavailable: 'Bu araç bu modelde kullanılamıyor.',
+    noToolsAvailable: 'Bu modelde burun bölgesi bulunamadı; araçlar kullanılamıyor.',
   },
   viewer: {
     /** 6 standart görünüm (F10). Kimlikler: three/cameraPresets.ts → VIEW_IDS. */

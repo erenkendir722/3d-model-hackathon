@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../api/errors';
 import { createMockApi } from '../../api/mock';
 import { TOOL_IDS, TOOLS } from '../../config/tools';
-import { stepPrecision } from './sliderMath';
+import { sliderRange, stepPrecision } from './sliderMath';
 import { fetchJobMetadata } from './useJobMetadata';
 
 const photo = (name: string) => new File([new Uint8Array([1])], name, { type: 'image/jpeg' });
@@ -23,6 +23,30 @@ describe('kaydırıcı hassasiyeti', () => {
       expect(Math.abs(step * scale - Math.round(step * scale))).toBeLessThan(1e-9);
       expect(Math.abs((max - min) / step - Math.round((max - min) / step))).toBeLessThan(1e-9);
     }
+  });
+});
+
+describe('kaydırıcı aralığı (deformer.limits)', () => {
+  const hump = TOOLS.dorsal_hump; // −4…+2 mm, adım 0,1
+
+  it('sınır yoksa aracın aralığı', () => {
+    expect(sliderRange(hump)).toEqual({ min: -4, max: 2 });
+    expect(sliderRange(hump, {})).toEqual({ min: -4, max: 2 });
+  });
+
+  it('kemeri az olan burun: azaltma kemer yüksekliğiyle sınırlı', () => {
+    expect(sliderRange(hump, { min: -1, max: 2 })).toEqual({ min: -1, max: 2 });
+  });
+
+  it('sınır adıma içe doğru yuvarlanır (burun gösterilen değere ulaşır)', () => {
+    expect(sliderRange(hump, { min: -1.2345, max: 1.98 })).toEqual({ min: -1.2, max: 1.9 });
+    expect(sliderRange(hump, { min: -0.3 })).toEqual({ min: -0.3, max: 2 }); // −0,3 / 0,1 gürültüsü adım kaybettirmez
+  });
+
+  it('aracın aralığından geniş sınır aralığı genişletmez; 0 hep içeride', () => {
+    expect(sliderRange(hump, { min: -10, max: 10 })).toEqual({ min: -4, max: 2 });
+    expect(sliderRange(hump, { min: 0.5 })).toEqual({ min: 0, max: 2 });
+    expect(sliderRange(hump, { min: Number.NaN })).toEqual({ min: -4, max: 2 });
   });
 });
 

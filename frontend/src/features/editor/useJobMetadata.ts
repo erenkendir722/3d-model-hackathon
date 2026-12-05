@@ -13,6 +13,11 @@ interface FetchOptions {
   isCancelled?: () => boolean;
 }
 
+/** metadata.vertex_map; yoksa ya da dizi değilse null (motor o zaman aynı konumdaki vertex'leri birleştirir). */
+export function vertexMapOf(metadata: JobMetadata | null): number[] | null {
+  return Array.isArray(metadata?.vertex_map) ? metadata.vertex_map : null;
+}
+
 /** Birkaç kez dener; olmazsa null. */
 export async function fetchJobMetadata(
   client: Pick<Api, 'getMetadata'>,

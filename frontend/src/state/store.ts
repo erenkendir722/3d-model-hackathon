@@ -1,11 +1,48 @@
 // Düzenleyici durumu: araç değerleri + geri al / ileri al / sıfırla (F11). Sahip: Arda.
 import { create } from 'zustand';
-import { TOOL_IDS, type ToolId } from '../config/tools';
+import { TOOL_IDS, TOOLS, type ToolId } from '../config/tools';
+import { sliderRange, type ValueRange } from '../features/editor/sliderMath';
 
 export type ToolValues = Record<ToolId, number>;
 
 export function zeroValues(): ToolValues {
   return Object.fromEntries(TOOL_IDS.map((id) => [id, 0])) as ToolValues;
+}
+
+/**
+ * Deformasyon motorunun bu model için bildirdikleri (HeadViewer onDeformer → deformer.limits, deformer.tools).
+ * `limits`: araç aralığından dar geçerli aralıklar (ör. kemer en çok kendi yüksekliği kadar azalır).
+ * `tools`: bu modelde çalışan araçlar; listede olmayanlar pasiftir.
+ */
+export interface ToolConstraints {
+  limits: Readonly<Partial<Record<ToolId, Partial<ValueRange>>>>;
+  tools: readonly ToolId[];
+}
+
+export type ToolRanges = Record<ToolId, ValueRange>;
+export type ToolAvailability = Record<ToolId, boolean>;
+
+function rangesFor(constraints: ToolConstraints | null): ToolRanges {
+  return Object.fromEntries(TOOL_IDS.map((id) => [id, sliderRange(TOOLS[id], constraints?.limits[id])])) as ToolRanges;
+}
+
+function availabilityFor(constraints: ToolConstraints | null, ranges: ToolRanges): ToolAvailability {
+  return Object.fromEntries(
+    TOOL_IDS.map((id) => [
+      id,
+      (constraints === null || constraints.tools.includes(id)) && ranges[id].min < ranges[id].max,
+    ]),
+  ) as ToolAvailability;
+}
+
+/** Değeri geçerli aralığa kırpar; pasif araç 0 olur. Değişiklik JSON'una uygulanmayan değer yazılmasın. */
+function fitValue(value: number, range: ValueRange, available: boolean): number {
+  if (!available || !Number.isFinite(value)) return 0;
+  return Math.min(range.max, Math.max(range.min, value));
+}
+
+function fitValues(values: ToolValues, ranges: ToolRanges, available: ToolAvailability): ToolValues {
+  return Object.fromEntries(TOOL_IDS.map((id) => [id, fitValue(values[id], ranges[id], available[id])])) as ToolValues;
 }
 
 /**
@@ -50,7 +87,7 @@ export const isPristine = (s: Pick<EditorState, 'values' | 'committed'>): boolea
 };
 
 interface EditorState {
-  /** Canlı değerler (kaydırıcı sürüklenirken). Deformasyon bunu kullanır. */
+  /** Canlı değerler (kaydırıcı sürüklenirken). Deformasyon bunu kullanır. Hep `ranges` içinde kalır. */
   values: ToolValues;
   /** Son onaylanan durum; geri al / ileri al bunun üzerinden çalışır. */
   committed: ToolValues;
@@ -58,7 +95,17 @@ interface EditorState {
   future: ToolValues[];
   /** Zaman damgalı değişiklik kaydı; yeni iş başlayınca (startJob → resetEditor) temizlenir. */
   changeLog: ChangeLogEntry[];
+  /** Kaydırıcı aralıkları: araç aralığı, motor bildirdiyse bu burna göre daraltılmış (adıma oturur). */
+  ranges: ToolRanges;
+  /** Bu modelde çalışan araçlar. Motor bildirmeden önce hepsi açık. */
+  available: ToolAvailability;
+  /** Değer aralığa kırpılır; pasif araçta yok sayılır. */
   setValue: (id: ToolId, value: number) => void;
+  /**
+   * Motor kuruldu (ya da kaldırıldı: null → varsayılan aralıklar). Mevcut değerler ve geçmiş yeni aralığa kırpılır;
+   * onaylı bir değer değiştiyse bu da kayda yazılır (kayıt son durumla tutarlı kalsın).
+   */
+  setConstraints: (constraints: ToolConstraints | null) => void;
   /** Kaydırıcı bırakılınca çağır (Mantine Slider onChangeEnd). */
   commit: () => void;
   undo: () => void;
@@ -73,8 +120,31 @@ export const useEditorStore = create<EditorState>()((set, get) => ({
   past: [],
   future: [],
   changeLog: [],
+  ranges: rangesFor(null),
+  available: availabilityFor(null, rangesFor(null)),
 
-  setValue: (id, value) => set((state) => ({ values: { ...state.values, [id]: value } })),
+  setValue: (id, value) =>
+    set((state) => {
+      if (!state.available[id]) return {};
+      return { values: { ...state.values, [id]: fitValue(value, state.ranges[id], true) } };
+    }),
+
+  setConstraints: (constraints) => {
+    const { values, committed, past, future, changeLog } = get();
+    const ranges = rangesFor(constraints);
+    const available = availabilityFor(constraints, ranges);
+    const fit = (v: ToolValues) => fitValues(v, ranges, available);
+    const nextCommitted = fit(committed);
+    set({
+      ranges,
+      available,
+      values: fit(values),
+      committed: nextCommitted,
+      past: past.map(fit),
+      future: future.map(fit),
+      changeLog: [...changeLog, ...transitions(committed, nextCommitted, Date.now())],
+    });
+  },
 
   commit: () => {
     const { values, committed, past, changeLog } = get();
