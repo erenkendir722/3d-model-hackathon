@@ -8,6 +8,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { api, type JobFile } from '../../api/client';
 import { ApiError } from '../../api/errors';
 import { tr } from '../../i18n/tr';
+import { PAFTA_MIME, paftaBlob, type PaftaFormat } from '../pafta/pafta';
 import { generationSeconds, useSessionStore } from '../../state/session';
 import { useEditorStore } from '../../state/store';
 import { GLB_MIME } from '../../three/editedGlb';
@@ -191,12 +192,28 @@ export function ExportPanel({ onDeleted, onConfirmChange }: ExportPanelProps) {
   const jobId = useSessionStore((s) => s.jobId);
   const subject = useSessionStore((s) => s.subject);
   const setSubject = useSessionStore((s) => s.setSubject);
+  const [paftaFailed, setPaftaFailed] = useState(false);
   const committed = useEditorStore((s) => s.committed);
   const [failedFile, setFailedFile] = useState<FailedDownload | null>(null);
 
   if (!jobId) return null;
 
   const validSubject = isValidSubject(subject);
+  // Pafta kareleri sunucudaki modelden çizilir: sahte sunucuda kapalı.
+  const paftaAvailable = api.jobFileUrl(jobId, 'model.glb') !== null;
+  const paftaRow = (format: PaftaFormat): FileRowProps => ({
+    label: format === 'png' ? tr.export.paftaPng : tr.export.paftaPdf,
+    fileName: exportFileName(subject, format === 'png' ? 'paftaPng' : 'paftaPdf'),
+    note: paftaAvailable ? tr.export.paftaNote : tr.export.noServerFile,
+    disabled: !paftaAvailable || !validSubject,
+    data: () => paftaBlob(jobId, format),
+    mimeType: PAFTA_MIME[format],
+    onError: (error) => {
+      console.error('Pafta oluşturulamadı', error);
+      setPaftaFailed(true);
+    },
+    onDownload: () => setPaftaFailed(false),
+  });
   const changeCount = toolChanges(committed).length;
   // Düzenlenmiş GLB tarayıcıda üretilir: "yeni sekmede aç" orijinali açacağı için o bağlantı gösterilmez.
   const failedUrl = failedFile && failedFile !== 'editedGlb' ? api.jobFileUrl(jobId, failedFile) : null;
@@ -239,6 +256,13 @@ export function ExportPanel({ onDeleted, onConfirmChange }: ExportPanelProps) {
           data={changesJsonText}
           mimeType="application/json"
         />
+        <FileRow {...paftaRow('png')} />
+        <FileRow {...paftaRow('pdf')} />
+        {paftaFailed && (
+          <Alert color="red" p="xs">
+            <Text size="sm">{tr.export.paftaFailed}</Text>
+          </Alert>
+        )}
         <FileRow label={tr.export.objZip} fileName={exportFileName(subject, 'zip')} {...serverFile('export.zip')} />
         <FileRow
           label={tr.export.editedGlb}

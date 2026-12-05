@@ -59,13 +59,15 @@ export interface ChangeJsonInput {
   measurements?: Record<string, Measurement>;
 }
 
-export type ExportFile = 'originalGlb' | 'editedGlb' | 'zip' | 'changes';
+export type ExportFile = 'originalGlb' | 'editedGlb' | 'zip' | 'changes' | 'paftaPng' | 'paftaPdf';
 
 const FILE_SUFFIX: Record<ExportFile, string> = {
   originalGlb: '_original.glb',
   editedGlb: '_edited.glb',
   zip: '_original.zip',
   changes: '_changes.json',
+  paftaPng: '_pafta.png',
+  paftaPdf: '_pafta.pdf',
 };
 
 /** Dosya adı: kisi1_original.glb, kisi1_changes.json… */
