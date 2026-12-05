@@ -121,4 +121,19 @@ describe('ortak kamera', () => {
     expect(sync(link, b)).toBe('idle');
     expect(b.camera.position.toArray()).toEqual([0.1, 0, 0.5]);
   });
+
+  it('görüntüleyiciler yeniden kurulunca eski poz izlenmez (yeni sürücü yazana kadar)', () => {
+    const link = createCameraLink();
+    const oldA = viewer([0.3, 0.2, 0.3]);
+    leadCameraLink(link, oldA.id);
+    sync(link, oldA);
+    leaveCameraLink(link, oldA.id); // "Tekrar dene": sahne yeniden kuruldu
+    const a = viewer([0, 0, 0.6]);
+    const b = viewer([0, 0, 0.6]);
+    leadCameraLink(link, b.id); // kullanıcı yeni SONRASI'na dokundu; B henüz bir kare çizmedi
+    expect(sync(link, a)).toBe('idle');
+    expect(a.camera.position.toArray()).toEqual([0, 0, 0.6]);
+    expect(sync(link, b)).toBe('lead');
+    expect(sync(link, a)).toBe('follow');
+  });
 });
