@@ -5,6 +5,8 @@ import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { TOOL_IDS, TOOLS, formatToolValue, type ToolId } from '../config/tools';
 import { clampToolValue, type Deformer } from '../features/deform/deformer';
 import { HeatmapLegend } from '../features/heatmap/HeatmapLegend';
+import { MeasurePanel } from '../features/measure/MeasurePanel';
+import type { MeasurementRow } from '../features/measure/measurements';
 import { tr } from '../i18n/tr';
 import { HeadViewer } from '../three/HeadViewer';
 import { referenceView } from '../three/cameraMotion';
@@ -32,8 +34,8 @@ const TOOL_GROUPS = LEVELS.map(({ title, level }) => ({
 
 const zero = (): ToolValues => Object.fromEntries(TOOL_IDS.map((id) => [id, 0])) as ToolValues;
 
-/** Ekran görüntüsü ve paylaşım için: ?view=right90&tip_projection=4&dorsal_hump=-2&heatmap=1 */
-function fromQuery(): { values: ToolValues; view: ViewId; heatmap: boolean } {
+/** Ekran görüntüsü ve paylaşım için: ?view=right90&tip_projection=4&dorsal_hump=-2&heatmap=1&measure=1 */
+function fromQuery(): { values: ToolValues; view: ViewId; heatmap: boolean; measurements: boolean } {
   const params = new URLSearchParams(window.location.search);
   const values = Object.fromEntries(
     TOOL_IDS.map((id) => [id, clampToolValue(id, Number(params.get(id) ?? 0))]),
@@ -42,6 +44,7 @@ function fromQuery(): { values: ToolValues; view: ViewId; heatmap: boolean } {
     values,
     view: VIEW_IDS.find((id) => id === params.get('view')) ?? 'front',
     heatmap: params.get('heatmap') === '1',
+    measurements: params.get('measure') === '1',
   };
 }
 
@@ -70,7 +73,7 @@ function parseMetadata(text: string): Metadata {
  * Görüntüleyici ve deformasyon motoru için geliştirici sahnesi. Sahip: Anıl.
  * Açılışta sentetik yüz yüklenir. Yerel model için model.glb ile metadata.json birlikte seçilebilir;
  * dosyalar tarayıcıda blob: URL olarak açılır, hiçbir yere yüklenmez. metadata yoksa burun mesh'ten bulunur.
- * Görünüm düğmeleri F10'u, araç seçimi F7'yi, kaydırıcılar F6'yı, fark haritası anahtarı F16'yı dener.
+ * Görünüm düğmeleri F10'u, araç seçimi F7'yi, kaydırıcılar F6'yı, fark haritası anahtarı F16'yı, ölçümler anahtarı F15'i dener.
  */
 export function ViewerPlayground() {
   const initial = useMemo(fromQuery, []);
@@ -78,6 +81,8 @@ export function ViewerPlayground() {
   const [metadata, setMetadata] = useState<Metadata | null>(null);
   const [shading, setShading] = useState<ShadingMode>('texture');
   const [heatmap, setHeatmap] = useState(initial.heatmap);
+  const [measurements, setMeasurements] = useState(initial.measurements);
+  const [rows, setRows] = useState<MeasurementRow[] | null>(null);
   const [values, setValues] = useState<ToolValues>(initial.values);
   const [deformer, setDeformer] = useState<Deformer | null>(null);
   const [view, goToView] = useViewRequest(initial.view);
@@ -141,13 +146,14 @@ export function ViewerPlayground() {
         pivot={metadata?.pivot}
         onDeformer={onDeformer}
         heatmap={heatmap}
+        measurements={measurements}
+        onMeasure={setRows}
         onError={(error) => console.error('GLB yüklenemedi', error)}
       />
-      {heatmap && (
-        <div style={{ position: 'absolute', left: 12, bottom: 12 }}>
-          <HeatmapLegend />
-        </div>
-      )}
+      <Stack gap="xs" align="flex-start" style={{ position: 'absolute', left: 12, bottom: 12 }}>
+        {measurements && <MeasurePanel rows={rows} />}
+        {heatmap && <HeatmapLegend />}
+      </Stack>
       <Paper withBorder shadow="sm" p="xs" style={{ position: 'absolute', top: 12, left: 12 }}>
         <Stack gap="xs">
           <Group gap="sm">
@@ -165,6 +171,12 @@ export function ViewerPlayground() {
               label={tr.compare.heatmap}
               checked={heatmap}
               onChange={(event) => setHeatmap(event.currentTarget.checked)}
+            />
+            <Switch
+              size="xs"
+              label={tr.compare.measurements}
+              checked={measurements}
+              onChange={(event) => setMeasurements(event.currentTarget.checked)}
             />
           </Group>
           <Group gap={4}>

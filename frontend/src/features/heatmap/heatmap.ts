@@ -9,6 +9,7 @@
 
 import { BufferAttribute, BufferGeometry } from 'three';
 import type { Deformer } from '../deform/deformer';
+import { sourceNormals } from '../deform/sourceMesh';
 import { writeHeatmapColor } from './colorScale';
 
 /** Motorun, fark haritasının okuduğu kısmı. */
@@ -58,70 +59,6 @@ function copyInto(attribute: BufferGeometry['attributes'][string] | undefined, t
     target[3 * i + 1] = attribute.getY(i);
     target[3 * i + 2] = attribute.getZ(i);
   }
-}
-
-function nearestSource(source: Float64Array, [x, y, z]: readonly number[]): number {
-  let best = 0;
-  let bestDistance = Infinity;
-  for (let s = 0; s < source.length / 3; s++) {
-    const d = (source[3 * s] - x) ** 2 + (source[3 * s + 1] - y) ** 2 + (source[3 * s + 2] - z) ** 2;
-    if (d < bestDistance) {
-      bestDistance = d;
-      best = s;
-    }
-  }
-  return best;
-}
-
-/**
- * Düzenlenmemiş yüzeyin kaynak vertex normalleri (alanla ağırlıklı, birim). Dışa bakar: üçgen sarımı ters
- * bir GLB'de burun ucundaki normal içe döner; o zaman hepsi çevrilir. Çift yüzlü malzeme ters sarımı ışıkta
- * gizlediği için bu denetim olmadan haritanın işareti sessizce terslenirdi.
- */
-function sourceNormals(geometry: BufferGeometry, deformer: DisplacementSource): Float64Array {
-  const { source, sourceOf } = deformer;
-  const normals = new Float64Array(source.length);
-  const index = geometry.getIndex();
-  const triangles = Math.floor((index ? index.count : sourceOf.length) / 3);
-  for (let t = 0; t < triangles; t++) {
-    const a = 3 * sourceOf[index ? index.getX(3 * t) : 3 * t];
-    const b = 3 * sourceOf[index ? index.getX(3 * t + 1) : 3 * t + 1];
-    const c = 3 * sourceOf[index ? index.getX(3 * t + 2) : 3 * t + 2];
-    const ux = source[b] - source[a];
-    const uy = source[b + 1] - source[a + 1];
-    const uz = source[b + 2] - source[a + 2];
-    const vx = source[c] - source[a];
-    const vy = source[c + 1] - source[a + 1];
-    const vz = source[c + 2] - source[a + 2];
-    const nx = uy * vz - uz * vy;
-    const ny = uz * vx - ux * vz;
-    const nz = ux * vy - uy * vx;
-    for (const o of [a, b, c]) {
-      normals[o] += nx;
-      normals[o + 1] += ny;
-      normals[o + 2] += nz;
-    }
-  }
-  for (let o = 0; o < normals.length; o += 3) {
-    const length = Math.hypot(normals[o], normals[o + 1], normals[o + 2]);
-    if (length > 0) {
-      normals[o] /= length;
-      normals[o + 1] /= length;
-      normals[o + 2] /= length;
-    }
-  }
-
-  const anchors = deformer.anchors;
-  if (anchors) {
-    const { nasion: n, pronasale: p, subnasale: s } = anchors;
-    const tip = 3 * nearestSource(source, p);
-    const outward =
-      (p[0] - (n[0] + s[0]) / 2) * normals[tip] +
-      (p[1] - (n[1] + s[1]) / 2) * normals[tip + 1] +
-      (p[2] - (n[2] + s[2]) / 2) * normals[tip + 2];
-    if (outward < 0) for (let o = 0; o < normals.length; o++) normals[o] = -normals[o];
-  }
-  return normals;
 }
 
 /**
