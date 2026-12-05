@@ -37,6 +37,12 @@ MAX_OFFSET_M = 0.012  # en fazla ±12 mm elastik ince ayar
 SILHOUETTE_BAND_MM = 1.5  # silüet eşleştirmesinde satır bandı: her bantta yalnız en öndeki nokta
 # Emniyet: ince ayar sonrası pronasale-subnasale-labrale superius açısı bu aralık dışındaysa sonuç atılır
 NASOLABIAL_RANGE_DEG = (75.0, 150.0)
+# Üst dudak (filtrum → labrale superius) subnasale'nin yer değiştirmesini izler. Dudakta gözlem yok; zarf dışında
+# kalınca subnasale 2-3 mm öne gelirken ls yerinde duruyor, aradaki basamak nazolabial açıyı 8-22° açıyordu.
+# Ağırlık ls'nin UPPER_LIP_FADE_M altında (stomion) ve yanlarda ağız köşesine varmadan 0'a söner.
+UPPER_LIP_FADE_M = 0.003
+UPPER_LIP_HALF_WIDTH_M = (0.010, 0.020)  # |x| bu aralıkta 1 → 0
+UPPER_LIP_FOLLOW = 3e-3  # izleme terimi ağırlığı, mm² başına
 
 
 @dataclass
@@ -212,6 +218,19 @@ def _build_two_ring_nose_envelope(faces: np.ndarray, n_verts: int, core_ids: lis
     return env
 
 
+def _upper_lip_weights(v: np.ndarray, lms_idx: dict[str, int]) -> np.ndarray:
+    """Üst dudak ön yüzü için 0-1 ağırlık: subnasale altından ls'ye 1, ls altında stomiona doğru ve yanlarda
+    ağız köşesine doğru doğrusal sönüm. `v` kanonik çerçevede (şablon ya da oturtma)."""
+    sub, ls = v[lms_idx["subnasale"]], v[lms_idx["labrale_superius"]]
+    y, ax = v[:, 1], np.abs(v[:, 0])
+    vert = np.clip((y - (ls[1] - UPPER_LIP_FADE_M)) / UPPER_LIP_FADE_M, 0.0, 1.0)
+    x0, x1 = UPPER_LIP_HALF_WIDTH_M
+    lat = np.clip((x1 - ax) / (x1 - x0), 0.0, 1.0)
+    # Yalnız ön yüz: ağız içi ve yanak arkası dışarıda kalır
+    region = (y <= sub[1]) & (v[:, 2] >= ls[2] - 0.010)
+    return np.where(region, vert * lat, 0.0).astype(np.float32)
+
+
 def _extract_profile_front_contour(person_mask: np.ndarray, is_right_profile: bool) -> dict[int, float]:
     """Kişi maskesinden her görüntü satırı (y) için yüzün ön profil x koordinatını çıkarır."""
     import cv2
@@ -302,7 +321,9 @@ def refine_nose(
 
     regions = build_nose_regions_proposal()["regions"]
     lms_idx = find_anatomical_flame_vertices()
-    envelope_np = _build_two_ring_nose_envelope(faces, n_verts, regions["nose_all"])
+    lip_w_np = _upper_lip_weights(v_base_np, lms_idx)
+    lip_w_np[regions["nose_all"]] = 0.0  # burun çekirdeği kendi gözlemleriyle oturur, dudağı izlemez
+    envelope_np = np.maximum(_build_two_ring_nose_envelope(faces, n_verts, regions["nose_all"]), lip_w_np)
     chain_idx_np = _dorsum_profile_chain_indices(v_base_np, regions["nose_all"], lms_idx)
 
     emb = load_mp_flame_embedding()
@@ -394,6 +415,9 @@ def refine_nose(
     deg_t = torch.tensor(deg_inv, dtype=torch.float32, device=device)
     lap_w_t = torch.tensor((envelope_np > 0).astype(np.float32), device=device)
 
+    lip_ids_np = np.flatnonzero(lip_w_np > 0)
+    lip_ids_t = torch.as_tensor(lip_ids_np, dtype=torch.long, device=device)
+    lip_f_t = torch.as_tensor(lip_w_np[lip_ids_np], dtype=torch.float32, device=device).view(-1, 1)
     raw_delta = torch.zeros((n_verts, 3), dtype=torch.float32, device=device, requires_grad=True)
     opt = torch.optim.Adam([raw_delta], lr=0.0008)
 
@@ -483,6 +507,12 @@ def refine_nose(
         lap_reg = differential_laplacian_loss(v_cur, v_base_t, src_t, dst_t, deg_t, vertex_weights=lap_w_t)
         mag_reg = (delta**2).mean()
         loss = loss + 350.0 * lap_reg + 15.0 * mag_reg
+
+        # Terim 5: üst dudak subnasale'nin yer değiştirmesini sönüm ağırlığıyla izler (subnasale'ye geri etki
+        # yok: detach). Laplace tek başına bunu 90 adımda dudağa yayamıyor.
+        if len(lip_ids_np):
+            follow = delta[lip_ids_t] - lip_f_t * delta[lms_idx["subnasale"]].detach()
+            loss = loss + UPPER_LIP_FOLLOW * ((follow / 1e-3) ** 2).sum(dim=1).mean()
 
         loss.backward()
         opt.step()

@@ -273,3 +273,17 @@ def test_kanonik_hizada_burun_onde_ve_donme(mirror):
     # Kamera değişmezliği: R_yeni @ V_yeni + t_yeni == R_eski @ V_eski + t_eski
     r_n, t_n = np.asarray(cams["front"]["R"]), np.asarray(cams["front"]["t"])
     assert np.allclose(v_c.astype(np.float64) @ r_n.T + t_n, v, atol=1e-5)
+
+@needs_flame
+def test_ust_dudak_agirligi_ls_de_tam_stomionda_sifir():
+    from app.pipeline.fitting import nose_refine as nr
+
+    v = model.load_flame_data().v_template
+    lms = embedding.find_anatomical_flame_vertices()
+    w = nr._upper_lip_weights(v, lms)
+    assert w.dtype == np.float32 and w.shape == (FLAME_VERTEX_COUNT,)
+    assert w[lms["labrale_superius"]] == pytest.approx(1.0)  # ls subnasale'yi tam izler
+    ls_y = v[lms["labrale_superius"], 1]
+    assert np.all(w[v[:, 1] < ls_y - nr.UPPER_LIP_FADE_M] == 0.0)  # alt dudak / stomion altı
+    assert np.all(w[np.abs(v[:, 0]) >= nr.UPPER_LIP_HALF_WIDTH_M[1]] == 0.0)  # ağız köşesine varmaz
+    assert np.all(w[v[:, 1] > v[lms["subnasale"], 1]] == 0.0)  # burun bölgesine taşmaz
