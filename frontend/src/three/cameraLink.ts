@@ -62,9 +62,14 @@ export function followsOwnTween(link: CameraLink, member: object, stamp: number)
   return link.leader !== null && link.leader !== member && link.touches === stamp;
 }
 
-/** Görüntüleyici kalkınca: sürücüyse bağ boşta kalır, öteki kendi başına döner. */
+/**
+ * Görüntüleyici kalkınca: sürücüyse bağ boşta kalır, öteki kendi başına döner. Son poz da unutulur: yeniden
+ * kurulan görüntüleyicilerde (ör. "Tekrar dene") yeni sürücü yazana kadar izleyici eski pozu bir kare göstermesin.
+ */
 export function leaveCameraLink(link: CameraLink, member: object): void {
-  if (link.leader === member) link.leader = null;
+  if (link.leader !== member) return;
+  link.leader = null;
+  link.version = 0;
 }
 
 /**

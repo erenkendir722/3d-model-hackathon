@@ -410,7 +410,6 @@ export function HeadViewer({
         }}
       >
         <hemisphereLight args={[HEMI_SKY, HEMI_GROUND, HEMI_INTENSITY]} />
-        <CameraKeyLight />
         {url ? (
           <ModelErrorBoundary key={url} onError={handleError}>
             <Suspense fallback={null}>
@@ -437,6 +436,8 @@ export function HeadViewer({
           maxDistance={MAX_DISTANCE_M}
         />
         <CameraRig target={target} view={view} link={cameraLink} />
+        {/* CameraRig'den sonra: ışık, kameranın bu karedeki son pozuna (geçiş, ortak kamera) göre yerleşir. */}
+        <CameraKeyLight />
         {figures && <MeasureProjector set={figures} layer={layer} />}
       </Canvas>
       {figures && <MeasureLayer ref={layer} set={figures} />}
