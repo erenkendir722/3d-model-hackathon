@@ -12,6 +12,7 @@ from app import __version__
 from app.api import routes_health, routes_jobs, routes_reconstruct, routes_validate
 from app.config import get_settings
 from app.core.jobs import JobStore
+from app.pipeline.orchestrator import warmup
 
 
 def create_app() -> FastAPI:
@@ -21,7 +22,8 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        # TODO(Eren): açılışta ısınma (MediaPipe, torch, UV raster yükleme); süre ölçümüne girmez.
+        # Isınma iş kuyruğunda ilk sırada koşar: sunucu hemen açılır, ilk iş ısınmanın bitmesini bekler.
+        store.submit(warmup)
         yield
         store.shutdown()
 

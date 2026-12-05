@@ -34,6 +34,7 @@ def _jpeg(w: int = 800, h: int = 1000, exif_orientation: int | None = None) -> b
 @pytest.fixture
 def client(tmp_path, monkeypatch) -> Iterator[TestClient]:
     monkeypatch.setenv("BURUN_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("BURUN_TEXTURE_SIZE", "512")  # testte hız için
     get_settings.cache_clear()
     with TestClient(create_app()) as c:
         yield c
@@ -94,6 +95,8 @@ def test_full_flow(client: TestClient) -> None:
     meta = client.get(f"/api/jobs/{job_id}/metadata.json").json()
     assert meta["units"] == "m" and meta["frame"] == {"up": "+Y", "forward": "+Z", "left": "+X"}
     assert len(meta["vertex_map"]) == n_vertices
+    # UV atlası dikişlerde vertex çoğaltır; çoğaltma yoksa doku pişirme yedeğe düşmüş demektir
+    assert meta["flame_vertex_count"] < len(meta["vertex_map"])
     assert meta["inputs_used"]["right90"] is True and meta["inputs_used"]["left90"] is False
     assert meta["cameras"][0]["view"] == "front"
     assert set(meta["pivot"]) == {"nasion", "pronasale", "subnasale"}
