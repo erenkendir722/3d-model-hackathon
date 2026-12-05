@@ -157,8 +157,7 @@ export const tr = {
     curtainHandle: 'Perde çizgisi: solda öncesi, sağda sonrası',
     curtainValue: (percent: number) => `%${Math.round(percent)}`,
     curtainHint: 'Çizgiyi fareyle ya da parmağınızla sürükleyin; ok tuşlarıyla da kaydırabilirsiniz.',
-    rotationLocked:
-      'İki model hep aynı açıdan görünsün diye fareyle döndürme şimdilik kapalı; görünüm düğmeleri ikisini birlikte çevirir.',
+    linkedHint: 'İki model birlikte döner ve yakınlaşır: birini fareyle ya da parmağınızla çevirin.',
   },
   measure: {
     /** Ölçüm adları (F15). Kimlikler ve sıra: features/measure/measurements.ts → MEASUREMENT_IDS. */

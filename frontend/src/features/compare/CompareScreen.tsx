@@ -1,5 +1,6 @@
 // Karşılaştırma ekranı (F8 yan yana, F9 perde, F10 ortak görünüm, F15 ölçümler, F16 fark haritası). Sahip: Arda.
-// Görüntüleyici (HeadViewer) ve fark haritası Anıl'ın. Görünüm isteği ekranda bir kez tutulur, iki tarafa aynısı gider.
+// Görüntüleyici (HeadViewer), ortak kamera (cameraLink) ve fark haritası Anıl'ın. Görünüm isteği ve ortak kamera
+// ekranda bir kez tutulur, iki tarafa aynısı gider: hangi taraf fareyle çevrilirse öteki onu izler.
 // İki görüntüleyici iki kipte de aynı sırada kalır: kip değişince yalnız yerleşim değişir, WebGL bağlamları
 // yeniden kurulmaz ve model yeniden yüklenmez.
 import { useCallback, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
@@ -10,6 +11,7 @@ import { tr } from '../../i18n/tr';
 import { useSessionStore } from '../../state/session';
 import { useEditorStore, type ToolValues } from '../../state/store';
 import { HeadViewer } from '../../three/HeadViewer';
+import { useCameraLink, type CameraLink } from '../../three/cameraLink';
 import type { Vec3 } from '../../three/cameraPresets';
 import type { ViewRequest } from '../../three/cameraMotion';
 import { pivotCenter, type ShadingMode } from '../../three/headModel';
@@ -18,7 +20,6 @@ import { isFlameModel, useJobMetadata, vertexMapOf } from '../editor/useJobMetad
 import { HeatmapLegend } from '../heatmap/HeatmapLegend';
 import { MeasurePanel } from '../measure/MeasurePanel';
 import type { MeasurementRow } from '../measure/measurements';
-import classes from './CompareScreen.module.css';
 import { CURTAIN_START, curtainClipPath, positionFromKey, positionFromPointer, type CompareMode } from './curtain';
 
 const LABEL_OFFSET = 12;
@@ -48,6 +49,8 @@ interface ViewerPaneProps {
   onError: () => void;
   /** Ortak görünüm isteği: iki taraf aynı açıya geçer (F10). */
   view: ViewRequest;
+  /** Ortak kamera: iki taraf birlikte döner ve yakınlaşır (F8, F9). */
+  cameraLink: CameraLink;
   /** Fark haritası (F16): yalnız SONRASI'nda anlamlı. */
   heatmap?: boolean;
   /**
@@ -65,23 +68,20 @@ interface ViewerPaneProps {
 }
 
 function ViewerPane(props: ViewerPaneProps) {
-  const { url, target, shading, label, style, onError, view, heatmap, vertexMap, pivot, values, measurements, onMeasure } =
-    props;
+  const { url, target, shading, label, style, onError, view, cameraLink } = props;
+  const { heatmap, vertexMap, pivot, values, measurements, onMeasure } = props;
   return (
     // Paper'ın zemini opak: perdede üstteki (SONRASI) katmanın boş yerlerinden alttaki model görünmez.
     // Konum yalnız style'dan gelir (yan yana: relative + flex, perde: absolute): Mantine'in pos prop'u style'ı ezer.
     <Paper withBorder style={{ overflow: 'hidden', minWidth: 0, minHeight: 0, ...style }}>
-      {/*
-        TODO(Anıl): iki görüntüleyici için kamera senkronu (ortak kamera / onCameraChange) gelince
-        rotationLocked (pointer-events: none) kaldırılır ve iki taraf birlikte döner. O zamana kadar fareyle
-        döndürme kapalı; görünüm düğmeleri iki tarafı birlikte çevirir (aynı view isteği).
-      */}
-      <Box pos="absolute" inset={0} className={classes.rotationLocked}>
+      {/* Perdede SONRASI'nın clip-path'i fare olaylarını da kırpar: görünen taraf sürülür, öteki onu izler. */}
+      <Box pos="absolute" inset={0}>
         <HeadViewer
           url={url}
           shading={shading}
           target={target}
           view={view}
+          cameraLink={cameraLink}
           heatmap={heatmap}
           onError={onError}
           values={values}
@@ -205,6 +205,7 @@ export function CompareScreen() {
   const [showMeasurements, setShowMeasurements] = useState(false);
   const [rows, setRows] = useState<MeasurementRow[] | null>(null);
   const [view, goToView] = useViewRequest();
+  const cameraLink = useCameraLink();
   const stageRef = useRef<HTMLDivElement>(null);
 
   const url = jobId ? api.jobFileUrl(jobId, 'model.glb') : null;
@@ -295,6 +296,7 @@ export function CompareScreen() {
             label={curtain ? null : tr.common.before}
             style={curtain ? layer : sideBySide}
             view={view}
+            cameraLink={cameraLink}
             vertexMap={vertexMap}
             pivot={pivot}
             measurements={measuring}
@@ -312,6 +314,7 @@ export function CompareScreen() {
             label={curtain ? null : tr.common.after}
             style={curtain ? { ...layer, clipPath: curtainClipPath(position) } : sideBySide}
             view={view}
+            cameraLink={cameraLink}
             heatmap={heatmap}
             onError={() => setLoadFailed(true)}
           />
@@ -344,7 +347,7 @@ export function CompareScreen() {
       </Flex>
 
       <Text size="xs" c="dimmed">
-        {curtain ? `${tr.compare.curtainHint} ${tr.compare.rotationLocked}` : tr.compare.rotationLocked}
+        {curtain ? `${tr.compare.curtainHint} ${tr.compare.linkedHint}` : tr.compare.linkedHint}
       </Text>
     </Stack>
   );
