@@ -1,6 +1,6 @@
 # Hackathon Planı: Fotoğraftan 3D Burun Simülasyonu (Hedef: 1.lik)
 
-> **Takımın ortak planı.** Son güncelleme: 5 Aralık 2026, 15:55 (Eren). Değişiklikler önce gruba duyurulur. Kurulum adımları §13'te, asistan kuralları `CLAUDE.md`'de.
+> **Takımın ortak planı.** Son güncelleme: 5 Aralık 2026, 20:30 (Ayhan: ML ve veri hazırlığı işlendi, özet §15'te). Değişiklikler önce gruba duyurulur. Kurulum adımları §13'te, asistan kuralları `CLAUDE.md`'de.
 
 ## 0. Bağlam
 
@@ -24,6 +24,7 @@
   - Ultralytics: 3 hesap × 5 $ kredi.
   - 2 Colab Pro hesabı (~400 CU).
   - Eren'in Mac'i: Apple M1, 8 GB RAM, Node 26, sistemde Python 3.9.
+  - Ayhan'ın laptop'u: Windows 11, NVIDIA RTX 4060 Laptop (8 GB VRAM), CUDA 12.8. Demo makinesi adayı; karar CP3'te süre ölçümüyle verilir.
 - **Repo:** https://github.com/erenkendir722/3d-model-hackathon
 - **Not:** `deck.prosicht.com/v/12gii1pd2r` JavaScript ile çalışan bir slayt görüntüleyicisi olduğu için içeriği okunamadı. İçinde PDF'te olmayan bir bilgi varsa (program saati, jüri formu vb.) metnini yapıştırın, plana işlerim.
 
@@ -83,8 +84,9 @@
    - Fotoğraf yükleme süresi hız bonusunu yer.
 
    Aynı kod Colab'da da çalışır. Test günü nerede koşacağımıza 01:00'de karar veririz; bu karar organizasyonun cevabına ve ölçülen sürelere dayanır.
-4. **Ultralytics kritik yolda değil.** MediaPipe'ın karşılamadığı iki çekim koşulu (gözlük, alın kapalı) için küçük sınıflandırıcılar eğitiyoruz.
-   - F2 uyarılarını güçlendirir.
+4. **Ultralytics kritik yolda değil.** İki model eğitiliyor (ayrıntı §8). Ağırlık yoksa ya da bayrak kapalıysa akış MediaPipe ile aynen çalışır.
+   - **YOLO26s-seg (7 sınıf):** gözlük ve alın kapalı uyarıları (F2) ile dokuya giren saf ten maskesi.
+   - **YOLO26s-pose (18 burun noktası):** MediaPipe'ın yüz bulamadığı açılarda (çoğunlukla profil) yedek burun noktaları.
    - Jürinin "Hazır modelin üzerine ne eklediniz?" sorusuna somut cevap olur.
    - 3D model eğitmiyoruz; PDF bunu beklemiyor ve 24 saatte risklidir.
 5. **Organizasyona hemen sorulacaklar** (Eren, ilk 30 dk):
@@ -96,6 +98,10 @@
    6. "Proje raporu" için bir format beklentisi var mı?
    7. Ekran kaydında sistem saatinin görünmesi yeterli mi?
    8. Sunumda kendi bilgisayarımızı mı bağlayacağız (HDMI/USB-C)?
+6. **VGGT yalnız deney; kritik yolda değil.** Çok görüntülü derinlik, burun ince ayarına ek bir terim olabilir. Ama sabit topoloji vermez, Mac'te ve CPU'da pratik değildir ve süresi henüz ölçülmedi.
+   - CP3'ten (01:00) sonra, yalnız CUDA varsa ve `BURUN_ENABLE_VGGT=true` ise denenir: bf16, en fazla 5–7 kare.
+   - Akışa ancak süre bütçesini aşmıyorsa ve profil kontur hatasını ölçülebilir biçimde düşürüyorsa girer.
+   - Lisans: kod ticari kullanıma açık (askerî kullanım hariç). Ağırlıklardan yalnız **VGGT-1B-Commercial** (başvuru formuyla) ticari kullanıma açık; orijinal VGGT-1B ✖.
 
 ---
 
@@ -106,7 +112,7 @@
 | Kod | Gereksinim | Sahip | Hedef saat |
 |---|---|---|---|
 | F1 | 3 zorunlu fotoğraf yükleme (etiketli alanlar + poz çizimi) | Arda (UI), Eren (API) | 19:00 |
-| F2 | Eksik/uygunsuz fotoğrafta anlaşılır uyarı (bulanık, yüz yok, poz yanlış, ışık, ifade, kadraj, gözlük, alın) | Ayhan (kontroller), Arda (mesajlar) | 23:30 |
+| F2 | Eksik/uygunsuz fotoğrafta anlaşılır uyarı (bulanık, yüz yok, poz yanlış, ışık, ifade, kadraj, gözlük, alın, burun kapalı) | Ayhan (kontroller), Arda (mesajlar) | 23:30 |
 | F3 | Kişiye özgü 3D kafa, kişinin kendi burnu | Ayhan | 22:00 (v1), 02:30 (burun ince ayarı) |
 | F4 | Fotoğraflardan alınan ten dokusu | Eren | 22:00 (v1), 05:00 (v2) |
 | F5 | Fare ve dokunmayla döndürme/yakınlaştırma | Anıl | 17:00 |
@@ -147,7 +153,7 @@
 ```
 [Tarayıcı: React + three.js]                          [Backend: FastAPI + PyTorch (yerel; Colab yedek)]
 Yükleme: 3 zorunlu + 2 profil + video ──POST──► io: EXIF döndürme, HEIC, yeniden boyut, video kare seçimi
-  ↑ uygunluk uyarıları   ◄──/validate──         quality: MediaPipe + bulanıklık/ışık/poz/ifade/kadraj + YOLO-cls
+  ↑ uygunluk uyarıları   ◄──/validate──         quality: MediaPipe + bulanıklık/ışık/poz/ifade/kadraj + YOLO-seg
 İlerleme + kronometre    ◄──/jobs/{id}──        fitting: çok açılı FLAME oturtma → burun ince ayarı (silüet)
                                                  texture: UV izdüşümü + görünürlük + harmanlama + dolgu
 Düzenleme: 12 araç (TS motoru) ◄─GLB+metadata── export: dokulu GLB + vertex_map + kameralar + süreler
@@ -160,11 +166,11 @@ Dışa aktarma: orijinal GLB (+OBJ) + değişiklik JSON + pafta PNG/PDF
 **Backend**
 - Dil ve paket yönetimi: Python 3.11, `uv` ile.
 - Sunucu: FastAPI + uvicorn.
-- Hesaplama: PyTorch. Cihaz otomatik seçilir: CUDA → MPS → CPU.
-- MediaPipe Tasks: Face Landmarker (478 nokta, blendshape, baş pozu) ve Image Segmenter (kişi/saç maskesi).
-- Görüntü ve geometri: OpenCV, NumPy/SciPy, trimesh (GLB/OBJ), Open3D `RaycastingScene` (CPU'da görünürlük testi).
+- Hesaplama: PyTorch. Cihaz otomatik seçilir: CUDA → MPS → CPU. Windows'ta CUDA'lı torch için PyTorch cu128 indeksi gerekir (§13).
+- MediaPipe Tasks: Face Landmarker (478 nokta, blendshape, baş pozu) ve Image Segmenter (kişi/saç maskesi). Yalnız Tasks API kullanılır; eski `mp.solutions` API'si mediapipe 1.x'te yok.
+- Görüntü ve geometri: OpenCV, NumPy/SciPy, trimesh (GLB/OBJ), Open3D `RaycastingScene` (CPU'da görünürlük testi). pytorch3d ve nvdiffrast kullanılmaz; Windows + Python 3.12'de derleme sorunu çıkarırlar.
 - Girdi okuma: PyAV (video), pillow-heif (HEIC).
-- Sınıflandırıcı çıkarımı: `ultralytics`.
+- YOLO-seg / YOLO-pose çıkarımı: `ultralytics` (`ml` ekstrası) ya da ONNX + onnxruntime.
 
 **Frontend**
 - Vite + React + TypeScript.
@@ -181,18 +187,47 @@ Dışa aktarma: orijinal GLB (+OBJ) + değişiklik JSON + pafta PNG/PDF
 
 #### Fotoğraf kontrolü (`quality.py`, Ayhan)
 
-**Hatalar (üretimi durdurur):**
+**Hatalar (yükleme anında fotoğraf alanında kırmızı gösterilir):**
 - Yüz bulunamadı.
 - Birden fazla yüz var.
 - Poz yanlış: ön için |yaw| ≤15°, çapraz için 25–65° doğru yönde, profil için ≥70° (MediaPipe başarısız olursa silüetle).
 - Sağ ve sol yer değiştirmişse "yerlerini değiştirelim mi?" önerisi.
+
+**Üretimi yalnız şunlar durdurur** (`/reconstruct` → HTTP 400):
+- Zorunlu fotoğraf eksik ya da okunamıyor (`MISSING_PHOTO`, `UNSUPPORTED_FILE`).
+- Ön fotoğrafta yüz yok (`FACE_NOT_FOUND`).
+
+Diğer hatalarda akış kendi yedeğini uygular ve durumu `warnings`'e yazar:
+- Birden fazla yüz: en büyük yüz kullanılır.
+- Sağ ve sol yer değiştirmiş: alanlar otomatik değiştirilir.
+- Poz yanlış: fotoğraf yine oturtmaya girer. Oturtma her görünümün kamerasını kendisi bulur; açının tam 45° olması gerekmez.
+- Çaprazda ya da profilde yüz yok: o görünüm oturtmadan çıkar (`docs/architecture.md`).
 
 **Uyarılar (devam edilebilir):**
 - Bulanıklık: yüz kırpıntısında Laplacian varyansı düşük.
 - Işık: ortalama parlaklık ve sol/sağ yarı farkı.
 - Kadraj: yüz yüksekliği görüntünün %30'undan az.
 - İfade (blendshape): gülümseme, ağız açık, göz kapalı.
-- Gözlük ve alın kapalı: YOLO-cls ile; yedek olarak saç maskesinin alındaki oranı.
+- Gözlük ve alın kapalı: YOLO-seg ile.
+  - `eyeglasses` güveni ≥ 0,25 ya da maskesi yüz alanının ≥ %0,8'i ise `GLASSES`.
+  - `hair_hat` maskesi alın bölgesinin (MediaPipe alın noktalarından çizilen çokgen) belirli bir oranından fazlasını kaplıyorsa `FOREHEAD_COVERED`.
+  - Yedek: MediaPipe saç maskesinin alındaki oranı.
+- Burun kapalı (el, maske, bant, atkı): YOLO-seg ile, **yeni kod `NOSE_OCCLUDED`**. Aşağıdakilerden biri yeterlidir:
+  - `nose` maskesi yok ya da yüz alanına göre çok küçük.
+  - `nose` maskesi birden fazla parçaya bölünmüş.
+  - `nose` maskesinde oyuk var: solidity (alan / dışbükey zarf alanı) < 0,80.
+  - Göz ile dudak arasındaki orta bantta piksellerin %18'inden fazlası hiçbir sınıfa ait değil.
+  - YOLO-pose varsa burun noktalarının (0–6) düşük güveni ek kanıt sayılır.
+  - Yalnız ön ve ±45° fotoğraflarda uygulanır. ±90° profilde seg modelinin başarısı ölçülmeden uygulanmaz.
+- **Sertlik politikası:** uyarılar üretimi hiçbir zaman kilitlemez; `GLASSES` ve `NOSE_OCCLUDED` da öyle.
+  - Uyarılar yükleme anında (`/validate`) ilgili fotoğraf alanında gösterilir (F2). Üretimden sonra `/jobs/{id}` yanıtının `warnings` alanında da döner.
+  - "Oluştur" düğmesi kilitlenmez; ek onay penceresi yoktur.
+  - Gerekçe: eşikler yeni. Yanlış alarm gizli testte Kişi 1'in modelini durdurursa takım sıfır alır (§1 kırmızı çizgiler). Ek bir onay tıklaması da ölçülen süreye eklenir.
+  - Video kareleri: kapıdan geçemeyen kare sessizce atlanır, sayısı `warnings`'e yazılır. Video yüzünden iş durmaz.
+- **Doğrulama:**
+  - Birim testleri sentetik maskelerle yazılır; yüz görüntüsü gerekmez.
+  - Gözlüklü örneklerde (CelebAMask-HQ doğrulama seti) ve takımın "eli burnunda" fotoğraflarında uyarının çıktığı sayısal olarak gösterilir.
+  - FEI dev setinde (gözlüksüz, burun açık) yanlış alarm oranı ölçülür; eşikler buna göre ayarlanır.
 
 **Mesajlar ve eşikler:**
 - Mesajlar teknik olmayan Türkçe ile yazılır; tamamı `i18n/tr.ts`'de toplanır.
@@ -200,6 +235,7 @@ Dışa aktarma: orijinal GLB (+OBJ) + değişiklik JSON + pafta PNG/PDF
 
 #### FLAME çok açılı oturtma (`fitting/`, Ayhan)
 
+- **Model yükleme:** FLAME pkl dosyası `chumpy`'ye bağlıdır ve Python 3.11+'da açılmaz. `flame/model.py` sahte (stub) bir `chumpy` modülüyle pkl'i bir kez açar ve npz olarak kaydeder; akış yalnız npz'yi okur.
 - **Gömme:** MediaPipe noktaları barycentric gömme ile FLAME yüzeyine eşlenir. İki seçenek var:
   - Hazır `mediapipe_landmark_embedding.npz` (VHAP / metrical-tracker gibi repolarda bulunur; lisansı kontrol edilip işaretlenecek).
   - Kendi gömmemiz: MediaPipe canonical face modelini FLAME yüzeyine izdüşürerek üretilir.
@@ -213,6 +249,9 @@ Dışa aktarma: orijinal GLB (+OBJ) + değişiklik JSON + pafta PNG/PDF
   - Kayıp: Huber reprojeksiyon kaybı, yüz boyutuyla normalize edilir.
   - Ağırlıklar: burun ×3, göz ve dudak ×1,5, kontur ×0,5.
   - Kameraya arkası dönük konturdaki noktalar maskelenir (normal·görüş < 0).
+- **Yedek gözlem:** MediaPipe bir görünümde yüz bulamazsa (çoğunlukla ±90° profil) YOLO-pose'un 18 burun noktası düşük ağırlıkla kullanılır.
+  - Etiketleri MediaPipe'tan üretildi (damıtma). Bu yüzden MediaPipe'ın başarılı olduğu görünümlerde ek bilgi taşımaz.
+  - Akışa ancak dev sette profil kontur hatasını düşürdüğü ölçülürse girer.
 - **Ölçek ve hizalama:**
   - Metrik ölçek iris çapıyla (11,7 mm) kalibre edilir.
   - Kanonik hizalama: göz hattıyla roll, orta düzlemle yaw, yaklaşık Frankfort düzlemiyle pitch.
@@ -231,6 +270,9 @@ Dışa aktarma: orijinal GLB (+OBJ) + değişiklik JSON + pafta PNG/PDF
     3. Nasion ile subnasale (iki yerel minimum) arasındaki burun parçası alınır.
     4. Bu parça ile mesh'in izdüşen dış hattı arasında chamfer mesafesi hesaplanır. Dış hat, satır bazında soft-max ile bulunur.
   - Profil kamerası önce burun hariç alın/dudak/çene üzerinden 2D benzerlik ICP'si ile hizalanır.
+  - Ön ve alt görünümde YOLO-seg `nose` maskesinin konturu: kanat genişliği ve burun deliği hattı (A4). Ağırlık yoksa atlanır.
+- **Silüet kaynağı:** profil silüeti kişi segmentasyonundan gelir. YOLO-seg çoğunlukla önden çekilmiş CelebAMask-HQ yüzleriyle eğitildi; profildeki başarısı ölçülmeden silüet kaynağı yapılmaz.
+- **Deney:** VGGT derinliği ek kayıp terimi olarak (§1, karar 6).
 - **Ölçüt:** Profil kontur hatası (mm). Benchmark'ta ve slaytta kullanılır.
 
 #### Doku (`texture/`, Eren)
@@ -239,11 +281,15 @@ Dışa aktarma: orijinal GLB (+OBJ) + değişiklik JSON + pafta PNG/PDF
 - **Her iş için:**
   1. Texel 3D noktaları ve normalleri hesaplanır.
   2. Her görünüm için izdüşüm yapılır.
-  3. Görünürlük: Open3D ışın izleme ile; CUDA varsa nvdiffrast opsiyonel.
-  4. Ağırlık = görünürlük × max(0, n·v)^k × aşındırılmış kişi maskesi × kenar sönümü.
+  3. Görünürlük: Open3D ışın izleme ile. nvdiffrast ve pytorch3d kullanılmaz; gerekirse PyTorch ile basit bir z-buffer yazılır.
+  4. Ağırlık = görünürlük × max(0, n·v)^k × aşındırılmış ten maskesi × kenar sönümü.
+     - Ten maskesi: YOLO-seg'in skin + nose + eyebrow + eye + lip sınıfları. Saç, kıyafet ve arka plan dokuya girmez.
+     - Kulak ve boyun YOLO-seg'de yok: CelebAMask-HQ'da ayrı etiketler ve hiçbir sınıfa eşlenmedi. Bu bölgelerde MediaPipe face-skin ∪ body-skin kullanılır (`Masks.mp_face_skin`, `Masks.body_skin`). 300 CelebAMask-HQ görüntüsünde ölçülen kapsama: boyun %95, kulak %63 (yalnız YOLO'lu `face_skin` ile ikisinde de %3). Kulağın kalanı komşu tenden doldurulur. body-skin el ve kolu da içerebilir, bu yüzden yalnız mesh'in izdüştüğü bölgede örneklenir.
+     - YOLO-seg ağırlığı yoksa MediaPipe kişi maskesi kullanılır.
   5. Renk `cv2.remap` ile örneklenir.
 - **Harmanlama:**
-  - Renk eşitleme: her görünümün kanal kazancı örtüşen bölgelerde ön görünüme göre ayarlanır.
+  - Renk eşitleme: her görünümün kanal kazancı örtüşen bölgelerde ön görünüme göre ayarlanır (L*a*b* uzayında).
+  - Ön görünüm kilidi: kaş, göz ve dudak UV bölgelerinde yalnız ön görünüm kullanılır. Hayalet izini (çift görüntü) önler.
   - v1: ağırlıklı ortalama (w⁴).
   - v2: Laplacian piramidi ile çok bantlı harmanlama (dikişsiz).
 - **Dolgu:**
@@ -325,7 +371,7 @@ Dışa aktarma: orijinal GLB (+OBJ) + değişiklik JSON + pafta PNG/PDF
 | Aşama | Bütçe |
 |---|---|
 | Yükleme + EXIF + yeniden boyut | ≤2 sn |
-| MediaPipe (5 foto + ~12 video karesi) | ≤3 sn |
+| MediaPipe + YOLO-seg (5 foto + ~12 video karesi) | ≤3 sn |
 | FLAME oturtma | ≤6 sn |
 | Burun ince ayarı | ≤4 sn |
 | Doku | ≤6 sn |
@@ -333,8 +379,10 @@ Dışa aktarma: orijinal GLB (+OBJ) + değişiklik JSON + pafta PNG/PDF
 | **Toplam** | **≈24 sn** |
 
 Ölçüme dahil olmayan ön hazırlık:
-- MediaPipe/torch ısınması ve UV raster yüklemesi sunucu açılışında yapılır.
-- Video ~720p'de çözülür. Yaw'a göre −80…+80° aralığından 8–12 net kare seçilir.
+- MediaPipe/torch ısınması, YOLO ağırlıklarının yüklenmesi ve UV raster yüklemesi sunucu açılışında yapılır.
+- Video ~720p'de çözülür. Yaw açı kutularının her birinden en net kare seçilir; toplam 7–12 kare.
+  - Kutular: 0°, ±25°, ±45°, ±75°. Yer kalırsa ±15° ve ±60° eklenir.
+  - ±25° kareleri ön ile çapraz arasındaki doku boşluğunu (yanak–burun kanadı dikişi) kapatır.
 
 ### Sözleşmeler (16:00 kickoff'ta dondurulur; `docs/api.md`, `docs/conventions.md`)
 
@@ -442,7 +490,7 @@ Köşeli parantez içindeki isim, o klasörün sahibidir.
 │       ├── config/tools.ts    # 12 araç tablosu                                  [Anıl]
 │       └── dev/RegionPicker.tsx  # vertex seçici (yalnız geliştirme)             [Anıl]
 ├── shared/flame_regions.json  # burun alt bölgeleri, ölçüm landmark'ları, ayna eşlemesi [Anıl]
-├── ml/                        # Ultralytics: README, prepare_celeba_cls.py, configs/ [Ayhan]
+├── ml/                        # Ultralytics: README, seg/pose veri hazırlama betikleri, configs/ [Ayhan]
 ├── assets/                    # flame/ (gitignored), mediapipe/, weights/ (gitignored), precomputed/
 ├── notebooks/                 # colab_backend.ipynb, experiments/ (çıktısız)     [Eren]
 ├── scripts/                   # git_guard.sh, git_sync.sh, hooks/pre-commit, download_models.sh,
@@ -494,13 +542,13 @@ Böylece backend'de ve frontend'de her an bir kişi uyanık kalır.
 | 15:00–15:30 | **FLAME 2023 Open'a kaydol ve indir** (CC-BY-4.0, kayıt gerekiyor; ilk iş bu). Ultralytics hesabı aç, CelebA indirmesini Colab'da başlat. MediaPipe `face_landmarker.task` dosyasını indir. |
 | 15:30–16:00 | Takım fotoğraf çekimi, kickoff. |
 | 16:00–17:00 | `landmarks.py` (478 nokta + blendshape + yaw/pitch/roll). Dev seti `data/dev/<kisi>/{front,right45,left45,right90,left90}.jpg, video.mp4` düzenine getir. |
-| 17:00–18:00 | `ml/prepare_celeba_cls.py`. Eğitimleri 3 hesapta başlat: Arda ve Anıl kendi hesaplarında 5 dakikada başlatır. |
-| 18:00–19:00 | `flame/model.py` (şekil + ifade + çene LBS) + MediaPipe→FLAME gömme. FLAME şablonunun GLB'sini Anıl'a ver. |
+| 17:00–18:00 | YOLO-seg ve YOLO-pose eğitimlerini izle (veri hazır, §8; Arda ve Anıl'ın hesabı gerekmez). Dev setini `data/dev/` düzenine getir: FEI + AxonData (§9). Sağ/sol eşlemesini yaw işaretiyle sayısal doğrula. |
+| 18:00–19:00 | `flame/model.py` (chumpy saplaması → npz; şekil + ifade + çene LBS) + MediaPipe→FLAME gömme. Anıl'a FLAME şablonunun GLB'sini ve gömmeden çıkan burun landmark vertex önerilerini (nasion, rhinion, pronasale, subnasale, alare…) ver. |
 | 19:00–22:00 | Çok açılı oturtma v1 + kanonik hizalama + iris ölçeği → **CP2**: Eren'in dokusuna gerçek mesh. |
-| 22:00–23:30 | `quality.py` + YOLO-cls entegrasyonu. |
-| 23:30–02:30 | Video karelerini oturtmaya ekle (**+5**). Burun ince ayarı v1 (profil silüeti). `scripts/benchmark_pipeline.py` (süre + bindirme görselleri + kontur hatası). |
+| 22:00–23:30 | `quality.py` + YOLO-seg entegrasyonu: gözlük, alın ve burun kapalı (`NOSE_OCCLUDED`) kontrolleri, sentetik maske testleri; ten maskesi Eren'in dokusuna. |
+| 23:30–02:30 | Video karelerini oturtmaya ekle (**+5**). Burun ince ayarı v1 (profil silüeti). `scripts/benchmark_pipeline.py` (süre + bindirme görselleri + kontur hatası); FEI dev setinin tamamında koşar. |
 | 02:30–05:00 | Uyku |
-| 05:00–08:00 | Burun ince ayarı tuning. Dayanıklılık: MediaPipe başarısız olursa yedek yol. Dev setteki herkes için kalite turu. |
+| 05:00–08:00 | Burun ince ayarı tuning. Dayanıklılık: MediaPipe başarısız olursa yedek yol (YOLO-pose, ölçülürse). Dev setteki herkes için kalite turu. Zaman kalırsa VGGT deneyi (§1, karar 6). |
 | 08:00–10:30 | Hız ayarı, provalar, teknik slayt, jüri cevapları (S2/S4). |
 | 10:30–12:30 | Yalnız hata düzeltme, prova. |
 
@@ -631,40 +679,42 @@ git switch main && git pull --rebase origin main
 
 ### Ultralytics (Ayhan; kritik yolda değil)
 
-- **Modeller:** 2 ikili sınıflandırıcı. YOLO-cls kullanılır (platformdaki güncel sürüm, n/s boyutu, 224 px).
+- **Durum (20:00):** iki model Ultralytics platformunda YOLO26s ile eğitildi (seg 80 epoch, pose 90 epoch, ikisi de 512 px, batch 64) ve `best_seg.pt` / `best_pose.pt` adıyla `assets/weights/` altına kondu. Seg doğrulaması: maske mAP50 0,94, mAP50-95 0,67. Pose doğrulama metrikleri sızıntı yüzünden iyimser (aşağıda). Planlanan iki YOLO-cls sınıflandırıcısının (gözlük, alın) yerini seg modeli aldı. Arda ve Anıl'ın hesapları yalnız yedek.
+- **Modeller:**
 
-  | Model | Sınıflar | CelebA etiketi |
-  |---|---|---|
-  | `gozluk` | var / yok | *Eyeglasses* |
-  | `alin_kapali` | kapalı / açık | *Bangs* (istenirse *Wearing_Hat* da pozitif sayılır) |
+  | Model | Görev | Eğitim verisi | Etiket kaynağı | Akışta kullanımı |
+  |---|---|---|---|---|
+  | `best_seg.pt` (YOLO26s-seg, 512 px) | 7 sınıf: `0 skin, 1 nose, 2 eyebrow, 3 eye, 4 lip, 5 hair_hat, 6 eyeglasses` (`skin` yalnız yüz derisi; kulak ve boyun hiçbir sınıfta yok) | CelebAMask-HQ'dan 2.412 görüntü (212'si gözlüklü) | CelebAMask-HQ'nun elle çizilmiş maskeleri | F2 gözlük/alın uyarısı, dokuda ten maskesi, önden burun konturu |
+  | `best_pose.pt` (YOLO26s-pose, 512 px) | 18 burun/yüz noktası, `kpt_shape: [18, 3]` | AFLW2000-3D + FEI + AxonData kareleri, 2.667 görüntü (1.131'inde \|yaw\| ≥ 22°) | MediaPipe'ın 478 noktasından seçilen 18 nokta (**damıtma**) | Yalnız MediaPipe'ın yüz bulamadığı görünümde yedek; ölçülmeden açılmaz |
 
-- **Veri hazırlığı:**
-  - CelebA (~1,4 GB) Colab'da indirilir; Colab'ın ağı hızlı.
-  - Her model için dengeli 10k eğitim + 2k doğrulama görüntüsü ayrılır.
-  - `ml/prepare_celeba_cls.py` veriyi YOLO-cls klasör düzenine getirir, ~100 MB zip yapar ve platforma yüklenir.
-  - Veri setinde katılımcı yüzü yoktur; gizlilik sorunu yaratmaz.
+- **18 nokta (MediaPipe indeksi):** 0 nasion (168), 1 rhinion (6), 2 orta sırt (197), 3 supratip (195), 4 pronasale (4), 5 infratip (1), 6 subnasale (2), 7–8 kanat tabanı (98, 327), 9–10 kanat kavisi (129, 358), 11–12 burun deliği (79, 309), 13–14 göz dış köşesi (33, 263), 15–16 dudak köşesi (61, 291), 17 menton (152).
+  - Eğitim betiğindeki "sol/sağ" adları görüntüye göredir: 7, 9, 11, 13 ve 15 numaralı noktalar kişinin **sağ** tarafıdır. Kodda kişiye göre adlandırılır (+X = kişinin solu, `docs/conventions.md`).
+  - Bu noktaların hepsi MediaPipe'ın 478 noktası içinde var. MediaPipe çalışıyorsa akış doğrudan onları kullanır.
+- **Kabul ölçütü:**
+  - Seg: doğrulama setinde görüntü düzeyinde gözlük var/yok doğruluğu ≥ %95. Takım üyelerinin gözlüklü ve gözlüksüz fotoğraflarıyla elle test edilir.
+  - Pose: MediaPipe'a göre nokta hatası raporlanır. Akışa girmesi için dev sette profil kontur hatasını düşürmesi gerekir.
+- **Veri ve gizlilik:**
+  - Eğitim verisinde katılımcı yüzü yoktur; yalnız kamuya açık araştırma setleri kullanıldı. Takım ve test fotoğrafları platforma yüklenmez (§9).
+  - **Sızıntı:** FEI ve AxonData kareleri pose eğitiminde de var. Bu kişilerle ölçülen YOLO-pose başarısı geçerli sayılmaz; FLAME oturtma ölçümleri bundan etkilenmez.
 - **Hesaplar ve bütçe:**
-  - 3 hesapta 3 paralel iş: (1) gözlük, (2) alın, (3) yedek/deney.
   - Ücretsiz planda hesap başına 3 eşzamanlı iş çalışabilir.
   - H100 ≈ 2,9–3,3 $/saat. Hesap başına 5 $ ≈ 1,5 saat; 20 dakikalık bir iş ≈ 1 $.
-  - Okul/kurum e-postasıyla kayıt 25 $ kredi verebilir (dokümanlarda kurumsal e-posta için geçiyor); denemeye değer.
-- **Kabul ölçütü:**
-  - Doğrulama doğruluğu: gözlük ≥ %95, alın ≥ %90.
-  - Takım üyelerinin gözlüklü ve gözlüksüz fotoğraflarıyla elle test edilir.
+  - Yedek: aynı eğitim Ayhan'ın RTX 4060'ında yerelde de çalışır (seg 35 epoch, pose 50 epoch, batch 16).
 - **Çıktı:**
   - `.pt` ya da ONNX → `assets/weights/` (gitignored, takıma elden paylaşılır).
-  - CPU'da ~10–30 ms çalışır.
+  - CPU ve GPU süreleri entegrasyonda ölçülür; süre bütçesindeki MediaPipe satırına dahildir.
 - **Lisans:**
   - Ultralytics AGPL-3.0'dır; ticari kullanım için Enterprise lisansı gerekir.
-  - CelebA yalnız ticari olmayan araştırma içindir.
-  - Bu yüzden README'de **"ticari değil"** olarak işaretlenir. Sınıflandırıcılar config ile kapatılabilir; çekirdek akış onlara bağımlı değil.
+  - CelebAMask-HQ, AFLW2000-3D ve FEI yalnız ticari olmayan araştırma içindir. AxonData örnek setinin lisansı doğrulanacak.
+  - Bu yüzden README'de **"ticari değil"** olarak işaretlenir. Modeller `BURUN_ENABLE_CLASSIFIERS=false` ile kapatılabilir; çekirdek akış onlara bağımlı değil.
 
 ### Colab (2 Pro hesabı, ~400 CU)
 
 - **Rolü:**
-  1. CelebA'yı indirip hazırlamak.
-  2. Takımın **kendi** fotoğraflarıyla GPU denemeleri yapmak.
-  3. Yedek backend olmak. Gizli test seti Colab'da yalnız organizasyon izin verirse işlenir.
+  1. Takımın **kendi** fotoğraflarıyla GPU denemeleri yapmak (Ayhan'ın RTX 4060'ı yetmezse).
+  2. Yedek backend olmak. Gizli test seti Colab'da yalnız organizasyon izin verirse işlenir.
+
+  Veri hazırlığı için Colab'a gerek kalmadı; veri Ayhan'ın makinesinde hazırlandı.
 - **GPU seçimi:**
 
   | Donanım | Yaklaşık tüketim | Not |
@@ -689,6 +739,12 @@ git switch main && git pull --rebase origin main
 ### Veri kuralları
 - Dev ve test setleri **yalnız yerel diskte** durur (`data/`, gitignored). GitHub, Drive, Colab ve Ultralytics'e yüklenmez; ChatGPT/Claude gibi asistanlara gösterilmez.
 - Demo, slayt ve videoda **takım üyelerinin kendi fotoğrafları** kullanılır.
+- **Geliştirme verisi (kamuya açık araştırma setleri):** Ayhan'ın makinesinde, repo dışındaki hazırlık klasöründe durur.
+  - FEI çok açılı portreler: 88 kişi × 9 açı (0°, ±22°, ±45°, ±67°, ±90°). ±22° ve ±67° kareleri video karelerinin yerine de geçebilir.
+  - AxonData: 22 telefon kafa dönüş videosu ve 58 selfie (F13 video yolu ve telefon fotoğrafı testi).
+  - BIWI baş pozu dizileri: yaw tahmini ve `WRONG_POSE` eşiklerinin doğrulaması.
+  - Katılımcı yüzü değildir ama aynı kurallar geçerlidir: asistana gösterilmez, repoya girmez.
+  - Dosya adları bizim düzene çevrilir: `front_0, right_45, left_45, right_90_profile, left_90_profile` → `front, right45, left45, right90, left90`. Sağ/sol eşlemesi `landmarks.py`'nin yaw işaretiyle sayısal olarak doğrulanır, görsele bakılarak değil.
 - Uygulama yüklenen dosyaları `data/runtime/` altında geçici tutar. "Verileri sil" düğmesi (`DELETE /api/jobs/{id}`) vardır.
 - Etkinlik sonunda `make purge` / `scripts/purge_data.sh` çalıştırılır.
 - Sunumdaki cümle: "Fotoğraflar cihazdan çıkmaz, yerelde işlenir, etkinlik sonunda silinir."
@@ -703,8 +759,10 @@ git switch main && git pull --rebase origin main
 | PyTorch, NumPy/SciPy | BSD | ✔ |
 | FastAPI, trimesh, Open3D, three.js, React, R3F, Mantine, zustand, jsPDF | MIT | ✔ |
 | OpenCV | Apache 2.0 | ✔ |
-| Ultralytics YOLO | AGPL-3.0 | ✖ işaretli (Enterprise lisansı gerekir) |
-| CelebA ile eğitilmiş sınıflandırıcılar | Yalnız araştırma | ✖ işaretli |
+| Ultralytics YOLO26 (seg + pose, kendi eğittiğimiz) | AGPL-3.0 | ✖ işaretli (Enterprise lisansı gerekir) |
+| Eğitim ve geliştirme verisi: CelebAMask-HQ, AFLW2000-3D, FEI, BIWI | Yalnız ticari olmayan araştırma | ✖ işaretli |
+| AxonData selfie ve video örnekleri | Doğrulanacak | ✖ (doğrulanana kadar) |
+| VGGT (yalnız deney; kullanılırsa) | Kod: VGGT License (ticari kullanıma açık, askerî hariç). Ağırlık: VGGT-1B ✖, VGGT-1B-Commercial ✔ (başvuruyla) | Kullanılan ağırlığa göre |
 
 ---
 
@@ -760,8 +818,9 @@ git switch main && git pull --rebase origin main
 
 ### Jüri soruları
 `docs/jury_qa.md` dosyasında PDF'teki 8 soruya kısa cevaplar hazırlanır:
-- **Hangi model, hangi adım:** MediaPipe (noktalar/segmentasyon), FLAME 2023 Open (şablon), YOLO-cls (çekim koşulu). Oturtma, doku, araçlar ve karşılaştırma bizim kodumuz.
-- **Neden bu yol:** hız, sabit topoloji, lisans. VGGT ve Skullptor'u yalnızca "değerlendirdik" diyoruz; "denedik" diyebilmek için gerçekten denemiş olmamız gerekir.
+- **Hangi model, hangi adım:** MediaPipe (noktalar/segmentasyon), FLAME 2023 Open (şablon), YOLO26s-seg (çekim koşulu + ten maskesi), YOLO26s-pose (yedek burun noktaları). Oturtma, doku, araçlar ve karşılaştırma bizim kodumuz.
+  - YOLO-pose etiketlerinin MediaPipe'tan damıtıldığını açıkça söylüyoruz.
+- **Neden bu yol:** hız, sabit topoloji, lisans. VGGT ve Skullptor'u yalnızca "değerlendirdik" diyoruz; "denedik" diyebilmek için gerçekten denemiş olmamız gerekir. VGGT deneyi yapılırsa (§1, karar 6) ölçümüyle birlikte "denedik" deriz.
 - **mm doğruluğu:** metrik ölçek (FLAME metre + iris), birim testleri, ölçüm aracı ve fark haritası ile kanıt.
 - **Verinin korunması:** yerelde işleme, bulut yok, etkinlik sonunda silme.
 
@@ -772,6 +831,11 @@ git switch main && git pull --rebase origin main
 | Risk | Önlem / B planı | Sahip |
 |---|---|---|
 | FLAME kaydı/indirme gecikir | İlk 15 dk içinde kaydol. Gecikirse yedek: ICT-FaceKit (MIT, tam kafa, UV'li). | Ayhan |
+| **FLAME dosyası resmi kaynaktan değil.** Hazırlık klasöründeki `generic_model.pkl` bir Hugging Face aynasından (Skywork/SkyReels-A1) indi. Adı FLAME 2020 paketindeki dosyayla aynı; FLAME 2020 ticari değildir ve yeniden dağıtılamaz. | Akışta ve sunumda kullanılmaz. Resmi siteden FLAME 2023 Open indirilip `assets/flame/` altına konur. Lisans tablosundaki CC-BY-4.0 satırı ancak böyle doğru olur. | Ayhan |
+| Windows'ta uv, PyPI'dan CPU'lu torch kurar (RTX 4060 boşa gider) | `pyproject.toml`'a PyTorch cu128 indeksi eklenir (§13). Sistem Python'undaki torch'a dokunulmaz; uv kendi venv'ini kullanır. | Eren |
+| YOLO-seg profilde zayıf kalır (CelebAMask-HQ çoğunlukla önden) / YOLO-pose MediaPipe'tan damıtıldığı için ek bilgi taşımaz | İkisi de kritik yolda değil. Profil silüeti kişi segmentasyonundan gelir; pose yalnız ölçülürse açılır. | Ayhan |
+| Fotoğraf kontrolü yanlış alarm verir ve Kişi 1'in üretimini durdurur | Uyarılar üretimi kilitlemez. Üretimi yalnız zorunlu dosyanın eksik/okunamaz olması ya da ön fotoğrafta yüz olmaması durdurur. Eşikler FEI dev setindeki yanlış alarm oranıyla ayarlanır. | Ayhan + Eren |
+| Yarışmadan önce yazılmış kod çekirdek akışa girer | Hazırlık klasöründeki video/renk modülü (14:40) kopyalanmaz; fikirleri (açı kutuları, renk eşitleme) `io.py` ve `texture/` içinde yeniden yazılır. Bu modül mediapipe 1.x'te olmayan `mp.solutions` API'sini kullanıyor; kurulu ortamda yaw hep 0 çıkar. | Ayhan + Eren |
 | **Kişi 1 modeli çıkmaz (sıfır puan)** | Her aşamada try/except ve yedek yol (profil/video atlanır, yalnız landmark ile oturtulur). Akış asla çökmez. 3 prova yapılır. İkinci makine aynı etiketle hazır. | Eren |
 | Süre >60 sn | Aşama bütçesi, ısınma, doku 1024'e düşürme, iterasyon azaltma. 01:00'den itibaren her merge'de ölçüm. | Eren + Ayhan |
 | Doku dikişleri / hayalet görüntü | İyi oturtma, segmentasyon maskesi, renk eşitleme, çok bantlı harmanlama. | Eren |
@@ -782,7 +846,7 @@ git switch main && git pull --rebase origin main
 | Kişisel veri ihlali | `data/` gitignored + pre-commit kancası + bulut yok + asistana yüz gösterme yok + silme scripti. | Herkes |
 | Yükleme paneli / ağ | Kayıt ≤600 MB, hotspot, erken yükleme. | Eren |
 | Yorgunluk | Uyku rotasyonu, 10:30 özellik dondurma. | Eren |
-| 8 GB RAM'li M1 | Demo en güçlü laptop'ta yapılır, gereksiz uygulamalar kapatılır. | Eren |
+| 8 GB RAM'li M1 | Demo en güçlü laptop'ta yapılır (aday: Ayhan'ın RTX 4060'lı laptop'u), gereksiz uygulamalar kapatılır. | Eren |
 
 ---
 
@@ -793,6 +857,17 @@ git switch main && git pull --rebase origin main
    - Node.js 20.19 ya da üstü.
    - Git kimliği: `git config --global user.name "<Adın>"`. E-posta olarak GitHub noreply adresini kullan.
    - Windows'ta `make` yoksa Git Bash ile çalış ya da Makefile'daki komutları elle çalıştır.
+   - **Windows + NVIDIA GPU (Ayhan):** `backend/.python-version` 3.11 olduğu için uv kendi Python 3.11'ini ve kendi venv'ini kullanır. Sistemdeki Python 3.12 ve torch 2.11+cu128 kurulumuna dokunulmaz; `pip install torch` çalıştırılmaz. Ancak PyPI'daki Windows torch paketi CPU'ludur. CUDA için Eren `pyproject.toml`'a PyTorch indeksini ekler (lockfile Eren'de):
+     ```toml
+     [[tool.uv.index]]
+     name = "pytorch-cu128"
+     url = "https://download.pytorch.org/whl/cu128"
+     explicit = true
+
+     [tool.uv.sources]
+     torch = [{ index = "pytorch-cu128", marker = "sys_platform == 'win32'" }]
+     ```
+     `ml` ekstrası (Ultralytics) kullanılacaksa `torchvision` da doğrudan bağımlılık olarak aynı indeksle eklenir; aksi hâlde CPU'lu torchvision gelir.
 2. **Klonla ve kur:**
    ```bash
    git clone https://github.com/erenkendir722/3d-model-hackathon.git
@@ -822,3 +897,47 @@ git switch main && git pull --rebase origin main
 - [ ] Yeni bir Claude Code oturumunda SessionStart git uyarısı görünüyor.
 - [ ] GitHub'da PLAN.md tabloları düzgün görünüyor.
 - [ ] Kapsam: F1–F19, tüm teslimler, 3 bonus ve 8 jüri sorusunun (`docs/jury_qa.md`) her birinin §2/§5'te bir sahibi ve hedef saati var.
+
+## 15. Değişiklik günlüğü
+
+### 5 Aralık 17:00 (Ayhan): ML ve veri hazırlığı plana işlendi
+
+Ayhan'ın repo dışında, başka bir asistanla yaptığı ön hazırlık (veri setleri, iki YOLO eğitimi, mimari önerisi, fotoğraf giriş kapısı kuralı) bu planla karşılaştırıldı.
+
+**Alınanlar**
+
+| Nerede | Değişiklik |
+|---|---|
+| §1 karar 4, §8 | İki YOLO-cls (gözlük, alın) yerine **YOLO26s-seg** (7 sınıf) + **YOLO26s-pose** (18 burun noktası). Eğitildi (20:00); Arda ve Anıl'ın Ultralytics işi kalktı. İkisi de kritik yolda değil. |
+| §1 karar 6 (yeni) | VGGT yalnız CP3 sonrası deney; CUDA + bayrak + ölçüm şartı. |
+| §3 quality | Gözlük ve alın uyarısı YOLO-seg maskelerinden (`GLASSES`, `FOREHEAD_COVERED`). |
+| §2 F2, §3 quality | **Yeni:** burun kapalı kontrolü (`NOSE_OCCLUDED`): maske yok/küçük, parçalı, solidity < 0,80 ya da orta bantta > %18 tanımsız piksel. Gözlük eşiği: güven ≥ 0,25 ya da yüz alanının ≥ %0,8'i. |
+| §3 quality (hata politikası) | **"Uyar ama kilitleme":** uyarılar üretimi durdurmaz, ek onay penceresi yok. Üretimi yalnız zorunlu dosyanın eksik/okunamaz olması ya da ön fotoğrafta yüz olmaması durdurur. Diğer hatalarda yedek yol: en büyük yüz, otomatik sağ/sol değişimi, poz ne olursa oturtma, yüzsüz yan görünüm atlanır. Diğer ajanın son güncellemesiyle aynı ilke; biz yan görünümde yüz yoksa durdurmak yerine o görünümü atlıyoruz. |
+| §3 fitting | FLAME pkl için chumpy saplaması → npz. YOLO-pose yalnız MediaPipe'ın yüz bulamadığı görünümde, ölçülürse. |
+| §3 nose_refine | Ön/alt görünümde YOLO-seg burun konturu (A4). Profil silüeti kişi segmentasyonundan kalır. |
+| §3 doku | Ağırlıkta kişi maskesi yerine ten maskesi (saç ve kıyafet dokuya girmez). YOLO-seg kulak ve boynu kapsamadığı için oralarda MediaPipe face-skin/body-skin. Kaş, göz ve dudakta ön görünüm kilidi. nvdiffrast/pytorch3d yok. |
+| §3 süre | Video kareleri açı kutularından: 0°, ±25°, ±45°, ±75°. |
+| §0, §12, §13 | RTX 4060'lı laptop demo adayı. Windows'ta CUDA'lı torch için uv indeksi. FLAME dosyasının kaynağı riski. |
+| §9 | Dev setine FEI (88 kişi × 9 açı), AxonData (22 video) ve BIWI eklendi; lisans satırları. |
+
+**Alınmayanlar**
+
+| Öneri | Neden |
+|---|---|
+| `1 sahne birimi = 1 mm` | Sözleşmemiz metre (`docs/conventions.md`, `metadata.units = "m"`). Değişmez. |
+| `backend/core/{multi_view_fitter, nose_refiner, uv_texture_baker, generate_3d_head}.py` | Karşılıkları zaten var: `pipeline/fitting/` (Ayhan), `pipeline/texture/` ve `orchestrator.py` (Eren). Klasör yapısı ve sahiplik değişmez. |
+| Backend'in 12 araç için vertex ağırlığı JSON'u üretmesi | Ağırlıklar sabit FLAME topolojisinde bir kez `shared/flame_regions.json`'da tanımlanır ve frontend motorunda (Anıl) hesaplanır. Backend yalnız `metadata.json` (vertex_map, pivot, kameralar) verir. |
+| Ölçek için göz dış köşeleri arası mesafe | Bu mesafe kişiden kişiye fazla değişir. İris çapı (11,7 mm) kalıyor. |
+| Yan görünümleri ön fotoğrafın L*a*b* ortalamasına eşitleme (görüntü ortası kırpıntısıyla) | Her açıda kırpıntı farklı bir yüz bölgesine düşer. Örtüşen UV bölgesinde kazanç eşitlememiz kalıyor, L*a*b* uzayında. |
+| `pip install` ve Python 3.12 varsayımı | Paketleri uv ile yalnız Eren ekler; kod 3.11 uyumlu kalır. |
+| Kapıyı `src/data_prep/strict_gatekeeper.py` + `generate_3d_head.py` olarak eklemek | Karşılığı `pipeline/quality.py` (Ayhan); `/validate` yüklemede, orkestratör üretimde çağırır. Yeni dosya açılmaz. |
+| Hazırlık klasöründeki video/renk modülünü olduğu gibi almak | 15:00'ten önce yazıldı ve kurulu mediapipe 1.3.0'da çalışmıyor (`mp.solutions` yok). Fikirleri alındı, kodu alınmadı. |
+
+**Eren'in onayı ya da takibi gereken**
+- `pyproject.toml` + `uv.lock`: Windows için PyTorch cu128 indeksi (§13).
+- `THIRD_PARTY_LICENSES.md` + README lisans tablosu: YOLO26 seg/pose, CelebAMask-HQ, AFLW2000-3D, FEI, BIWI, AxonData. Ağırlıklar akışa girdiği PR'da güncellenir.
+- `docs/architecture.md` ve `docs/jury_qa.md`: YOLO-cls → YOLO-seg/pose.
+- `config.py` ve `.env.example`: `BURUN_ENABLE_CLASSIFIERS` açıklaması. VGGT denenirse `BURUN_ENABLE_VGGT`.
+- Demo makinesi kararı (CP3).
+- Yeni uyarı kodu `NOSE_OCCLUDED` (warning): `core/errors.py` + `docs/api.md` (Eren), `i18n/tr.ts` metni (Arda). Sözleşme değişikliği; aynı PR'da yapılır.
+- Hata politikası: `/reconstruct` yalnız `MISSING_PHOTO`, `UNSUPPORTED_FILE` ve ön fotoğrafta `FACE_NOT_FOUND` için 400 döner; diğer hatalar yedek yolla `warnings`'e düşer. `docs/api.md` ve `docs/architecture.md` (Eren; `feat/api-iskelet` dalını etkiler). Arayüzde "Oluştur" düğmesi uyarılarla kilitlenmez (Arda; `feat/ui-upload` dalını etkiler).
