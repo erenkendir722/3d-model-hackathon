@@ -2,7 +2,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 .PHONY: help setup hooks dirs setup-backend setup-pipeline setup-ml setup-frontend models
-.PHONY: dev backend frontend check test-backend test-frontend build demo sync purge
+.PHONY: dev backend frontend check test-backend test-frontend build demo timing sync purge
 
 help: ## Hedefleri listele
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -54,6 +54,10 @@ build: ## Frontend üretim derlemesi
 
 demo: build ## Tek port demo: http://localhost:8000
 	cd backend && BURUN_SERVE_FRONTEND=true uv run uvicorn app.main:app --port 8000
+
+timing: ## Süre ölçümü, yalnız sayı: make timing GIRDI=data/dev/<kisi> [TUR=3] [SUNUCU=http://127.0.0.1:8000]
+	@test -n "$(GIRDI)" || { echo "Kullanım: make timing GIRDI=data/dev/<kisi>"; exit 2; }
+	cd backend && uv run python ../scripts/demo_timing.py "$(abspath $(GIRDI))" --runs $(or $(TUR),3) $(if $(SUNUCU),--server $(SUNUCU))
 
 sync: ## Güvenli senkron (main: pull --rebase · dal: origin/main üzerine rebase)
 	bash scripts/git_sync.sh
