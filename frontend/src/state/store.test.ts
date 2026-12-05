@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TOOL_IDS, TOOLS } from '../config/tools';
 import { canRedo, canUndo, isPristine, useEditorStore, zeroValues } from './store';
 
 const store = () => useEditorStore.getState();
@@ -113,5 +114,58 @@ describe('değişiklik kaydı (history)', () => {
       { tool: 'tip_width', from: 0, to: -1.5 },
       { tool: 'deviation', from: 0, to: 40 },
     ]);
+  });
+});
+
+describe('motor kısıtları (setConstraints)', () => {
+  const ALL_BUT_DEVIATION = TOOL_IDS.filter((id) => id !== 'deviation');
+
+  it('kemeri az olan burun: kaydırıcı −4 istese de değer sınırda kalır, kayda sınır yazılır', () => {
+    store().setConstraints({ limits: { dorsal_hump: { min: -1, max: 2 } }, tools: TOOL_IDS });
+    expect(store().ranges.dorsal_hump).toEqual({ min: -1, max: 2 });
+    store().setValue('dorsal_hump', -4);
+    store().commit();
+    expect(store().committed.dorsal_hump).toBe(-1);
+    expect(store().changeLog.at(-1)).toMatchObject({ tool: 'dorsal_hump', from: 0, to: -1 });
+  });
+
+  it('listede olmayan araç pasif: değer almaz', () => {
+    store().setConstraints({ limits: {}, tools: ALL_BUT_DEVIATION });
+    expect(store().available.deviation).toBe(false);
+    expect(store().available.dorsal_hump).toBe(true);
+    store().setValue('deviation', 3);
+    expect(store().values.deviation).toBe(0);
+  });
+
+  it('sınır sonradan gelirse değerler, geçmiş ve kayıt yeni aralığa uyar', () => {
+    store().setValue('dorsal_hump', -3);
+    store().commit();
+    store().setValue('deviation', 2);
+    store().commit();
+    store().setConstraints({ limits: { dorsal_hump: { min: -1 } }, tools: ALL_BUT_DEVIATION });
+    expect(store().values).toMatchObject({ dorsal_hump: -1, deviation: 0 });
+    expect(store().committed).toMatchObject({ dorsal_hump: -1, deviation: 0 });
+    expect(store().past.every((v) => v.dorsal_hump >= -1 && v.deviation === 0)).toBe(true);
+    expect(store().changeLog.slice(-2)).toMatchObject([
+      { tool: 'dorsal_hump', from: -3, to: -1 },
+      { tool: 'deviation', from: 2, to: 0 },
+    ]);
+  });
+
+  it('motor yoksa (null) varsayılan aralıklar; aralığı tek noktaya inen araç pasif', () => {
+    store().setConstraints({ limits: {}, tools: [] });
+    expect(TOOL_IDS.every((id) => !store().available[id])).toBe(true);
+    store().setConstraints(null);
+    expect(TOOL_IDS.every((id) => store().available[id])).toBe(true);
+    expect(store().ranges.dorsal_hump).toEqual({ min: TOOLS.dorsal_hump.min, max: TOOLS.dorsal_hump.max });
+    store().setConstraints({ limits: { tip_width: { min: 0, max: 0 } }, tools: TOOL_IDS });
+    expect(store().available.tip_width).toBe(false);
+  });
+
+  it('yeni iş (store sıfırlanınca) kısıtlar da sıfırlanır', () => {
+    store().setConstraints({ limits: { dorsal_hump: { min: -1 } }, tools: [] });
+    useEditorStore.setState(useEditorStore.getInitialState(), true);
+    expect(store().available.dorsal_hump).toBe(true);
+    expect(store().ranges.dorsal_hump.min).toBe(TOOLS.dorsal_hump.min);
   });
 });

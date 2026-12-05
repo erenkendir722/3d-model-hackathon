@@ -18,12 +18,14 @@ export interface ReconstructInput {
 export type JobFile = 'model.glb' | 'metadata.json' | 'export.zip';
 
 /**
- * metadata.json (docs/api.md). Yalnız arayüzün okuduğu alanlar tipli; geri kalanı (vertex_map, cameras…)
+ * metadata.json (docs/api.md). Yalnız arayüzün okuduğu alanlar tipli; geri kalanı (cameras…)
  * olduğu gibi taşınır. Tam tip sözleşmeye eklenince types.ts'ye taşınır.
  */
 export interface JobMetadata {
   /** Burun noktaları, metre (kanonik çerçeve). Görüntüleyicinin dönme merkezi: pivotCenter(pivot). */
   pivot?: Readonly<Record<string, unknown>>;
+  /** GLB vertex → FLAME vertex. Deformasyon FLAME vertex'lerinde hesaplanır, GLB'ye bununla dağıtılır (dikiş yırtılmaz). */
+  vertex_map?: number[];
   inputs_used?: { video_frames?: number } & Record<string, unknown>;
   timings?: Record<string, number>;
   warnings?: Issue[];

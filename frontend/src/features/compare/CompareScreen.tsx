@@ -6,10 +6,11 @@ import { Alert, Badge, Box, Button, Flex, Group, Paper, SegmentedControl, Stack,
 import { api } from '../../api/client';
 import { tr } from '../../i18n/tr';
 import { useSessionStore } from '../../state/session';
+import { useEditorStore, type ToolValues } from '../../state/store';
 import { HeadViewer } from '../../three/HeadViewer';
 import type { Vec3 } from '../../three/cameraPresets';
 import { pivotCenter, type ShadingMode } from '../../three/headModel';
-import { useJobMetadata } from '../editor/useJobMetadata';
+import { useJobMetadata, vertexMapOf } from '../editor/useJobMetadata';
 import classes from './CompareScreen.module.css';
 import { CURTAIN_START, curtainClipPath, positionFromKey, positionFromPointer, type CompareMode } from './curtain';
 
@@ -38,9 +39,15 @@ interface ViewerPaneProps {
   label: string | null;
   style: CSSProperties;
   onError: () => void;
+  /** SONRASI: onaylı araç değerleri ve motorun metadata'sı. Verilmezse model düzenlenmemiş görünür (ÖNCESİ). */
+  deform?: {
+    values: ToolValues;
+    vertexMap: number[] | null;
+    pivot: Readonly<Record<string, unknown>> | null;
+  };
 }
 
-function ViewerPane({ url, target, shading, label, style, onError }: ViewerPaneProps) {
+function ViewerPane({ url, target, shading, label, style, onError, deform }: ViewerPaneProps) {
   return (
     // Paper'ın zemini opak: perdede üstteki (SONRASI) katmanın boş yerlerinden alttaki model görünmez.
     // Konum yalnız style'dan gelir (yan yana: relative + flex, perde: absolute): Mantine'in pos prop'u style'ı ezer.
@@ -51,7 +58,15 @@ function ViewerPane({ url, target, shading, label, style, onError }: ViewerPaneP
         döndürme kapalı: iki taraf hep aynı açıda (ön görünüm) kalır.
       */}
       <Box pos="absolute" inset={0} className={classes.rotationLocked}>
-        <HeadViewer url={url} shading={shading} target={target} onError={onError} />
+        <HeadViewer
+          url={url}
+          shading={shading}
+          target={target}
+          onError={onError}
+          values={deform?.values}
+          vertexMap={deform?.vertexMap}
+          pivot={deform?.pivot}
+        />
       </Box>
       {label && <SideLabel side="left">{label}</SideLabel>}
     </Paper>
@@ -155,6 +170,7 @@ export function CompareScreen() {
   useJobMetadata();
   const jobId = useSessionStore((s) => s.jobId);
   const metadata = useSessionStore((s) => s.metadata);
+  const committed = useEditorStore((s) => s.committed);
 
   const [mode, setMode] = useState<CompareMode>('sideBySide');
   const [shading, setShading] = useState<ShadingMode>('texture');
@@ -164,10 +180,14 @@ export function CompareScreen() {
   const stageRef = useRef<HTMLDivElement>(null);
 
   const url = jobId ? api.jobFileUrl(jobId, 'model.glb') : null;
-  // TODO(Anıl): deformasyon motoru gelince SONRASI düzenlenmiş geometriyi gösterecek; şimdilik orijinal model.
-  const afterUrl = url;
   // pivotCenter her çağrıda yeni dizi döndürür: metadata değişmedikçe aynı hedef kalsın (kamera sıfırlanmasın).
   const target = useMemo(() => pivotCenter(metadata?.pivot), [metadata]);
+  // SONRASI aynı modeli onaylı değerlerle düzenler (her görüntüleyici geometrinin kendi kopyasını kullanır).
+  // vertexMap ve pivot sabit referans: değişirse motor yeniden kurulur.
+  const after = useMemo(
+    () => ({ values: committed, vertexMap: vertexMapOf(metadata), pivot: metadata?.pivot ?? null }),
+    [committed, metadata],
+  );
   const curtain = mode === 'curtain';
   const layer: CSSProperties = { position: 'absolute', inset: 0 };
   const sideBySide: CSSProperties = { position: 'relative', flex: 1 };
@@ -218,7 +238,8 @@ export function CompareScreen() {
           onError={() => setLoadFailed(true)}
         />
         <ViewerPane
-          url={afterUrl}
+          url={url}
+          deform={after}
           target={target}
           shading={shading}
           label={curtain ? null : tr.common.after}
