@@ -289,8 +289,9 @@ def test_oturtma_yoksa_ince_ayar_calismaz(monkeypatch):
 def test_issue_onem_derecesi_ezilebilir():
     from app.core.errors import issue
 
-    assert issue("FACE_NOT_FOUND").severity == "error"
-    assert issue("FACE_NOT_FOUND", severity="warning").severity == "warning"
+    # sözleşmede error kalan kod: uyarı politikası değişse de test geçerli kalır
+    assert issue("UNSUPPORTED_FILE").severity == "error"
+    assert issue("UNSUPPORTED_FILE", severity="warning").severity == "warning"
 
 
 # ------------------------------------------------------------------ Ayhan'ın modülleriyle ad sözleşmesi
