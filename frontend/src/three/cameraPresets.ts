@@ -31,9 +31,9 @@ export const VIEW_DISTANCE_M = 0.6;
 
 const DEG = Math.PI / 180;
 
-/** Görünüm için kamera konumu; kamera `target`'a bakar, up = +Y. */
+/** Görünüm (ya da ara açı) için kamera konumu; kamera `target`'a bakar, up = +Y. */
 export function cameraPosition(
-  preset: ViewPreset,
+  preset: Pick<ViewPreset, 'azimuthDeg' | 'elevationDeg'>,
   distance: number,
   target: Vec3 = [0, 0, 0],
 ): [number, number, number] {

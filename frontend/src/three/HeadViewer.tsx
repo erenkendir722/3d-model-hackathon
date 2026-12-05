@@ -1,9 +1,19 @@
 import { Component, Suspense, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
-import { type DirectionalLight, Vector3 } from 'three';
+import { type Camera, type DirectionalLight, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VIEW_DISTANCE_M, VIEW_FOV_DEG, VIEW_PRESETS, cameraPosition, type Vec3 } from './cameraPresets';
+import {
+  VIEW_TWEEN_S,
+  easeInOutCubic,
+  interpolatePose,
+  poseFromPosition,
+  posePosition,
+  viewPose,
+  type OrbitPose,
+  type ViewRequest,
+} from './cameraMotion';
 import { createClayMaterial, createHeadMaterial, extractHeadModel, type ShadingMode } from './headModel';
 
 // Işık: three.js fiziksel birimlerinde önden bakan beyaz yüzeyin parlaklığı ≈ (yarımküre + anahtar) / π.
@@ -18,12 +28,18 @@ const MIN_DISTANCE_M = 0.2;
 const MAX_DISTANCE_M = 1.5;
 const ORIGIN: Vec3 = [0, 0, 0];
 const ORIGIN_VECTOR = new Vector3();
+const DEFAULT_VIEW: ViewRequest = { id: 'front', seq: 0 };
 const scratch = new Vector3();
 
 /** drei OrbitControls'ün bize gereken kısmı (makeDefault ile R3F store'una yazılır). */
 interface OrbitLike {
   target: Vector3;
-  update: () => void;
+  addEventListener: (type: 'start', listener: () => void) => void;
+  removeEventListener: (type: 'start', listener: () => void) => void;
+}
+
+function asOrbit(controls: unknown): OrbitLike | null {
+  return (controls as OrbitLike | null) ?? null;
 }
 
 /** Kamerayı izleyen anahtar ışık: her görünümde aynı aydınlatma; öncesi/sonrası ve pafta tutarlı olur. */
@@ -32,7 +48,7 @@ function CameraKeyLight() {
   useFrame(({ camera, controls }) => {
     const key = light.current;
     if (!key) return;
-    const target = (controls as unknown as OrbitLike | null)?.target ?? ORIGIN_VECTOR;
+    const target = asOrbit(controls)?.target ?? ORIGIN_VECTOR;
     const distance = camera.position.distanceTo(target);
     scratch.copy(KEY_OFFSET).multiplyScalar(distance).applyQuaternion(camera.quaternion);
     key.position.copy(camera.position).add(scratch);
@@ -42,22 +58,68 @@ function CameraKeyLight() {
   return <directionalLight ref={light} intensity={KEY_INTENSITY} />;
 }
 
-/** Hedef değişince (yeni model) kamerayı sabit mesafeden ön görünüme alır. Görünüm geçişleri (F10) buraya eklenecek. */
-function CameraRig({ target }: { target: Vec3 }) {
+interface Tween {
+  from: OrbitPose;
+  to: OrbitPose;
+  elapsed: number;
+}
+
+function applyPose(camera: Camera, controls: OrbitLike | null, pose: OrbitPose): void {
+  const [x, y, z] = posePosition(pose);
+  const [tx, ty, tz] = pose.target;
+  camera.up.set(0, 1, 0);
+  camera.position.set(x, y, z);
+  camera.lookAt(tx, ty, tz);
+  controls?.target.set(tx, ty, tz);
+}
+
+/**
+ * Kamera yönetimi. İlk açılışta ve yeni model gelince (hedef değişir) istenen görünüme animasyonsuz yerleşir.
+ * Görünüm isteği gelince (F10, F7) bulunduğu yerden küre üzerinde yumuşakça geçer; kaydırılmış hedef ve
+ * yakınlaştırma da görünümün sabit değerlerine döner. Kullanıcı geçiş sırasında sürüklerse geçiş bırakılır.
+ */
+function CameraRig({ target, view }: { target: Vec3; view: ViewRequest }) {
   const camera = useThree((state) => state.camera);
-  const controls = useThree((state) => state.controls) as unknown as OrbitLike | null;
+  const controls = asOrbit(useThree((state) => state.controls));
+  const tween = useRef<Tween | null>(null);
+  const placed = useRef<{ key: string; controls: OrbitLike | null } | null>(null);
   const [tx, ty, tz] = target;
+  const { id, seq } = view;
+
   useEffect(() => {
-    const [x, y, z] = cameraPosition(VIEW_PRESETS.front, VIEW_DISTANCE_M, [tx, ty, tz]);
-    camera.up.set(0, 1, 0);
-    camera.position.set(x, y, z);
-    if (controls) {
-      controls.target.set(tx, ty, tz);
-      controls.update();
-    } else {
-      camera.lookAt(tx, ty, tz);
+    const goal = viewPose(id, [tx, ty, tz]);
+    const key = `${tx},${ty},${tz}`;
+    // Kontroller yeni hazırlanmışken ya da hedef değişmişken geçiş yapılmaz: eski hedeften kayma görünmesin.
+    const previous = placed.current;
+    if (!previous || previous.key !== key || previous.controls !== controls) {
+      placed.current = { key, controls };
+      tween.current = null;
+      applyPose(camera, controls, goal);
+      return;
     }
-  }, [camera, controls, tx, ty, tz]);
+    const from = poseFromPosition(camera.position.toArray(), controls?.target.toArray() ?? goal.target);
+    tween.current = { from, to: goal, elapsed: 0 };
+  }, [camera, controls, tx, ty, tz, id, seq]);
+
+  useEffect(() => {
+    if (!controls) return;
+    const cancel = () => {
+      tween.current = null;
+    };
+    controls.addEventListener('start', cancel);
+    return () => controls.removeEventListener('start', cancel);
+  }, [controls]);
+
+  // OrbitControls kendi güncellemesini önce yapar (öncelik −1); geçiş pozu onun üzerine yazılır.
+  useFrame((state, delta) => {
+    const active = tween.current;
+    if (!active) return;
+    active.elapsed += delta;
+    const t = Math.min(1, active.elapsed / VIEW_TWEEN_S);
+    applyPose(state.camera, asOrbit(state.controls), interpolatePose(active.from, active.to, easeInOutCubic(t)));
+    if (t >= 1) tween.current = null;
+  });
+
   return null;
 }
 
@@ -116,15 +178,23 @@ export interface HeadViewerProps {
   shading?: ShadingMode;
   /** Dönme merkezi, metre: `pivotCenter(metadata.pivot)`. Varsayılan orijin. */
   target?: Vec3;
+  /** Görünüm isteği (F10, F7): `useViewRequest()` ile yönetilir. Varsayılan ön görünüm. */
+  view?: ViewRequest;
   /** Yükleme hatası. Kullanıcıya gösterilecek Türkçe metin tr.ts'den gelir; error.message gösterilmez. */
   onError?: (error: unknown) => void;
 }
 
 /**
- * 3D kafa görüntüleyici (F5). Sahip: Anıl. Birim metre; görünümler ve sabit kamera cameraPresets.ts'de.
+ * 3D kafa görüntüleyici (F5) ve görünüm geçişleri (F10, F7). Sahip: Anıl. Birim metre; görünümler cameraPresets.ts'de.
  * Fare: sol tuş döndür, tekerlek yakınlaştır, sağ tuş kaydır. Dokunma: tek parmak döndür, iki parmak yakınlaştır/kaydır.
  */
-export function HeadViewer({ url, shading = 'texture', target = ORIGIN, onError }: HeadViewerProps) {
+export function HeadViewer({
+  url,
+  shading = 'texture',
+  target = ORIGIN,
+  view = DEFAULT_VIEW,
+  onError,
+}: HeadViewerProps) {
   const handleError = (error: unknown) => {
     // Önbellekteki başarısız sonuç silinir; aynı adres yeniden denenince baştan yüklenir.
     if (url) useLoader.clear(GLTFLoader, url);
@@ -139,7 +209,7 @@ export function HeadViewer({ url, shading = 'texture', target = ORIGIN, onError 
         fov: VIEW_FOV_DEG,
         near: 0.01,
         far: 10,
-        position: cameraPosition(VIEW_PRESETS.front, VIEW_DISTANCE_M, target),
+        position: cameraPosition(VIEW_PRESETS[view.id], VIEW_DISTANCE_M, target),
       }}
     >
       <hemisphereLight args={[HEMI_SKY, HEMI_GROUND, HEMI_INTENSITY]} />
@@ -160,7 +230,7 @@ export function HeadViewer({ url, shading = 'texture', target = ORIGIN, onError 
         minDistance={MIN_DISTANCE_M}
         maxDistance={MAX_DISTANCE_M}
       />
-      <CameraRig target={target} />
+      <CameraRig target={target} view={view} />
     </Canvas>
   );
 }
