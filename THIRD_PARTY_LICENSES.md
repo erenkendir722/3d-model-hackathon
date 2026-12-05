@@ -60,6 +60,23 @@ Notlar:
 
 Geliştirme araçları (pytest, ruff, httpx) dağıtıma girmez.
 
+## Docker imajı
+
+Kurum içi kurulum imajı (`Dockerfile`, [docs/docker.md](docs/docker.md)) yukarıdaki backend kütüphanelerini, derlenmiş arayüzü ve MediaPipe modellerini içerir. Bunlara ek olarak aşağıdakiler dağıtılır.
+
+| Bileşen | Nerede | Lisans | Ticari |
+|---|---|---|---|
+| `python:3.11-slim-bookworm` taban imajı (CPython 3.11 + Debian 12 temel paketleri) | çalışma imajı | PSF-2.0; Debian paketleri kendi özgür lisanslarıyla, değiştirilmeden | ✔ |
+| libgl1, libegl1, libgles2 (libglvnd + Mesa), libglib2.0-0, libgomp1, libgfortran5 (Debian paketleri) | OpenCV / Open3D / MediaPipe sistem kütüphaneleri | MIT (libglvnd, Mesa) · LGPL-2.1+ (GLib) · GPL-3.0 + GCC Runtime Library Exception (libgomp, libgfortran) | ✔ |
+| PyTorch CPU sürümü (`download.pytorch.org/whl/cpu`) | varsayılan imaj | BSD-3-Clause | ✔ |
+| NVIDIA CUDA / cuDNN çalışma kütüphaneleri (torch'un `nvidia-*` paketleri) | yalnız GPU imajı (`TORCH_VARIANT=cu…`) | NVIDIA yazılım lisansı (kapalı kaynak; uygulamayla dağıtıma izin verir) | ✔ (NVIDIA lisans koşullarıyla) |
+| FLAME 2023 Open | yalnız derlemede `assets/flame/` altındaysa | CC-BY-4.0: atıf bu dosyada, imajda `/app/THIRD_PARTY_LICENSES.md` | ✔ |
+| Ultralytics + YOLO ağırlıkları | yalnız `WITH_YOLO=1` ile | AGPL-3.0 | ✖ |
+| `node:24-bookworm-slim`, `debian:bookworm-slim`, uv | yalnız derleme aşamaları; çalışma imajına girmez | MIT · Debian · MIT/Apache-2.0 | ✔ |
+
+- Varsayılan imajda (`WITH_YOLO=0`) Ultralytics ve YOLO ağırlıkları yoktur. Tek ✖ bileşen, çekirdek akıştaki MediaPipe→FLAME nokta gömmesinin kalibrasyonudur (yukarıdaki tablo).
+- FLAME'li imaj herkese açık bir registry'ye konmaz. Lisans buna izin verir ama takım kuralı dosyanın elden verilmesidir (`assets/flame/README.md`).
+
 ## Atıf: FLAME (CC-BY-4.0 gereği)
 
 > Tianye Li, Timo Bolkart, Michael J. Black, Hao Li, Javier Romero. *Learning a model of facial shape and expression from 4D scans.* ACM Transactions on Graphics (Proc. SIGGRAPH Asia), 36(6), 2017. https://doi.org/10.1145/3130800.3130813

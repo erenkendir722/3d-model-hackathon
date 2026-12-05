@@ -1,0 +1,41 @@
+# Burun 3D: Docker derleme bağlamı (docs/docker.md).
+# İZİN LİSTESİ: her şey dışarıda, yalnız aşağıda açılanlar bağlama girer.
+# Kişisel veri (data/, submission/, yüz fotoğrafları, videolar) hiç açılmaz, bu yüzden imaja giremez
+# (Yarışma Raporu §10.4). Yeni bir klasör gerekiyorsa buraya tek tek eklenir.
+*
+
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/app/
+
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/vite.config.ts
+!frontend/tsconfig*.json
+!frontend/public/
+!frontend/src/
+
+!shared/
+# FLAME (varsa), MediaPipe modelleri, ön hesaplanmış önbellekler, YOLO ağırlıkları (yalnız WITH_YOLO=1)
+!assets/
+!scripts/download_models.sh
+!scripts/docker_smoke.py
+!THIRD_PARTY_LICENSES.md
+
+# Açılan klasörlerin içinde bile girmeyecekler
+**/__pycache__
+**/*.py[cod]
+**/node_modules
+**/.DS_Store
+**/*.jpg
+**/*.jpeg
+**/*.JPG
+**/*.JPEG
+**/*.png
+**/*.heic
+**/*.HEIC
+**/*.webp
+**/*.mp4
+**/*.mov
+**/*.MOV

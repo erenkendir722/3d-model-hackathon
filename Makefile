@@ -3,6 +3,9 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 .PHONY: help setup hooks dirs setup-backend setup-pipeline setup-ml setup-frontend models
 .PHONY: dev backend frontend check test-backend test-frontend build demo timing sync purge
+.PHONY: docker-build docker-up docker-logs docker-down docker-purge docker-save
+
+IMAGE ?= burun3d:latest
 
 help: ## Hedefleri listele
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -58,6 +61,30 @@ demo: build ## Tek port demo: http://localhost:8000
 timing: ## Süre ölçümü, yalnız sayı: make timing GIRDI=data/dev/<kisi> [TUR=3] [SUNUCU=http://127.0.0.1:8000]
 	@test -n "$(GIRDI)" || { echo "Kullanım: make timing GIRDI=data/dev/<kisi>"; exit 2; }
 	cd backend && uv run python ../scripts/demo_timing.py "$(abspath $(GIRDI))" --runs $(or $(TUR),3) $(if $(SUNUCU),--server $(SUNUCU))
+
+# --- Docker: kurum içi kurulum (docs/docker.md) ---
+docker-build: ## Docker imajı: make docker-build [TORCH=cpu|cu128] [YOLO=1] [PLATFORM=linux/amd64]
+	docker build $(if $(PLATFORM),--platform $(PLATFORM)) \
+	  --build-arg TORCH_VARIANT=$(or $(TORCH),cpu) --build-arg WITH_YOLO=$(or $(YOLO),0) -t $(IMAGE) .
+
+docker-up: ## Docker ile başlat (imaj yoksa derler): http://localhost:8000
+	docker compose up -d
+	@echo "Açılıyor: http://localhost:8000  (durum: docker compose ps · günlük: make docker-logs)"
+
+docker-logs: ## Docker günlüğü
+	docker compose logs -f --tail=100
+
+docker-down: ## Docker'ı durdur (iş verileri volume'da kalır)
+	docker compose down
+
+docker-purge: ## Docker'ı durdur ve tüm iş verilerini sil (yüklenen fotoğraflar, üretilen modeller)
+	docker compose down -v
+
+docker-save: ## Taşınabilir kurulum dosyası: dist/burun3d-<mimari>.tar.gz (FLAME içerebilir, paylaşmayın)
+	@mkdir -p dist
+	docker save $(IMAGE) | gzip -1 > dist/burun3d-$$(docker image inspect -f '{{.Architecture}}' $(IMAGE)).tar.gz
+	@ls -lh dist/burun3d-*.tar.gz
+	@echo "Yeni makinede: docker load -i <dosya> && docker compose up -d   (docs/docker.md)"
 
 sync: ## Güvenli senkron (main: pull --rebase · dal: origin/main üzerine rebase)
 	bash scripts/git_sync.sh
