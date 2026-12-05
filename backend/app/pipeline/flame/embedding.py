@@ -1,0 +1,532 @@
+"""MediaPipe (468/478 nokta) -> FLAME (5023 vertex) yüzey gömmesi ve anatomik bölgeler. Sahip: Ayhan.
+
+Hazır üçüncü taraf gömme dosyası yerine (lisans belirsizliği olmaması için), FLAME şablonunun kendi
+anatomik nirengi noktaları, simetri eşlemesi ve ince plaka spline (TPS) + en yakın üçgen izdüşümü ile
+barycentric gömmeyi üretir ve `assets/precomputed/mp_to_flame_embedding.npz` olarak önbelleğe yazar.
+"""
+
+import logging
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from app.config import get_settings
+from app.pipeline.flame.model import FLAME_VERTEX_COUNT, load_flame_data
+
+log = logging.getLogger(__name__)
+
+# `flame_source` etiketi eklenmeden önce üretilen gömmeler bu dosyadan üretilmişti
+LEGACY_EMBEDDING_SOURCE = "generic_model.pkl"
+
+# fmt: off
+# Çok açılı oturtmada kullanılacak kararlı MediaPipe nokta alt kümesi (burun yoğun + göz + dudak + çene/kontur)
+FITTING_MP_INDICES: tuple[int, ...] = (
+    # Burun sırtı, ucu, kolumella ve kanatlar (24 yoğun nokta -> ağırlık x3.0)
+    9, 168, 6, 197, 195, 5, 4, 1, 19, 94, 2,
+    98, 327, 129, 358, 49, 279, 79, 309, 114, 343, 122, 351, 198, 420,
+    # Sağ ve sol göz çevresi (16 nokta -> ağırlık x1.5)
+    33, 133, 159, 145, 158, 153, 173, 246,
+    263, 362, 386, 374, 385, 380, 398, 466,
+    # Üst ve alt dudak (14 nokta -> ağırlık x1.5)
+    61, 291, 0, 17, 13, 14, 37, 267, 40, 270, 84, 314, 78, 308,
+    # Çene ve yüz dış konturu (17 nokta -> ağırlık x0.5)
+    152, 377, 400, 378, 379, 365, 397, 288, 361, 454,
+    148, 176, 149, 150, 136, 172, 58, 132, 234,
+)
+
+NOSE_MP_SET = {
+    9, 168, 6, 197, 195, 5, 4, 1, 19, 94, 2,
+    98, 327, 129, 358, 49, 279, 79, 309, 114, 343, 122, 351, 198, 420,
+}
+CONTOUR_MP_SET = {
+    152, 377, 400, 378, 379, 365, 397, 288, 361, 454,
+    148, 176, 149, 150, 136, 172, 58, 132, 234,
+}
+# fmt: on
+
+
+@dataclass
+class LandmarkEmbedding:
+    """MediaPipe noktalarını FLAME üçgenleri üzerinde barycentric koordinatlarla temsil eder."""
+
+    mp_indices: np.ndarray  # (K,) int64: MediaPipe 0..467 nokta indeksleri
+    face_indices: np.ndarray  # (K,) int64: FLAME üçgen indeksleri (0..9975)
+    bary_coords: np.ndarray  # (K, 3) float32: üçgen içi barycentric (u, v, w) ağırlıkları
+    weights: np.ndarray  # (K,) float32: oturtma kaybı ağırlıkları (burun=3.0, göz/dudak=1.5, kontur=0.5)
+
+    def evaluate_numpy(self, vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
+        """(5023, 3) FLAME vertex dizisinden (K, 3) gömülü 3D noktaları hesaplar."""
+        tri_verts = vertices[faces[self.face_indices]]  # (K, 3, 3)
+        return np.einsum("kij,ki->kj", tri_verts, self.bary_coords)
+
+    def evaluate_torch(self, vertices: Any, faces_tensor: Any) -> Any:
+        """Diferansiyellenebilir PyTorch: (B, 5023, 3) veya (5023, 3) -> (B, K, 3) veya (K, 3)."""
+        import torch
+
+        f_idx = torch.as_tensor(self.face_indices, dtype=torch.long, device=vertices.device)
+        bary = torch.as_tensor(self.bary_coords, dtype=vertices.dtype, device=vertices.device)
+        tri_v_idx = faces_tensor[f_idx]  # (K, 3)
+        if vertices.ndim == 2:
+            tri_verts = vertices[tri_v_idx]  # (K, 3, 3)
+            return torch.einsum("kij,ki->kj", tri_verts, bary)
+        tri_verts = vertices[:, tri_v_idx, :]  # (B, K, 3, 3)
+        return torch.einsum("bkij,ki->bkj", tri_verts, bary)
+
+
+def _outer_skin_vertex_mask() -> np.ndarray:
+    """Göz küresi (eklem 3 ve 4) iç kürelerini dışlayıp yalnız dış yüz derisi vertex'lerini döndürür."""
+    data = load_flame_data()
+    eye_ball_w = data.weights[:, 3] + data.weights[:, 4]
+    return eye_ball_w < 0.25
+
+
+def compute_mirror_map(v_template: np.ndarray | None = None) -> list[int]:
+    """FLAME 5023 topolojisi için sol-sağ simetri eşlemesini (-X <-> +X) hesaplar."""
+    from scipy.spatial import cKDTree
+
+    v = load_flame_data().v_template if v_template is None else v_template
+    mirrored = v.copy()
+    mirrored[:, 0] *= -1.0
+    tree = cKDTree(v)
+    _, idxs = tree.query(mirrored, k=1)
+    return [int(i) for i in idxs]
+
+
+def find_anatomical_flame_vertices() -> dict[str, int]:
+    """FLAME şablonu üzerinde Anıl'ın ölçüm/deformasyon motoru için 14 anatomik burun/yüz vertex'ini bulur."""
+    data = load_flame_data()
+    v = data.v_template
+    outer = _outer_skin_vertex_mask()
+    mirror = compute_mirror_map(v)
+
+    # Göz merkezleri (eklem 3: sol göz +X, eklem 4: sağ göz -X)
+    j_init = data.j_regressor @ v
+    eye_y = float(0.5 * (j_init[3, 1] + j_init[4, 1]))
+
+    def pick(mask: np.ndarray, score: np.ndarray) -> int:
+        cand = np.where(mask & outer)[0]
+        if len(cand) == 0:
+            cand = np.where(outer)[0]
+        return int(cand[int(np.argmax(score[cand]))])
+
+    mid = np.abs(v[:, 0]) < 0.0015
+    # 1. Pronasale (burun ucu): ön orta hatta en ileri (+Z) nokta
+    pronasale = pick(mid & (v[:, 1] > eye_y - 0.048) & (v[:, 1] < eye_y - 0.008) & (v[:, 2] > 0.06), v[:, 2])
+    tip = v[pronasale]
+
+    # 2. Nasion (burun kökü): göz hizası civarında tam orta hat (|x|<1.5mm) sırt eyer noktası
+    nasion = pick(
+        mid & (v[:, 1] >= eye_y - 0.003) & (v[:, 1] <= eye_y + 0.012) & (v[:, 2] > 0.053),
+        -np.abs(v[:, 1] - (eye_y + 0.004)) + 0.2 * v[:, 2],
+    )
+    nas = v[nasion]
+
+    # 3. Glabella: nasion'un ~14 mm üstünde alın-kaş arası orta nokta
+    glabella = pick(
+        mid & (v[:, 1] > nas[1] + 0.010) & (v[:, 1] < nas[1] + 0.024) & (v[:, 2] > 0.05),
+        v[:, 2] - np.abs(v[:, 1] - (nas[1] + 0.015)),
+    )
+
+    # 4. Subnasale: burun ucu altında kolumella-üst dudak birleşim köşesi
+    subnasale = pick(
+        mid & (v[:, 1] < tip[1] - 0.009) & (v[:, 1] > tip[1] - 0.025) & (v[:, 2] > 0.055),
+        -np.abs(v[:, 1] - (tip[1] - 0.0155)) + 0.5 * v[:, 2],
+    )
+    sub = v[subnasale]
+
+    # 5. Rhinion ve Supratip: nasion -> pronasale sırt hattı üzerinde %45 ve %78 noktaları
+    rhin_y = 0.55 * nas[1] + 0.45 * tip[1]
+    rhinion = pick(mid & (np.abs(v[:, 1] - rhin_y) < 0.005) & (v[:, 2] > 0.055), v[:, 2])
+
+    supra_y = 0.22 * nas[1] + 0.78 * tip[1]
+    supratip = pick(mid & (np.abs(v[:, 1] - supra_y) < 0.0045) & (v[:, 2] > 0.06), v[:, 2])
+
+    # 6. Kolumella noktası: pronasale ile subnasale ortası
+    col_y = 0.5 * (tip[1] + sub[1])
+    columella_point = pick(mid & (np.abs(v[:, 1] - col_y) < 0.005) & (v[:, 2] > sub[2]), v[:, 2])
+
+    # 7. Labrale superius: subnasale'nin hemen altındaki üst dudak tepe noktası
+    labrale_superius = pick(
+        mid & (v[:, 1] < sub[1] - 0.005) & (v[:, 1] > sub[1] - 0.020) & (v[:, 2] > 0.055),
+        v[:, 2],
+    )
+
+    # 8. Alare (sol +X, sağ simetri eşinden): burun kanadı en dış (+X) noktası
+    alare_left = pick(
+        (v[:, 0] > 0.011)
+        & (v[:, 0] < 0.024)
+        & (v[:, 1] > sub[1] - 0.003)
+        & (v[:, 1] < tip[1] + 0.004)
+        & (v[:, 2] > sub[2] - 0.006),
+        v[:, 0] + 0.3 * v[:, 2],
+    )
+    alare_right = mirror[alare_left]
+    al_l = v[alare_left]
+
+    # 9. Alar crease (kanat-yanak oluğu) ve Subalare (kanat tabanı alt birleşimi)
+    alar_crease_left = pick(
+        (v[:, 0] > al_l[0] - 0.003)
+        & (v[:, 0] < al_l[0] + 0.006)
+        & (np.abs(v[:, 1] - al_l[1]) < 0.006)
+        & (v[:, 2] < al_l[2] - 0.002)
+        & (v[:, 2] > sub[2] - 0.014),
+        -np.abs(v[:, 2] - (sub[2] - 0.006)),
+    )
+    alar_crease_right = mirror[alar_crease_left]
+
+    subalare_left = pick(
+        (v[:, 0] > 0.009)
+        & (v[:, 0] < al_l[0] + 0.003)
+        & (np.abs(v[:, 1] - sub[1]) < 0.0045)
+        & (v[:, 2] > sub[2] - 0.009),
+        -np.abs(v[:, 0] - (0.82 * al_l[0])),
+    )
+    subalare_right = mirror[subalare_left]
+
+    return {
+        "glabella": glabella,
+        "nasion": nasion,
+        "rhinion": rhinion,
+        "supratip": supratip,
+        "pronasale": pronasale,
+        "columella_point": columella_point,
+        "subnasale": subnasale,
+        "labrale_superius": labrale_superius,
+        "alare_left": alare_left,
+        "alare_right": alare_right,
+        "alar_crease_left": alar_crease_left,
+        "alar_crease_right": alar_crease_right,
+        "subalare_left": subalare_left,
+        "subalare_right": subalare_right,
+    }
+
+
+# metadata.pivot anahtarları (docs/api.md): deformasyon motoru burun çerçevesini bunlardan kurar
+PIVOT_LANDMARKS: tuple[str, ...] = ("nasion", "pronasale", "subnasale")
+
+
+@lru_cache(maxsize=1)
+def flame_pivot_indices() -> dict[str, int]:
+    """Pivot noktalarının FLAME vertex indeksleri. Şablondan bir kez bulunur; topoloji sabit olduğu için
+    her oturtulmuş mesh'te geçerlidir. Bölge önerisindeki (`shared/flame_regions.json`) landmark'larla aynıdır.
+    """
+    lms = find_anatomical_flame_vertices()
+    return {name: lms[name] for name in PIVOT_LANDMARKS}
+
+
+def flame_pivot(vertices: np.ndarray) -> dict[str, list[float]]:
+    """FLAME mesh'inden metadata.pivot: {nasion, pronasale, subnasale} -> [x, y, z] metre.
+
+    `vertices` (5023, 3) dışa aktarılan mesh'le aynı kanonik çerçevede olmalı. Burun ince ayarından
+    (nose_refine) sonraki son vertex'lerle çağrılır; oturtmanın pivotu ince ayardan önceki burnu gösterir.
+    FLAME topolojisi değilse ValueError: çağıran yer tutucu pivotuna düşer.
+    """
+    v = np.asarray(vertices)
+    if v.shape != (FLAME_VERTEX_COUNT, 3):
+        raise ValueError(f"FLAME vertex dizisi bekleniyordu ({FLAME_VERTEX_COUNT}, 3), gelen {v.shape}")
+    return {name: [round(float(c), 5) for c in v[idx]] for name, idx in flame_pivot_indices().items()}
+
+
+def build_nose_regions_proposal() -> dict[str, Any]:
+    """shared/flame_regions.json şemasıyla birebir uyumlu burun alt bölgeleri + landmark + mirror_map önerisi."""
+    data = load_flame_data()
+    v = data.v_template
+    outer = _outer_skin_vertex_mask()
+    lms = find_anatomical_flame_vertices()
+    mirror = compute_mirror_map(v)
+
+    nas = v[lms["nasion"]]
+    tip = v[lms["pronasale"]]
+    sub = v[lms["subnasale"]]
+    al_l = v[lms["alare_left"]]
+
+    def region_list(mask: np.ndarray) -> list[int]:
+        return [int(i) for i in np.where(mask & outer)[0]]
+
+    def symmetrize(left_ids: list[int]) -> tuple[list[int], list[int]]:
+        l_clean = sorted({i for i in left_ids if v[i, 0] >= -1e-4})
+        r_clean = sorted({mirror[i] for i in l_clean if v[mirror[i], 0] <= 1e-4})
+        return l_clean, r_clean
+
+    nose_box = (
+        (np.abs(v[:, 0]) <= al_l[0] + 0.009)
+        & (v[:, 1] >= sub[1] - 0.005)
+        & (v[:, 1] <= nas[1] + 0.008)
+        & (v[:, 2] >= sub[2] - 0.012)
+    )
+    radix = nose_box & (np.abs(v[:, 0]) <= 0.011) & (v[:, 1] >= 0.70 * nas[1] + 0.30 * tip[1])
+    dorsum = (
+        nose_box
+        & (np.abs(v[:, 0]) <= 0.010)
+        & (v[:, 1] >= 0.25 * nas[1] + 0.75 * tip[1])
+        & (v[:, 1] <= 0.80 * nas[1] + 0.20 * tip[1])
+        & (v[:, 2] >= sub[2] - 0.002)
+    )
+    supratip = (
+        nose_box
+        & (np.abs(v[:, 0]) <= 0.010)
+        & (v[:, 1] >= tip[1] + 0.003)
+        & (v[:, 1] <= 0.35 * nas[1] + 0.65 * tip[1])
+    )
+    tip_lobule = nose_box & (np.abs(v[:, 0]) <= 0.011) & (np.linalg.norm(v - tip, axis=1) <= 0.013)
+    columella = (
+        nose_box & (np.abs(v[:, 0]) <= 0.0055) & (v[:, 1] >= sub[1] - 0.002) & (v[:, 1] <= tip[1] - 0.003)
+    )
+
+    alar_l_raw = region_list(
+        nose_box & (v[:, 0] > 0.006) & (v[:, 1] >= sub[1] - 0.003) & (v[:, 1] <= tip[1] + 0.006)
+    )
+    alar_left, alar_right = symmetrize(alar_l_raw)
+
+    alar_base_l_raw = region_list(
+        nose_box
+        & (v[:, 0] > 0.009)
+        & (v[:, 1] >= sub[1] - 0.004)
+        & (v[:, 1] <= sub[1] + 0.008)
+        & (v[:, 2] <= tip[2] - 0.010)
+    )
+    alar_base_left, alar_base_right = symmetrize(alar_base_l_raw)
+
+    sidewall_l_raw = region_list(
+        nose_box
+        & (v[:, 0] > 0.0045)
+        & (v[:, 0] <= 0.016)
+        & (v[:, 1] > tip[1] + 0.004)
+        & (v[:, 1] < nas[1] + 0.002)
+    )
+    sidewall_left, sidewall_right = symmetrize(sidewall_l_raw)
+
+    return {
+        "schema_version": "0.1",
+        "topology": f"FLAME 2023 ({FLAME_VERTEX_COUNT} vertex)",
+        "status": "Ayhan tarafindan FLAME sablonu uzerinden otomatik uretildi (Anil RegionPicker ile ince ayarlayabilir)",
+        "regions": {
+            "nose_all": region_list(nose_box),
+            "radix": region_list(radix),
+            "dorsum": region_list(dorsum),
+            "supratip": region_list(supratip),
+            "tip_lobule": region_list(tip_lobule),
+            "columella": region_list(columella),
+            "alar_left": alar_left,
+            "alar_right": alar_right,
+            "alar_base_left": alar_base_left,
+            "alar_base_right": alar_base_right,
+            "sidewall_left": sidewall_left,
+            "sidewall_right": sidewall_right,
+        },
+        "landmarks": lms,
+        "mirror_map": mirror,
+    }
+
+
+def _find_extra_flame_anchors() -> dict[int, np.ndarray]:
+    """TPS hizalaması için MediaPipe nokta indeksi -> FLAME 3D koordinatı çapa eşlemesi."""
+    data = load_flame_data()
+    v = data.v_template
+    outer = _outer_skin_vertex_mask()
+    lms = find_anatomical_flame_vertices()
+    j_init = data.j_regressor @ v  # 3: sol göz (+X), 4: sağ göz (-X)
+
+    def nearest_outer(target_xyz: np.ndarray, mask: np.ndarray | None = None) -> np.ndarray:
+        m = outer if mask is None else (outer & mask)
+        cand = np.where(m)[0]
+        d = np.linalg.norm(v[cand] - target_xyz[None, :], axis=1)
+        return v[cand[int(np.argmin(d))]]
+
+    # Sol göz (+X) kapak köşeleri (MP 362 iç, MP 263 dış) ve sağ göz (-X) simetrileri (MP 133 iç, MP 33 dış)
+    eye_l = j_init[3]
+    eye_inner_l = nearest_outer(eye_l + np.array([-0.013, 0.0, 0.012]), v[:, 0] > 0.008)
+    eye_outer_l = nearest_outer(eye_l + np.array([0.015, 0.0, 0.006]), v[:, 0] > 0.032)
+    eye_top_l = nearest_outer(eye_l + np.array([0.0, 0.006, 0.014]), v[:, 0] > 0.015)
+    eye_bot_l = nearest_outer(eye_l + np.array([0.0, -0.006, 0.013]), v[:, 0] > 0.015)
+
+    def mir_xyz(pt: np.ndarray) -> np.ndarray:
+        return np.array([-pt[0], pt[1], pt[2]], dtype=np.float32)
+
+    sub = v[lms["subnasale"]]
+    # Ağız köşeleri ve alt dudak / çene
+    mouth_l = nearest_outer(sub + np.array([0.024, -0.022, -0.008]), v[:, 0] > 0.018)
+    lip_low = nearest_outer(sub + np.array([0.0, -0.029, 0.002]), np.abs(v[:, 0]) < 0.004)
+    chin_candidates = np.where(
+        outer & (np.abs(v[:, 0]) < 0.005) & (v[:, 1] < sub[1] - 0.042) & (v[:, 2] > 0.03)
+    )[0]
+    chin = v[chin_candidates[int(np.argmax(v[chin_candidates, 2] - 0.5 * v[chin_candidates, 1]))]]
+    cheek_l = nearest_outer(np.array([0.068, eye_l[1] - 0.025, 0.010]), v[:, 0] > 0.05)
+
+    anchors: dict[int, np.ndarray] = {
+        9: v[lms["glabella"]],
+        168: v[lms["nasion"]],
+        6: v[lms["rhinion"]],
+        195: v[lms["supratip"]],
+        4: v[lms["pronasale"]],
+        1: v[lms["columella_point"]],
+        2: v[lms["subnasale"]],
+        0: v[lms["labrale_superius"]],
+        17: lip_low,
+        152: chin,
+        327: v[lms["alare_left"]],
+        98: v[lms["alare_right"]],
+        358: v[lms["alar_flare_left"]] if "alar_flare_left" in lms else v[lms["alare_left"]],
+        129: v[lms["alare_right"]],
+        362: eye_inner_l,
+        133: mir_xyz(eye_inner_l),
+        263: eye_outer_l,
+        33: mir_xyz(eye_outer_l),
+        386: eye_top_l,
+        159: mir_xyz(eye_top_l),
+        374: eye_bot_l,
+        145: mir_xyz(eye_bot_l),
+        291: mouth_l,
+        61: mir_xyz(mouth_l),
+        454: cheek_l,
+        234: mir_xyz(cheek_l),
+    }
+    return {k: np.asarray(val, dtype=np.float64) for k, val in anchors.items()}
+
+
+def _canonical_mp_points_from_flame_render() -> np.ndarray | None:
+    """FLAME şablonundan gölgeli sentetik ön görünüm çizip MediaPipe 478 kanonik 3D noktalarını alır."""
+    import cv2
+
+    from app.pipeline import landmarks
+
+    data = load_flame_data()
+    v = data.v_template
+    f = data.faces
+    outer = _outer_skin_vertex_mask()
+
+    # Gölgeli yumuşak ten tonlu ön görünüm rasterizasyonu (kişisel veri içermez!)
+    img_size = 512
+    img = np.full((img_size, img_size, 3), 220, dtype=np.uint8)
+    normals = np.zeros_like(v)
+    fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    for k in range(3):
+        np.add.at(normals, f[:, k], fn)
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-9)
+
+    # Ortografik izdüşüm: X -> sağ (+X şablonda ekran sağı), Y -> yukarı
+    scale = 1850.0
+    px = np.column_stack([img_size * 0.5 + v[:, 0] * scale, img_size * 0.52 - v[:, 1] * scale])
+
+    # Z-sıralı ressam algoritmasıyla ön yüz üçgenlerini çiz
+    tri_z = v[f, 2].mean(axis=1)
+    front_tris = np.where((tri_z > -0.03) & outer[f].all(axis=1))[0]
+    order = front_tris[np.argsort(tri_z[front_tris])]
+
+    light_dir = np.array([0.15, 0.25, 0.95], dtype=np.float32)
+    light_dir /= np.linalg.norm(light_dir)
+
+    for fi in order:
+        tri = f[fi]
+        pts2d = np.round(px[tri]).astype(np.int32)
+        n_tri = normals[tri].mean(axis=0)
+        if n_tri[2] < -0.1:
+            continue
+        shade = float(np.clip(0.35 + 0.65 * max(0.0, float(np.dot(n_tri, light_dir))), 0.2, 1.0))
+        # Göz ve dudak bölgelerine hafif doğal kontrast ver ki MediaPipe kolayca kilitlensin
+        c_xyz = v[tri].mean(axis=0)
+        base_rgb = np.array([218.0, 178.0, 158.0])
+        if abs(c_xyz[1] - 0.032) < 0.007 and 0.016 < abs(c_xyz[0]) < 0.045 and c_xyz[2] > 0.055:
+            base_rgb = np.array([65.0, 52.0, 48.0])  # göz açıklığı kontrastı
+        elif abs(c_xyz[1] + 0.028) < 0.008 and abs(c_xyz[0]) < 0.025 and c_xyz[2] > 0.065:
+            base_rgb = np.array([185.0, 105.0, 105.0])  # dudak kontrastı
+        color = tuple(int(np.clip(c * shade, 0, 255)) for c in base_rgb)
+        cv2.fillConvexPoly(img, pts2d, color, lineType=cv2.LINE_AA)
+
+    obs = landmarks.detect(img)
+    if obs is None:
+        return None
+    # MediaPipe landmarks_3d: +X sağ (kişinin solu), +Y yukarı, +Z ileri -> FLAME ile aynı işaret!
+    pts3d = obs.landmarks_3d.astype(np.float64)
+    return pts3d
+
+
+def _build_and_save_embedding(out_npz: Path) -> None:
+    import trimesh.triangles as tri_ops
+    from scipy.interpolate import RBFInterpolator
+    from scipy.spatial import cKDTree
+
+    data = load_flame_data()
+    v = data.v_template.astype(np.float64)
+    faces = data.faces
+    outer = _outer_skin_vertex_mask()
+
+    mp_canon = _canonical_mp_points_from_flame_render()
+    anchors = _find_extra_flame_anchors()
+    mp_idx_arr = np.array(FITTING_MP_INDICES, dtype=np.int64)
+
+    if mp_canon is not None:
+        anchor_keys = sorted(anchors.keys())
+        src_pts = mp_canon[anchor_keys]
+        dst_pts = np.stack([anchors[k] for k in anchor_keys], axis=0)
+        rbf = RBFInterpolator(src_pts, dst_pts, kernel="thin_plate_spline", smoothing=1e-5)
+        warped_targets = rbf(mp_canon[mp_idx_arr])
+    else:
+        anchor_keys = [k for k in FITTING_MP_INDICES if k in anchors]
+        mp_idx_arr = np.array(anchor_keys, dtype=np.int64)
+        warped_targets = np.stack([anchors[k] for k in anchor_keys], axis=0)
+
+    # Sadece dış yüz derisi üçgenlerine izdüşür (rtree gerektirmeden cKDTree + trimesh.triangles.closest_point)
+    valid_face_mask = outer[faces].all(axis=1) & (v[faces, 2].mean(axis=1) > -0.04)
+    valid_face_ids = np.where(valid_face_mask)[0]
+    sub_faces = faces[valid_face_ids]
+    sub_tris = v[sub_faces]  # (M, 3, 3)
+    tri_centers = sub_tris.mean(axis=1)
+    tree = cKDTree(tri_centers)
+    _, cand_ids = tree.query(warped_targets, k=24)  # (K, 24)
+
+    orig_face_indices = np.zeros(len(warped_targets), dtype=np.int64)
+    closest_pts = np.zeros_like(warped_targets)
+    for qi, pt in enumerate(warped_targets):
+        c_tris = sub_tris[cand_ids[qi]]  # (24, 3, 3)
+        c_pts = tri_ops.closest_point(c_tris, np.repeat(pt[None, :], len(c_tris), axis=0))
+        dists = np.linalg.norm(c_pts - pt[None, :], axis=1)
+        best_local = int(np.argmin(dists))
+        orig_face_indices[qi] = valid_face_ids[cand_ids[qi, best_local]]
+        closest_pts[qi] = c_pts[best_local]
+
+    tri_vertices = v[faces[orig_face_indices]]  # (K, 3, 3)
+    bary = tri_ops.points_to_barycentric(tri_vertices, closest_pts).astype(np.float32)
+    bary = np.clip(bary, 0.0, 1.0)
+    bary /= np.maximum(bary.sum(axis=1, keepdims=True), 1e-8)
+
+    weights = np.array(
+        [3.0 if idx in NOSE_MP_SET else (0.5 if idx in CONTOUR_MP_SET else 1.5) for idx in mp_idx_arr],
+        dtype=np.float32,
+    )
+
+    out_npz.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(
+        out_npz,
+        mp_indices=mp_idx_arr,
+        face_indices=orig_face_indices,
+        bary_coords=bary,
+        weights=weights,
+        flame_source=np.array(data.source_name),
+    )
+    log.info("MediaPipe -> FLAME gömmesi üretildi (%d nokta): %s", len(mp_idx_arr), out_npz)
+
+
+@lru_cache(maxsize=1)
+def load_mp_flame_embedding() -> LandmarkEmbedding:
+    """Önbellekteki MediaPipe -> FLAME barycentric nokta gömmesini yükler (yoksa üretir)."""
+    npz_path = get_settings().assets_dir / "precomputed" / "mp_to_flame_embedding.npz"
+    need_build = not npz_path.is_file()
+    if not need_build:
+        # Gömme şablon geometrisinden üretilir: FLAME kaynağı değiştiyse yeniden üret.
+        # Etiketsiz eski dosyalar generic_model.pkl ile üretilmişti.
+        with np.load(npz_path, allow_pickle=False) as d:
+            built_from = str(d["flame_source"]) if "flame_source" in d else LEGACY_EMBEDDING_SOURCE
+        need_build = built_from != load_flame_data().source_name
+    if need_build:
+        _build_and_save_embedding(npz_path)
+    with np.load(npz_path, allow_pickle=False) as d:
+        return LandmarkEmbedding(
+            mp_indices=d["mp_indices"].astype(np.int64),
+            face_indices=d["face_indices"].astype(np.int64),
+            bary_coords=d["bary_coords"].astype(np.float32),
+            weights=d["weights"].astype(np.float32),
+        )

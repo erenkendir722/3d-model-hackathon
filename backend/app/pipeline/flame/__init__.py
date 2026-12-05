@@ -1,7 +1,4 @@
-"""FLAME 2023 Open kafa modeli (CC-BY-4.0; 5023 vertex, sabit topoloji). Sahip: Ayhan.
+from app.pipeline.flame.embedding import flame_pivot
+from app.pipeline.flame.model import FlameModel, load_flame_model
 
-Plan:
-    model.py      FlameModel(shape β[:100], expression ψ[:20], jaw) -> vertices (5023, 3), metre; LBS
-    embedding.py  MediaPipe 478 nokta → FLAME yüzeyi (üçgen + barycentric gömme)
-Model dosyası: assets/flame/flame2023_Open.pkl (gitignored, indirme: assets/flame/README.md).
-"""
+__all__ = ["FlameModel", "flame_pivot", "load_flame_model"]
