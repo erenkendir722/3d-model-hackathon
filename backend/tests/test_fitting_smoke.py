@@ -1,0 +1,182 @@
+"""FLAME yükleyici, gömme önbelleği, pivot ve video kare seçimi için duman testleri.
+
+FLAME .pkl kayıtlı indirmedir ve repoda yoktur: ona ihtiyaç duyan testler dosya yoksa atlanır.
+Yüz görüntüsü kullanılmaz.
+"""
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from app.config import get_settings
+from app.pipeline.flame import embedding, model
+from app.pipeline.flame.model import FLAME_FACE_COUNT, FLAME_VERTEX_COUNT, _find_flame_pkl
+
+HAS_FLAME = _find_flame_pkl(get_settings().assets_dir / "flame") is not None
+needs_flame = pytest.mark.skipif(not HAS_FLAME, reason="FLAME .pkl yok (assets/flame/, kayıtlı indirme)")
+
+
+def _fake_pkl(path: Path, size: int = 200_000) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\0" * size)
+    return path
+
+
+# ------------------------------------------------------------------ .pkl seçimi
+
+
+def test_flame_pkl_onceligi(tmp_path):
+    _fake_pkl(tmp_path / "generic_model.pkl")
+    _fake_pkl(tmp_path / "flame2023.pkl")
+    _fake_pkl(tmp_path / "flame2023_no_jaw.pkl")  # çenesiz: LBS 5 eklem bekler, atlanır
+    assert _find_flame_pkl(tmp_path).name == "flame2023.pkl"
+    # zip alt klasöre açılmış, ad büyük harfli: yine bulunur ve önceliklidir
+    _fake_pkl(tmp_path / "FLAME2023" / "FLAME2023_Open.pkl")
+    assert _find_flame_pkl(tmp_path).name == "FLAME2023_Open.pkl"
+
+
+def test_flame_pkl_yok_ya_da_yarim(tmp_path):
+    assert _find_flame_pkl(tmp_path / "yok") is None
+    _fake_pkl(tmp_path / "flame2023_Open.pkl", size=10)  # yarım inmiş dosya
+    _fake_pkl(tmp_path / "flame2023_no_jaw.pkl")
+    _fake_pkl(tmp_path / "baska_model.pkl")
+    assert _find_flame_pkl(tmp_path) is None
+
+
+# ------------------------------------------------------------------ gömme önbelleği
+
+
+def _write_embedding(path: Path, source: str | None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    arrays = {
+        "mp_indices": np.array([4], dtype=np.int64),
+        "face_indices": np.array([0], dtype=np.int64),
+        "bary_coords": np.full((1, 3), 1.0 / 3.0, dtype=np.float32),
+        "weights": np.ones(1, dtype=np.float32),
+    }
+    if source is not None:
+        arrays["flame_source"] = np.array(source)
+    np.savez(path, **arrays)
+
+
+@pytest.fixture
+def emb_env(tmp_path, monkeypatch):
+    """Gömme üretimini sahteyle değiştirir; hangi FLAME kaynağıyla kaç kez üretildiğini kaydeder."""
+    state = {"source": "flame2023_Open.pkl"}
+    builds: list[str] = []
+
+    def fake_build(out_npz: Path) -> None:
+        builds.append(state["source"])
+        _write_embedding(out_npz, state["source"])
+
+    monkeypatch.setattr(embedding, "get_settings", lambda: SimpleNamespace(assets_dir=tmp_path))
+    monkeypatch.setattr(embedding, "load_flame_data", lambda: SimpleNamespace(source_name=state["source"]))
+    monkeypatch.setattr(embedding, "_build_and_save_embedding", fake_build)
+
+    def load():
+        embedding.load_mp_flame_embedding.cache_clear()
+        return embedding.load_mp_flame_embedding()
+
+    yield SimpleNamespace(
+        npz=tmp_path / "precomputed" / "mp_to_flame_embedding.npz", state=state, builds=builds, load=load
+    )
+    embedding.load_mp_flame_embedding.cache_clear()
+
+
+def test_gomme_flame_kaynagi_degisince_yeniden_uretilir(emb_env):
+    emb_env.load()  # dosya yok: üretilir
+    emb_env.load()  # aynı kaynak: önbellekten
+    assert emb_env.builds == ["flame2023_Open.pkl"]
+    emb_env.state["source"] = "generic_model.pkl"
+    emb = emb_env.load()  # FLAME kaynağı değişti: yeniden üretilir
+    assert emb_env.builds == ["flame2023_Open.pkl", "generic_model.pkl"]
+    assert emb.mp_indices.tolist() == [4]
+
+
+def test_etiketsiz_eski_gomme_generic_model_sayilir(emb_env):
+    _write_embedding(emb_env.npz, source=None)
+    emb_env.state["source"] = "generic_model.pkl"
+    emb_env.load()
+    assert emb_env.builds == []  # etiketsiz dosya generic_model.pkl'den üretilmişti
+    emb_env.state["source"] = "flame2023_Open.pkl"
+    emb_env.load()
+    assert emb_env.builds == ["flame2023_Open.pkl"]
+
+
+# ------------------------------------------------------------------ pivot
+
+
+def test_flame_pivot_yanlis_topoloji():
+    with pytest.raises(ValueError):
+        embedding.flame_pivot(np.zeros((100, 3), dtype=np.float32))
+
+
+@needs_flame
+def test_flame_sablonu_topolojisi():
+    data = model.load_flame_data()
+    assert data.v_template.shape == (FLAME_VERTEX_COUNT, 3)
+    assert data.faces.shape == (FLAME_FACE_COUNT, 3)
+    assert data.shapedirs.shape[:2] == (FLAME_VERTEX_COUNT, 3)
+
+
+@needs_flame
+def test_flame_pivot_sablonda_anatomik():
+    piv = embedding.flame_pivot(model.load_flame_data().v_template)
+    assert list(piv) == ["nasion", "pronasale", "subnasale"]  # docs/api.md metadata.pivot
+    nas, prn, sub = (np.asarray(piv[k]) for k in piv)
+    assert all(abs(p[0]) < 0.002 for p in (nas, prn, sub))  # orta hat (+X kişinin solu)
+    assert nas[1] > prn[1] > sub[1]  # +Y yukarı
+    assert prn[2] > nas[2] and prn[2] > sub[2]  # +Z ileri: burun ucu en önde
+    assert 0.025 < float(np.linalg.norm(nas - prn)) < 0.065  # nasion-pronasale, metre
+
+
+@needs_flame
+def test_flame_pivot_mesh_ile_birlikte_hareket_eder():
+    v = model.load_flame_data().v_template.astype(np.float64)
+    shift = np.array([0.01, -0.02, 0.03])
+    before, after = embedding.flame_pivot(v), embedding.flame_pivot(v + shift)
+    for k in before:
+        assert np.allclose(np.subtract(after[k], before[k]), shift, atol=2e-5)
+
+
+@needs_flame
+def test_flame_katmani_sekilleri():
+    torch = pytest.importorskip("torch")
+    layer = model.load_flame_model("cpu")
+    betas = torch.zeros((2, layer.n_shape))
+    betas[1, 0] = 2.0
+    verts, joints = layer(shape_params=betas)
+    assert verts.shape == (2, FLAME_VERTEX_COUNT, 3)
+    assert joints.shape == (2, 5, 3)
+    assert torch.allclose(verts[0], layer.v_template, atol=1e-5)  # sıfır parametre = şablon
+    assert not torch.allclose(verts[1], verts[0])
+
+
+# ------------------------------------------------------------------ video kare seçimi
+
+
+def test_video_kameralari_video_i_adini_tasir(monkeypatch):
+    """Orkestratör sözleşmesi: video kamerası "video_<i>", i = video_frames sırası (doku kareyi bundan bulur)."""
+    pytest.importorskip("cv2")
+    from app.pipeline.fitting import multiview_fit
+    from app.pipeline.landmarks import FaceObservation
+
+    yaws = [0.0, 2.0, 45.0, 90.0, -45.0]  # 90°: hiçbir kutuya girmez
+    sharpness = [10.0, 50.0, 5.0, 99.0, 7.0]
+    frames = [
+        SimpleNamespace(rgb=np.full((8, 8, 3), i, dtype=np.uint8), sharpness=s)
+        for i, s in enumerate(sharpness)
+    ]
+
+    def fake_detect(rgb):
+        return FaceObservation(
+            landmarks_px=np.zeros((478, 2), np.float32),
+            landmarks_3d=np.zeros((478, 3), np.float32),
+            yaw=yaws[int(rgb[0, 0, 0])],
+        )
+
+    monkeypatch.setattr(multiview_fit.landmarks, "detect", fake_detect)
+    names = sorted(name for name, _, _ in multiview_fit.select_video_observations(frames))
+    assert names == ["video_1", "video_2", "video_4"]  # önde en net kare 1; ±45 tek aday
