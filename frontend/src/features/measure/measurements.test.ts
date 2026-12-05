@@ -88,8 +88,8 @@ describe('ölçümler', () => {
     for (const row of rows) expect(row.delta, row.id).toBe(0);
   });
 
-  // PLAN: ölçüm Δ = kaydırıcı değeri. Genişlik araçlarında her taraf değer/2 gider, toplam = değer;
-  // kanat açıklığında her kanat değer kadar gider, toplam = 2 × değer.
+  // PLAN: ölçüm Δ = kaydırıcı değeri. Genişlik araçlarında (kanat açıklığı dahil, docs/conventions.md)
+  // her taraf değer/2 gider, toplam = değer.
   const cases: [ToolValueInput, MeasurementId, number][] = [
     [{ nose_length: 3 }, 'nose_length', 3],
     [{ nose_length: -4 }, 'nose_length', -4],
@@ -104,8 +104,8 @@ describe('ölçümler', () => {
     [{ alar_base_width: -3 }, 'alar_base_width', -3],
     [{ alar_base_width: -3 }, 'alar_width', -3],
     [{ alar_base_width: 2 }, 'alar_base_width', 2],
-    [{ alar_flare: 1.5 }, 'alar_width', 3],
-    [{ alar_flare: -2 }, 'alar_width', -4],
+    [{ alar_flare: 1.5 }, 'alar_width', 1.5],
+    [{ alar_flare: -2 }, 'alar_width', -2],
   ];
   // Tolerans 0,005: ekranda gösterilen basamağın (0,1) çok altında. Uç çıkıklığında kanat kıvrımı uçla
   // değerin ~%0,01'i kadar oynar; fark bundandır ve gerçektir.
