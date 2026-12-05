@@ -4,7 +4,7 @@ import { TOOL_IDS, TOOLS } from '../config/tools';
 import { tr } from '../i18n/tr';
 import { HeadViewer } from '../three/HeadViewer';
 import { referenceView } from '../three/cameraMotion';
-import { VIEW_IDS, VIEW_PRESETS } from '../three/cameraPresets';
+import { VIEW_IDS } from '../three/cameraPresets';
 import type { ShadingMode } from '../three/headModel';
 import { useViewRequest } from '../three/useViewRequest';
 
@@ -72,7 +72,7 @@ export function ViewerPlayground() {
                 variant={view.id === id ? 'filled' : 'default'}
                 onClick={() => goToView(id)}
               >
-                {VIEW_PRESETS[id].label}
+                {tr.viewer.views[id]}
               </Button>
             ))}
           </Group>
