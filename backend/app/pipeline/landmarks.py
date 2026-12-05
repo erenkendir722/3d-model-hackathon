@@ -157,9 +157,10 @@ def classify_view(yaw: float, pitch: float = 0.0) -> PhotoSlot:
     del pitch
     if abs(yaw) <= 20.0:
         return "front"
+    # MediaPipe profile yaklaştıkça açıyı küçük okur (FEI 90° medyan ~50°, takım 51-69°; 45° hepsi <44°)
     if yaw > 0:
-        return "right90" if yaw >= 68.0 else "right45"
-    return "left90" if yaw <= -68.0 else "left45"
+        return "right90" if yaw >= 50.0 else "right45"
+    return "left90" if yaw <= -50.0 else "left45"
 
 
 @lru_cache(maxsize=1)

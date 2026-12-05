@@ -96,7 +96,15 @@ def test_poz_kontrolu(slot, yaw, expected):
 
 @pytest.mark.parametrize(
     ("yaw", "view"),
-    [(0.0, "front"), (45.0, "right45"), (-45.0, "left45"), (85.0, "right90"), (-85.0, "left90")],
+    [
+        (0.0, "front"),
+        (45.0, "right45"),
+        (-45.0, "left45"),
+        (51.0, "right90"),
+        (-51.0, "left90"),
+        (85.0, "right90"),
+        (-85.0, "left90"),
+    ],
 )
 def test_gorunum_siniflama(yaw, view):
     # yaw + = kamera kişinin sağında (docs/conventions.md)
