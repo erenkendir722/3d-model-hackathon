@@ -61,6 +61,9 @@ Süreye dahil olmayan ön hazırlık sunucu açılırken yapılır: MediaPipe ve
 - **Yerel (varsayılan):**
   - `make dev` geliştirme içindir; `make demo` tek porttan sunar.
   - Fotoğraflar cihazdan çıkmaz.
+- **Docker (kurum içi kurulum):**
+  - Tek imaj, tek port (`docker compose up -d --build`). `make demo` düzeninin aynısıdır: derlenmiş arayüz + API.
+  - İnternetsiz makineye imaj dosyasıyla taşınır. İş verileri `burun-veri` volume'unda durur. Ayrıntı: [docker.md](docker.md).
 - **Colab (yedek):**
   - `notebooks/colab_backend.ipynb` ve cloudflared tüneli kullanılır; frontend yerelde çalışır.
   - Gizli test seti burada **yalnız organizasyon izin verirse** işlenir.

@@ -1,0 +1,17 @@
+# NVIDIA GPU'lu makine için ek dosya. Ayrıntı: docs/docker.md, "GPU".
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+# Gerekli: NVIDIA sürücüsü + NVIDIA Container Toolkit. Windows'ta Docker Desktop (WSL2) yeterli.
+# cu128 = CUDA 12.8 torch'u (sürücü ≥ 570). Daha eski sürücüde: TORCH_VARIANT=cu126
+services:
+  burun3d:
+    build:
+      args:
+        TORCH_VARIANT: ${TORCH_VARIANT:-cu128}
+    image: burun3d:${BURUN_IMAGE_TAG:-gpu}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

@@ -1,0 +1,38 @@
+# Burun 3D: kurum içi (on-premise) kurulum. Ayrıntı: docs/docker.md
+#
+#   docker compose up -d --build     # derle ve başlat → http://localhost:8000
+#   docker compose logs -f           # günlük
+#   docker compose down              # durdur (iş verileri volume'da kalır)
+#   docker compose down -v           # durdur ve tüm iş verilerini sil (yüklenen fotoğraflar, üretilen modeller)
+#
+# GPU (NVIDIA): docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+# Değişkenler kabuktan ya da repo kökündeki .env'den okunur (.env.example).
+name: burun3d
+
+services:
+  burun3d:
+    build:
+      context: .
+      args:
+        TORCH_VARIANT: ${TORCH_VARIANT:-cpu}
+        WITH_YOLO: ${WITH_YOLO:-0}
+        REQUIRE_FLAME: ${REQUIRE_FLAME:-0}
+    image: burun3d:${BURUN_IMAGE_TAG:-latest}
+    # Varsayılan yalnız bu makineden erişim. Kurum ağına açmak için: BURUN_BIND=0.0.0.0
+    # (kimlik doğrulama yok; yalnız güvenilen iç ağda açın).
+    ports:
+      - "${BURUN_BIND:-127.0.0.1}:${BURUN_PORT:-8000}:8000"
+    environment:
+      BURUN_DEVICE: ${BURUN_DEVICE:-auto}
+      BURUN_ENABLE_FITTING: ${BURUN_ENABLE_FITTING:-true}
+      BURUN_ENABLE_NOSE_REFINE: ${BURUN_ENABLE_NOSE_REFINE:-true}
+      BURUN_TEXTURE_SIZE: ${BURUN_TEXTURE_SIZE:-2048}
+    volumes:
+      - burun-veri:/data
+      # FLAME imaja girmediyse çalışma anında bağlanabilir (ilk açılışta önbellek üretilir):
+      # - ./assets/flame/flame2023_Open.pkl:/app/assets/flame/flame2023_Open.pkl:ro
+    init: true
+    restart: unless-stopped
+
+volumes:
+  burun-veri:

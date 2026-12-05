@@ -33,6 +33,16 @@ make demo    # tek port demo: http://localhost:8000
 make check   # testler + tip kontrolü
 ```
 
+**Docker ile kurum içi (on-premise) kurulum**
+
+Tek imaj, tek port. Çalışırken internet gerekmez ve veriler makineden çıkmaz. Ayrıntılar [docs/docker.md](docs/docker.md)'de: internetsiz makineye imaj dosyasıyla kurulum, GPU ve FLAME.
+
+```bash
+docker compose up -d --build   # http://localhost:8000
+make docker-save               # yeni makineye taşımak için dist/burun3d-<mimari>.tar.gz
+make docker-purge              # durdur ve tüm iş verilerini sil
+```
+
 ## Donanım ve süre
 
 Test günü ölçülecek.
@@ -78,6 +88,7 @@ Ayrıntılar: [docs/architecture.md](docs/architecture.md) · API: [docs/api.md]
 | Open3D · trimesh · xatlas | görünürlük, GLB/OBJ, UV | MIT | ✔ |
 | FastAPI · Uvicorn · Pydantic | API | MIT · BSD-3-Clause · MIT | ✔ |
 | three.js · React · R3F · drei · Mantine · zustand · jsPDF · Vite | arayüz | MIT | ✔ |
+| Docker taban imajı (CPython 3.11 + Debian 12) | kurum içi kurulum | PSF-2.0 · Debian paket lisansları | ✔ |
 
 YOLO modelleri `BURUN_ENABLE_CLASSIFIERS=false` ile kapatılabilir; akış MediaPipe ile sürer. Ücretli ya da kapalı bir 3D üretim/rekonstrüksiyon API'si kullanılmaz.
 
@@ -99,6 +110,7 @@ assets/     model dosyaları (lisanslı olanlar gitignored; README'lerde indirme
 notebooks/  Colab yedek backend'i
 scripts/    git kancaları, senkron, model indirme, veri silme
 docs/       mimari, API, kurallar, jüri soruları, rapor, sunum
+Dockerfile, docker-compose*.yml   kurum içi kurulum imajı (docs/docker.md)
 ```
 
 ## Takım
