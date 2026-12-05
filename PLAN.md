@@ -168,8 +168,8 @@ Dışa aktarma: orijinal GLB (+OBJ) + değişiklik JSON + pafta PNG/PDF
 - Sunucu: FastAPI + uvicorn.
 - Hesaplama: PyTorch. Cihaz otomatik seçilir: CUDA → MPS → CPU. Windows'ta CUDA'lı torch için PyTorch cu128 indeksi gerekir (§13).
 - MediaPipe Tasks: Face Landmarker (478 nokta, blendshape, baş pozu) ve Image Segmenter (kişi/saç maskesi). Yalnız Tasks API kullanılır; eski `mp.solutions` API'si mediapipe 1.x'te yok.
-- Görüntü ve geometri: OpenCV, NumPy/SciPy, trimesh (GLB/OBJ), Open3D `RaycastingScene` (CPU'da görünürlük testi). pytorch3d ve nvdiffrast kullanılmaz; Windows + Python 3.12'de derleme sorunu çıkarırlar.
-- Girdi okuma: PyAV (video), pillow-heif (HEIC).
+- Görüntü ve geometri: OpenCV, NumPy/SciPy, trimesh (GLB/OBJ), Open3D `RaycastingScene` (CPU'da görünürlük testi). pytorch3d ve nvdiffrast kullanılmaz; Windows'ta derleme sorunu çıkarırlar.
+- Girdi okuma: OpenCV (video), pi-heif (HEIC).
 - YOLO-seg / YOLO-pose çıkarımı: `ultralytics` (`ml` ekstrası) ya da ONNX + onnxruntime.
 
 **Frontend**
@@ -195,9 +195,9 @@ Dışa aktarma: orijinal GLB (+OBJ) + değişiklik JSON + pafta PNG/PDF
 
 **Üretimi yalnız şunlar durdurur** (`/reconstruct` → HTTP 400):
 - Zorunlu fotoğraf eksik ya da okunamıyor (`MISSING_PHOTO`, `UNSUPPORTED_FILE`).
-- Ön fotoğrafta yüz yok (`FACE_NOT_FOUND`).
 
 Diğer hatalarda akış kendi yedeğini uygular ve durumu `warnings`'e yazar:
+- Ön fotoğrafta yüz yok (`FACE_NOT_FOUND`): üretim durmaz, yedek yol kullanılır (`docs/architecture.md`).
 - Birden fazla yüz: en büyük yüz kullanılır.
 - Sağ ve sol yer değiştirmiş: alanlar otomatik değiştirilir.
 - Poz yanlış: fotoğraf yine oturtmaya girer. Oturtma her görünümün kamerasını kendisi bulur; açının tam 45° olması gerekmez.
@@ -283,9 +283,9 @@ Diğer hatalarda akış kendi yedeğini uygular ve durumu `warnings`'e yazar:
   2. Her görünüm için izdüşüm yapılır.
   3. Görünürlük: Open3D ışın izleme ile. nvdiffrast ve pytorch3d kullanılmaz; gerekirse PyTorch ile basit bir z-buffer yazılır.
   4. Ağırlık = görünürlük × max(0, n·v)^k × aşındırılmış ten maskesi × kenar sönümü.
-     - Ten maskesi: YOLO-seg'in skin + nose + eyebrow + eye + lip sınıfları. Saç, kıyafet ve arka plan dokuya girmez.
-     - Kulak ve boyun YOLO-seg'de yok: CelebAMask-HQ'da ayrı etiketler ve hiçbir sınıfa eşlenmedi. Bu bölgelerde MediaPipe face-skin ∪ body-skin kullanılır (`Masks.mp_face_skin`, `Masks.body_skin`). 300 CelebAMask-HQ görüntüsünde ölçülen kapsama: boyun %95, kulak %63 (yalnız YOLO'lu `face_skin` ile ikisinde de %3). Kulağın kalanı komşu tenden doldurulur. body-skin el ve kolu da içerebilir, bu yüzden yalnız mesh'in izdüştüğü bölgede örneklenir.
-     - YOLO-seg ağırlığı yoksa MediaPipe kişi maskesi kullanılır.
+     - Ten maskesi üç maskenin birleşimidir: YOLO-seg teni ∪ MediaPipe face-skin ∪ MediaPipe body-skin (`Masks.face_skin`, `Masks.mp_face_skin`, `Masks.body_skin`). YOLO-seg teni `skin` + `nose` + `eyebrow` + `eye` + `lip` sınıflarıdır; saç ve gözlük pikselleri çıkarılmıştır. Birleşim yalnız mesh'in izdüştüğü bölgede kullanılır. Saç, kıyafet ve arka plan dokuya girmez.
+     - Neden birleşim: kulak ve boyun YOLO-seg'de yok (CelebAMask-HQ'da ayrı etiketler, hiçbir sınıfa eşlenmedi). 300 CelebAMask-HQ görüntüsünde ölçülen kapsama: yalnız YOLO'lu `face_skin` ile boyun %3, kulak %3; birleşimle boyun %95, kulak %63. Kulağın kalanını MediaPipe saç sayar; orası komşu tenden doldurulur. body-skin el ve kolu da içerebilir; izdüşüm kısıtı bunları dışarıda tutar.
+     - YOLO-seg ağırlığı yoksa YOLO terimi düşer: MediaPipe face-skin ∪ body-skin kullanılır.
   5. Renk `cv2.remap` ile örneklenir.
 - **Harmanlama:**
   - Renk eşitleme: her görünümün kanal kazancı örtüşen bölgelerde ön görünüme göre ayarlanır (L*a*b* uzayında).
@@ -526,7 +526,7 @@ Böylece backend'de ve frontend'de her an bir kişi uyanık kalır.
 |---|---|
 | 15:00–15:45 | Plan onayı. Claude repo iskeletini push eder. Organizasyona soruları sor (§1-5). Takımın laptop listesi → demo makinesini seç. |
 | 15:45–16:30 | Kickoff: sözleşmeleri dondur. FastAPI iskeleti (health/validate/reconstruct/jobs) + frontend için sahte yanıt. |
-| 16:30–17:30 | `io.py`: EXIF döndürme, HEIC, yeniden boyut, PyAV ile video kare çıkarma. |
+| 16:30–17:30 | `io.py`: EXIF döndürme, HEIC, yeniden boyut, OpenCV ile video kare çıkarma. |
 | 17:30–19:00 | Doku v0 (ortalama FLAME + ön fotoğraf) + GLB v0 → **CP1 uçtan uca iskelet**. |
 | 19:00–22:00 | Doku v1: UV raster, çok görünümlü izdüşüm, görünürlük, ağırlıklı harmanlama, dolgu. |
 | 22:00–00:00 | Export v1 (vertex_map, metadata, OBJ zip). Orkestratörde yedek yollar. Ayhan'ın oturtmasını entegre et. |
@@ -940,4 +940,4 @@ Ayhan'ın repo dışında, başka bir asistanla yaptığı ön hazırlık (veri 
 - `config.py` ve `.env.example`: `BURUN_ENABLE_CLASSIFIERS` açıklaması. VGGT denenirse `BURUN_ENABLE_VGGT`.
 - Demo makinesi kararı (CP3).
 - Yeni uyarı kodu `NOSE_OCCLUDED` (warning): `core/errors.py` + `docs/api.md` (Eren), `i18n/tr.ts` metni (Arda). Sözleşme değişikliği; aynı PR'da yapılır.
-- Hata politikası: `/reconstruct` yalnız `MISSING_PHOTO`, `UNSUPPORTED_FILE` ve ön fotoğrafta `FACE_NOT_FOUND` için 400 döner; diğer hatalar yedek yolla `warnings`'e düşer. `docs/api.md` ve `docs/architecture.md` (Eren; `feat/api-iskelet` dalını etkiler). Arayüzde "Oluştur" düğmesi uyarılarla kilitlenmez (Arda; `feat/ui-upload` dalını etkiler).
+- Hata politikası: `/reconstruct` yalnız `MISSING_PHOTO` ve `UNSUPPORTED_FILE` için 400 döner. Ön fotoğrafta yüz bulunamazsa (`FACE_NOT_FOUND`) akış yedek yolla sürer ve uyarı verir; diğer hatalar da yedek yolla `warnings`'e düşer. `docs/api.md` ve `docs/architecture.md` (Eren). Arayüzde "Oluştur" düğmesi uyarılarla kilitlenmez (Arda).

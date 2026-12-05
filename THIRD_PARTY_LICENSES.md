@@ -10,13 +10,14 @@ Projede kullanılan tüm modeller, veri setleri ve kütüphaneler aşağıdadır
 | MediaPipe Image Segmenter | `selfie_multiclass_256x256.tflite` | kişi / saç / ten maskesi | Apache-2.0 | ✔ | https://ai.google.dev/edge/mediapipe |
 | FLAME 2023 Open | `flame2023_Open.pkl` | parametrik kafa şablonu | CC-BY-4.0 (atıf zorunlu, aşağıda) | ✔ | https://flame.is.tue.mpg.de |
 | FLAME doku uzayı / UV düzeni | `FLAME_texture.npz` (yalnız kullanılırsa) | UV koordinatları | CC BY-NC-SA 4.0 | ✖ | https://flame.is.tue.mpg.de |
-| MediaPipe→FLAME nokta gömmesi | `mediapipe_landmark_embedding.npz` (yalnız hazır alınırsa) | nokta eşlemesi | kaynağına göre, **doğrulanacak** | ✖ (doğrulanana kadar) | FLAME indirmeleri / ilgili repo |
+| MediaPipe→FLAME nokta gömmesi | `assets/precomputed/mp_to_flame_embedding.npz` (kendi ürettiğimiz) | oturtmada nokta eşlemesi | FLAME 2023 Open türevi: CC-BY-4.0 (atıf aşağıda) | ✔ | `backend/app/pipeline/flame/embedding.py` |
 | Ultralytics YOLO (cls) | platformda eğitilen `gozluk`, `alin_kapali` | çekim koşulu sınıflandırma | AGPL-3.0 | ✖ (Enterprise lisansı gerekir) | https://www.ultralytics.com/license |
 | CelebA | Eyeglasses, Bangs, Wearing_Hat etiketleri | sınıflandırıcı eğitim verisi | yalnız ticari olmayan araştırma | ✖ | https://mmlab.ie.cuhk.edu.hk/projects/CelebA.html |
 
 Notlar:
 - Doku her zaman kişinin kendi fotoğraflarından üretilir. FLAME'in hazır doku (albedo) modeli kullanılmaz.
 - UV düzeni FLAME doku paketinden alınırsa ✖ geçerlidir. `xatlas` ile kendi UV'mizi üretirsek bu satır kalkar.
+- MediaPipe→FLAME gömmesi hazır alınmaz. `flame/embedding.py` onu FLAME 2023 Open şablonundan üretir: şablondaki anatomik noktalar, şablonun sentetik ön render'ında MediaPipe noktaları ve TPS + en yakın üçgen izdüşümü. Kişisel veri kullanılmaz. FLAME kaynağı değişince gömme yeniden üretilir.
 - Sınıflandırıcılar `BURUN_ENABLE_CLASSIFIERS=false` ile kapatılabilir. Çekirdek akış AGPL ya da CelebA bileşenlerine bağlı değildir.
 
 ## Kütüphaneler
