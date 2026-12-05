@@ -53,20 +53,22 @@ function textureOf(material: Material | Material[]): Texture | null {
   return (first as { map?: Texture | null } | undefined)?.map ?? null;
 }
 
-/**
- * Sahnedeki en çok vertex'li mesh'i kafa sayar (FLAME dışa aktarımı tek mesh'tir).
- * Geometri kopyalanır: yükleyici önbelleğindeki asıl GLB değişmez, deformasyon kopyada yapılır.
- */
-export function extractHeadModel(root: Object3D): HeadModel | null {
+/** Sahnedeki en çok vertex'li mesh: kafa (FLAME dışa aktarımı tek mesh'tir). Dünya matrisleri güncellenir. */
+export function findHeadMesh(root: Object3D): Mesh | null {
   root.updateMatrixWorld(true);
   const meshes: Mesh[] = [];
   root.traverse((object) => {
     if (isMesh(object)) meshes.push(object);
   });
-  const head = meshes.reduce<Mesh | null>(
-    (best, mesh) => (best && vertexCount(best) >= vertexCount(mesh) ? best : mesh),
-    null,
-  );
+  return meshes.reduce<Mesh | null>((best, mesh) => (best && vertexCount(best) >= vertexCount(mesh) ? best : mesh), null);
+}
+
+/**
+ * Kafa mesh'ini (findHeadMesh) çıkarır. Geometri kopyalanır: yükleyici önbelleğindeki asıl GLB değişmez,
+ * deformasyon kopyada yapılır.
+ */
+export function extractHeadModel(root: Object3D): HeadModel | null {
+  const head = findHeadMesh(root);
   if (!head) return null;
 
   const geometry = head.geometry.clone();
