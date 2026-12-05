@@ -58,6 +58,11 @@ export interface NoseCoords {
 const MM = 0.001;
 /** Ortalama yetişkin burun uzunluğu (nasion → pronasale). */
 export const REFERENCE_NOSE_LENGTH_M = 45 * MM;
+/** Burun noktaları ucun en çok bu kadar gerisinde aranır (kapalı kafada ensenin karışmaması için). */
+const FRONT_DEPTH_M = 45 * MM;
+/** Çerçevenin kabul edildiği en büyük kök-uç ve uç-taban uzunlukları. */
+const MAX_NOSE_LENGTH_M = 75 * MM;
+const MAX_BASE_LENGTH_M = 35 * MM;
 
 function isVec3(value: unknown): value is Vec3 {
   return Array.isArray(value) && value.length === 3 && value.every((v) => typeof v === 'number' && Number.isFinite(v));
@@ -103,10 +108,14 @@ export function estimateAnchors(positions: ArrayLike<number>): NoseAnchors | nul
   for (const i of midline) if (positions[3 * i + 2] > positions[3 * tip + 2]) tip = i;
   const [, tipY, tipZ] = vertexAt(positions, tip);
 
-  // Ön profil: 2 mm'lik y dilimlerinde en öndeki (z'si en büyük) orta hat vertex'i.
+  // Ön profil: 2 mm'lik y dilimlerinde en öndeki (z'si en büyük) orta hat vertex'i. Kapalı kafada (FLAME)
+  // yüzün seyrek olduğu dilimlerde orta hatta yalnız ense kalabilir; "en derin" nokta orada bulunup bütün kafa
+  // oynamasın diye yalnız ön yarıya bakılır: kök ve taban gerçek yüzlerde ucun 15-30 mm gerisindedir.
   const BIN = 2 * MM;
+  const minZ = tipZ - FRONT_DEPTH_M;
   const front = new Map<number, number>();
   for (const i of midline) {
+    if (positions[3 * i + 2] < minZ) continue;
     const key = Math.round((positions[3 * i + 1] - tipY) / BIN);
     const best = front.get(key);
     if (best === undefined || positions[3 * i + 2] > positions[3 * best + 2]) front.set(key, i);
@@ -183,7 +192,10 @@ export function buildNoseFrame(anchors: NoseAnchors): NoseFrame | null {
   if (!axis || !baseAxis) return null;
   const length = Math.hypot(p[1] - n[1], p[2] - n[2]);
   const baseLength = Math.hypot(s[1] - p[1], s[2] - p[2]);
+  // Gerçek burunda kök-uç 35-60 mm, uç-taban 10-25 mm. Sınırların dışı yanlış bulunmuş bir noktadır
+  // (ör. nasion ensede); çerçeve kurulursa alanlar bütün kafayı kaplar. O zaman araçlar kapanır.
   if (length < 15 * MM || baseLength < 5 * MM) return null;
+  if (length > MAX_NOSE_LENGTH_M || baseLength > MAX_BASE_LENGTH_M) return null;
   // Subnasale sırt çizgisinden en az 3 mm uzakta olmalı; yoksa "dışarı" yönü belirsiz.
   const sOffset = Math.abs((s[1] - n[1]) * -axis[2] + (s[2] - n[2]) * axis[1]);
   if (sOffset < 3 * MM) return null;

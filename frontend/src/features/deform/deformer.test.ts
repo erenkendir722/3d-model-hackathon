@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BufferAttribute } from 'three';
+import { BufferAttribute } from 'three';
 import { TOOL_IDS, TOOLS, type ToolId } from '../../config/tools';
 import { createSyntheticFace, type SyntheticFaceOptions } from '../../dev/syntheticFace';
 import { clampToolValue, createDeformer } from './deformer';
@@ -371,6 +371,49 @@ describe('dağıtım ve güvenlik', () => {
     }
     const deformer = createDeformer(face.geometry, { vertexMap: face.vertexMap });
     expect(deformer.ready).toBe(true);
+  });
+
+  // Kapalı kafa (FLAME gibi): alın ve kafa derisi seyrek ağdır; bazı 2 mm'lik yükseklik dilimlerinde orta hatta
+  // yalnız ensenin vertex'leri kalır. Yalnız ön yarı aranmazsa "en derin" nokta ensede bulunur ve bütün kafa oynar.
+  function closedHead() {
+    const face = createSyntheticFace({ spacingMm: 2.5 });
+    const front = face.geometry.getAttribute('position').array as Float32Array;
+    const back: number[] = [];
+    // Ense: yüzün 19 cm arkasında, dilimleri yüzünkilerin arasına düşen (1,25 mm kaydırılmış) bir yüzey.
+    for (let y = -58.75; y <= 120; y += 2.5) for (let x = -60; x <= 60; x += 2.5) back.push(x * MM, y * MM, -100 * MM);
+    const positions = new Float32Array(front.length + back.length);
+    positions.set(front);
+    positions.set(back, front.length);
+    const geometry = face.geometry.clone();
+    geometry.setAttribute('position', new BufferAttribute(positions, 3));
+    return { face, geometry, positions, frontCount: front.length / 3 };
+  }
+
+  it('kapalı kafada burun noktaları yüzde bulunur, ense hiç oynamaz', () => {
+    const { face, geometry, positions, frontCount } = closedHead();
+    const estimated = estimateAnchors(positions);
+    expect(estimated).not.toBeNull();
+    for (const key of ['nasion', 'pronasale', 'subnasale'] as const) {
+      const [ex, ey, ez] = estimated![key];
+      const [x, y, z] = face.anchors[key];
+      expect(Math.hypot(ex - x, ey - y, ez - z) / MM, key).toBeLessThan(4);
+    }
+    const deformer = createDeformer(geometry);
+    expect(deformer.ready).toBe(true);
+    deformer.apply(Object.fromEntries(TOOL_IDS.map((id) => [id, TOOLS[id].min])));
+    const moved = geometry.getAttribute('position').array as Float32Array;
+    let backMove = 0;
+    for (let i = 3 * frontCount; i < moved.length; i++) backMove = Math.max(backMove, Math.abs(moved[i] - positions[i]));
+    expect(backMove).toBe(0);
+  });
+
+  it('burun çerçevesi akla yatkın boyutta değilse kurulmaz (uzunluk ≤ 75 mm, taban ≤ 35 mm)', () => {
+    const at = (y: number, z: number) => [0, y * MM, z * MM] as const;
+    expect(buildNoseFrame({ nasion: at(30, 90), pronasale: at(-10, 112), subnasale: at(-22, 90) })).not.toBeNull();
+    // Nasion ensede: uzunluk ~200 mm.
+    expect(buildNoseFrame({ nasion: at(30, -100), pronasale: at(-10, 112), subnasale: at(-22, 90) })).toBeNull();
+    // Subnasale çenede: taban ~50 mm.
+    expect(buildNoseFrame({ nasion: at(30, 90), pronasale: at(-10, 112), subnasale: at(-60, 95) })).toBeNull();
   });
 
   it('hız: 12 araç birlikte, kaydırıcı başına < 2 ms hedefi (FLAME ≈ 5 bin vertex; burada ' + 'ızgara 2 mm)', () => {
