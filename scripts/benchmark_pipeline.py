@@ -34,7 +34,7 @@ def benchmark_subject(subj_dir: Path) -> dict[str, object] | None:
     t_io = time.perf_counter() - t0
 
     t1 = time.perf_counter()
-    obs = {s: landmarks.detect_with_fallback(im.rgb) for s, im in loaded.items()}
+    obs = {s: landmarks.detect_with_fallback(im.rgb, s) for s, im in loaded.items()}
     masks = {s: segmentation.segment(im.rgb) for s, im in loaded.items()}
     issues = {s: [it.code for it in quality.check(loaded[s].rgb, s, obs[s], masks[s])] for s in loaded}  # type: ignore[arg-type]
     t_lm = time.perf_counter() - t1

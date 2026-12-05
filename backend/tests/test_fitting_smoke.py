@@ -223,28 +223,33 @@ def test_hicbir_gorunum_oturmazsa_ortalama_flame_ve_on_kamera(monkeypatch):
 
 
 def test_none_gelen_alan_yeniden_aranmaz_hata_akisi_durdurmaz(monkeypatch):
-    """Orkestratör hata alan alanı None gönderir: yeniden aranmaz. Hiç verilmeyen alan aranır; arama
-    hata atarsa görünüm atlanır, oturtma çökmez."""
+    """Orkestratör hata alan alanı None gönderir: ön/45° yeniden aranmaz, profilde yalnız YOLO-pose denenir.
+    Hiç verilmeyen alan aranır; arama hata atarsa görünüm atlanır, oturtma çökmez."""
     pytest.importorskip("torch")
     pytest.importorskip("cv2")
     from app.pipeline.fitting import multiview_fit
     from app.pipeline.io import LoadedImage
 
-    searched: list[int] = []
+    searched: list[tuple[str, int]] = []
 
-    def boom(rgb):
-        searched.append(int(rgb[0, 0, 0]))
-        raise RuntimeError("model yüklenemedi")
+    def boom(kind):
+        def run(rgb, *_):
+            searched.append((kind, int(rgb[0, 0, 0])))
+            raise RuntimeError("model yüklenemedi")
 
-    monkeypatch.setattr(multiview_fit.landmarks, "detect_with_fallback", boom)
+        return run
+
+    monkeypatch.setattr(multiview_fit.landmarks, "detect_with_fallback", boom("tam"))
+    monkeypatch.setattr(multiview_fit.landmarks, "detect_pose_fallback", boom("yolo"))
     images = {
         s: LoadedImage(rgb=np.full((160, 120, 3), v, dtype=np.uint8), focal_35mm=None, original_size=(120, 160))
-        for s, v in (("front", 10), ("right45", 20))
+        for s, v in (("front", 10), ("right45", 20), ("right90", 30))
     }
     if not HAS_FLAME:
         pytest.skip("FLAME .pkl yok")
-    fit = multiview_fit.fit_multiview(images, observations={"front": None})
-    assert searched == [20]  # yalnız observations'ta olmayan right45 arandı
+    fit = multiview_fit.fit_multiview(images, observations={"front": None, "right90": None})
+    # front (None) aranmaz; right45 (verilmedi) tam aranır; right90 (None profil) yalnız YOLO-pose ile
+    assert searched == [("tam", 20), ("yolo", 30)]
     assert fit.vertices.shape == (FLAME_VERTEX_COUNT, 3)
 
 
@@ -273,6 +278,7 @@ def test_kanonik_hizada_burun_onde_ve_donme(mirror):
     # Kamera değişmezliği: R_yeni @ V_yeni + t_yeni == R_eski @ V_eski + t_eski
     r_n, t_n = np.asarray(cams["front"]["R"]), np.asarray(cams["front"]["t"])
     assert np.allclose(v_c.astype(np.float64) @ r_n.T + t_n, v, atol=1e-5)
+
 
 @needs_flame
 def test_ust_dudak_agirligi_ls_de_tam_stomionda_sifir():

@@ -258,3 +258,13 @@ def test_yuz_kucuk_orana_ve_piksele_bakar(monkeypatch, img_h, bbox_h, small):
     ob.face_bbox = (10.0, 10.0, 10.0 + 0.8 * bbox_h, 10.0 + bbox_h)
     rep = quality.evaluate(np.full((img_h, 400, 3), 128, dtype=np.uint8), slot="front", observation=ob)
     assert ("FACE_TOO_SMALL" in _codes(rep.issues)) is small
+
+
+@pytest.mark.parametrize(("slot", "used"), [("front", False), ("right45", False), ("right90", True), (None, True)])
+def test_yolo_pose_yedegi_yalniz_profilde(monkeypatch, slot, used):
+    from app.pipeline import landmarks
+
+    sentinel = object()
+    monkeypatch.setattr(landmarks, "detect", lambda rgb: None)
+    monkeypatch.setattr(landmarks, "detect_pose_fallback", lambda rgb: sentinel)
+    assert (landmarks.detect_with_fallback(IMG, slot) is sentinel) is used

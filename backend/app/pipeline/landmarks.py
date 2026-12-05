@@ -78,6 +78,7 @@ class FaceObservation:
 
 # YOLO-pose (assets/weights/best_pose.pt) 18 burun/yüz noktasının MediaPipe karşılıkları (ml/build_rhinoplasty_18kpt_pose.py)
 POSE_MP_INDICES: tuple[int, ...] = (168, 6, 197, 195, 4, 1, 2, 98, 327, 129, 358, 79, 309, 33, 263, 61, 291, 152)
+PROFILE_SLOTS: tuple[str, ...] = ("right90", "left90")  # YOLO-pose yedeğinin denendiği alanlar
 POSE_FALLBACK_YAW = 80.0  # YOLO-pose açı vermez; yalnız profilde kullanıldığı için yönü burun doğrultusundan alınır
 # YOLO-pose görünürlük öğrenmedi, kameradan uzak taraftaki noktaları da uydurur; profilde bunlar 10-14 mm şaşar.
 # Kişinin sağı / solu (kanat tabanı, kanat kavisi, burun deliği, göz dış köşesi, dudak köşesi)
@@ -216,10 +217,15 @@ def detect_pose_fallback(image_rgb: np.ndarray) -> FaceObservation | None:
     )
 
 
-def detect_with_fallback(image_rgb: np.ndarray) -> FaceObservation | None:
-    """Önce MediaPipe; yüz bulamazsa (çoğunlukla gerçek profil) YOLO-pose'un 18 noktası. Oturtma bunu kullanır."""
+def detect_with_fallback(image_rgb: np.ndarray, slot: str | None = None) -> FaceObservation | None:
+    """Önce MediaPipe; yüz bulamazsa (çoğunlukla gerçek profil) YOLO-pose'un 18 noktası. Orkestratör ve oturtma
+    bunu kullanır.
+
+    YOLO-pose yedeği yalnız profil alanlarında ya da alan bilinmiyorsa (`slot=None`) denenir: yaw'ı ±80° atar ve
+    uzak taraf noktalarını atar, ön/45° fotoğrafta sahte bir profil gözlemi olurdu.
+    """
     obs = detect(image_rgb)
-    if obs is not None:
+    if obs is not None or (slot is not None and slot not in PROFILE_SLOTS):
         return obs
     try:
         return detect_pose_fallback(image_rgb)

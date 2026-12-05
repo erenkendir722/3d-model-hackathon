@@ -316,13 +316,20 @@ def fit_multiview(
         for k, ob in observations.items():
             if ob is not None:
                 obs_map[k] = ob
-    # Yalnız hiç aranmamış alanlar aranır: observations'ta anahtarı olan alan (değeri None olsa bile) zaten
-    # arandı ya da hata aldı (orkestratör sözleşmesi); yeniden aramak süreyi boşa harcar.
+    # Hiç verilmeyen alan aranır. None gelen alanda çağıran MediaPipe'ı denedi ya da hata aldı: ön/45° yeniden
+    # aranmaz, profilde yalnız YOLO-pose yedeği denenir (çağıran düz detect kullandıysa yedek hiç denenmemiştir).
     for slot, img in images.items():
-        if slot in obs_map or (observations is not None and slot in observations):
+        if slot in obs_map:
+            continue
+        searched = observations is not None and slot in observations
+        if searched and slot not in landmarks.PROFILE_SLOTS:
             continue
         try:
-            det = landmarks.detect_with_fallback(img.rgb)
+            det = (
+                landmarks.detect_pose_fallback(img.rgb)
+                if searched
+                else landmarks.detect_with_fallback(img.rgb, slot)
+            )
         except Exception:
             log.exception("yüz noktası araması başarısız, görünüm atlanıyor: %s", slot)
             continue

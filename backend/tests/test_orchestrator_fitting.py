@@ -77,14 +77,14 @@ def _fit(**overrides: Any) -> SimpleNamespace:
 def _install(
     monkeypatch,
     *,
-    detect: Callable[[np.ndarray], Any] | None = None,
+    detect: Callable[..., Any] | None = None,
     fit: Callable[..., Any] | None = None,
     refine: Callable[..., Any] | None = None,
     pivot: Callable[[np.ndarray], dict] | None = None,
 ) -> None:
     """Ayhan'ın modüllerini sahteleriyle değiştirir (verilmeyen fonksiyon modülde yoktur → ImportError)."""
     modules = {
-        "app.pipeline.landmarks": {"detect": detect},
+        "app.pipeline.landmarks": {"detect_with_fallback": detect},
         "app.pipeline.fitting": {"fit_multiview": fit, "refine_nose": refine},
         "app.pipeline.flame": {"flame_pivot": pivot},
     }
@@ -104,11 +104,20 @@ def _boom(*_: Any, **__: Any) -> Any:
 
 
 def test_on_fotografta_yuz_yoksa_uyari_doner_akis_surer(monkeypatch):
-    _install(monkeypatch, detect=lambda rgb: None)
+    _install(monkeypatch, detect=lambda rgb, slot: None)
     ctx = _context("front", "right45")
     orchestrator._run_landmarks(ctx)
     assert [(w.code, w.severity) for w in ctx.warnings] == [("FACE_NOT_FOUND", "warning")]
     assert ctx.observations == {"front": None, "right45": None}
+
+
+def test_landmarks_alani_yedege_iletir(monkeypatch):
+    """Yedek (YOLO-pose) yalnız profilde denenir: landmarks alan adını bilmeli."""
+    seen: list[str] = []
+    _install(monkeypatch, detect=lambda rgb, slot: seen.append(slot))
+    ctx = _context("front", "right90")
+    orchestrator._run_landmarks(ctx)
+    assert seen == ["front", "right90"]
 
 
 def test_landmarks_hatasi_yuz_yok_sayilmaz(monkeypatch):
@@ -198,7 +207,7 @@ def test_acil_durum_anahtari_oturtmayi_kapatir(monkeypatch):
     monkeypatch.setenv("BURUN_ENABLE_FITTING", "false")
     get_settings.cache_clear()
     called = []
-    _install(monkeypatch, detect=lambda rgb: called.append("detect"), fit=lambda *a: called.append("fit"))
+    _install(monkeypatch, detect=lambda *a: called.append("detect"), fit=lambda *a: called.append("fit"))
     ctx = _context("front")
     orchestrator._run_landmarks(ctx)
     orchestrator._run_fitting(ctx)
@@ -243,8 +252,8 @@ def test_ince_ayar_burnu_ve_pivotu_gunceller(monkeypatch):
     orchestrator._run_nose_refine(ctx)
     np.testing.assert_allclose(ctx.vertices, moved)
     assert ctx.pivot["nasion"] == [0, 1e-3, 0.1]  # son burundan tazelendi
-    # gözlemsiz profil ince ayara verilmez: kamerası yalnız yatayda hizalanıyor, silüet terimi burnu yanlış iter
-    assert seen["slots"] == ["front", "right45"]
+    # gözlemsiz profil de ince ayara gider: kamerasını refine_nose silüete benzerlikle hizalar
+    assert seen["slots"] == ["front", "right45", "right90"]
     # ince ayarın fotoğraf kameraları (tahmini right90 çıkar) + oturtmanın video kameraları
     assert [c["view"] for c in ctx.cameras] == ["front", "video_3"]
 
@@ -307,7 +316,7 @@ def test_orkestratorun_kullandigi_adlar_gercek_modullerde_var():
     except ImportError:
         pytest.skip("Ayhan'ın FLAME modülleri bu dalda yok")
     expected = {
-        "app.pipeline.landmarks": ["detect", "warmup"],
+        "app.pipeline.landmarks": ["detect_with_fallback", "warmup"],
         "app.pipeline.fitting": ["fit_multiview", "refine_nose"],
         "app.pipeline.flame": ["flame_pivot"],
         "app.pipeline.flame.embedding": ["flame_pivot", "load_mp_flame_embedding"],
