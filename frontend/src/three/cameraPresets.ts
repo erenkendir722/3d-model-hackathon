@@ -5,20 +5,20 @@
 export const VIEW_IDS = ['front', 'right45', 'right90', 'left45', 'left90', 'bottom'] as const;
 export type ViewId = (typeof VIEW_IDS)[number];
 
+/** Görünüm adları ekranda tr.viewer.views[id] ile yazılır (arayüz metinleri yalnız i18n/tr.ts'de). */
 export interface ViewPreset {
   id: ViewId;
-  label: string;
   azimuthDeg: number;
   elevationDeg: number;
 }
 
 export const VIEW_PRESETS: Record<ViewId, ViewPreset> = {
-  front: { id: 'front', label: 'Ön', azimuthDeg: 0, elevationDeg: 0 },
-  right45: { id: 'right45', label: 'Sağ çapraz', azimuthDeg: 45, elevationDeg: 0 },
-  right90: { id: 'right90', label: 'Sağ profil', azimuthDeg: 90, elevationDeg: 0 },
-  left45: { id: 'left45', label: 'Sol çapraz', azimuthDeg: -45, elevationDeg: 0 },
-  left90: { id: 'left90', label: 'Sol profil', azimuthDeg: -90, elevationDeg: 0 },
-  bottom: { id: 'bottom', label: 'Alt', azimuthDeg: 0, elevationDeg: -65 },
+  front: { id: 'front', azimuthDeg: 0, elevationDeg: 0 },
+  right45: { id: 'right45', azimuthDeg: 45, elevationDeg: 0 },
+  right90: { id: 'right90', azimuthDeg: 90, elevationDeg: 0 },
+  left45: { id: 'left45', azimuthDeg: -45, elevationDeg: 0 },
+  left90: { id: 'left90', azimuthDeg: -90, elevationDeg: 0 },
+  bottom: { id: 'bottom', azimuthDeg: 0, elevationDeg: -65 },
 };
 
 /** Metre cinsinden nokta, kanonik çerçevede. */
@@ -31,9 +31,9 @@ export const VIEW_DISTANCE_M = 0.6;
 
 const DEG = Math.PI / 180;
 
-/** Görünüm için kamera konumu; kamera `target`'a bakar, up = +Y. */
+/** Görünüm (ya da ara açı) için kamera konumu; kamera `target`'a bakar, up = +Y. */
 export function cameraPosition(
-  preset: ViewPreset,
+  preset: Pick<ViewPreset, 'azimuthDeg' | 'elevationDeg'>,
   distance: number,
   target: Vec3 = [0, 0, 0],
 ): [number, number, number] {
