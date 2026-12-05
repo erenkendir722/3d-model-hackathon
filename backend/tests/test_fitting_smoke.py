@@ -321,3 +321,22 @@ def test_capraz_gomme_kolumellada_onde_sirtta_ayni():
     # Burun sırtı (6, 197, 195) ön ve çaprazda aynı kalır
     for m in (6, 197, 195):
         assert np.allclose(pts_o[row_of[m]], pts_f[row_of[m]], atol=1e-6)
+
+
+def test_gozlem_izdusum_hatasi_yalniz_gecerli_noktalar():
+    """YOLO-pose silüet hizası bekçisi: NaN ve geçersiz noktalar sayılmaz; kayan kamera hatayı büyütür."""
+    from app.pipeline.fitting import nose_refine as nr
+    from app.pipeline.landmarks import FaceObservation
+
+    pts = np.array([[0.0, 0.0, 1.0], [0.1, 0.0, 1.0], [0.0, 0.1, 1.0], [5.0, 5.0, 1.0]])
+    cam = {"K": [[100.0, 0, 50], [0, 100.0, 50], [0, 0, 1]], "R": np.eye(3).tolist(), "t": [0.0, 0.0, 0.0]}
+    lm_px = np.full((478, 2), np.nan, dtype=np.float32)
+    lm_px[[0, 1, 2]] = [[50, 50], [60, 50], [50, 60]]
+    lm_px[3] = [0, 0]  # geçersiz işaretli: sayılmamalı
+    valid = np.zeros(478, dtype=bool)
+    valid[[0, 1, 2]] = True
+    ob = FaceObservation(landmarks_px=lm_px, landmarks_3d=np.zeros((478, 3), np.float32), valid=valid)
+    idx = np.array([0, 1, 2, 3])
+    assert nr._obs_reproj_median_px(pts, idx, ob, cam) == pytest.approx(0.0, abs=1e-6)
+    shifted = {**cam, "K": [[100.0, 0, 70], [0, 100.0, 50], [0, 0, 1]]}
+    assert nr._obs_reproj_median_px(pts, idx, ob, shifted) == pytest.approx(20.0)

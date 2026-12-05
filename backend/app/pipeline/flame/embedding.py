@@ -49,6 +49,11 @@ NOSE_MP_SET = {
     9, 168, 6, 197, 195, 5, 4, 1, 19, 94, 2,
     98, 327, 129, 358, 49, 279, 79, 309, 114, 343, 122, 351, 198, 420,
 }
+EYE_MP_SET = {
+    33, 133, 159, 145, 158, 153, 173, 246,
+    263, 362, 386, 374, 385, 380, 398, 466,
+}
+EAR_JAW_ANCHOR_MP_SET = {234, 454, 132, 361, 152}
 CONTOUR_MP_SET = {
     152, 377, 400, 378, 379, 365, 397, 288, 361, 454,
     148, 176, 149, 150, 136, 172, 58, 132, 234,
@@ -56,9 +61,9 @@ CONTOUR_MP_SET = {
 # fmt: on
 
 # Gerçek yüzlerden ölçülmüş şablon konumları (FLAME 2023 Open şablon çerçevesi, metre): MediaPipe'ın gerçek
-# fotoğraflarda koyduğu yer, sentetik çizimdeki TPS tahmininden burun sırtında ~7 mm sapıyordu (14 kişide ±1 mm).
-# Üreten: ml/calibrate_mp_embedding.py (89 kişi, ön + iki çapraz görünüm, 3 tur). Kişi verisi içermez: yalnız
-# kişiler arası medyan konumlar.
+# fotoğraflarda koyduğu yer, sentetik çizimdeki TPS tahmininden burun sırtında ~7 mm, üst göz kapaklarında ~5 mm,
+# kulak önü/tragion (234/454) noktalarında ~38 mm sapıyordu. Üreten: ml/calibrate_mp_embedding.py (89 kişi, stereo).
+# Kişi verisi içermez: yalnız kişiler arası medyan konumlar.
 # fmt: off
 CALIBRATED_TEMPLATE_TARGETS: dict[int, tuple[float, float, float]] = {
     # Burun (orta hat x=0, çiftler aynaya göre simetrik)
@@ -87,17 +92,37 @@ CALIBRATED_TEMPLATE_TARGETS: dict[int, tuple[float, float, float]] = {
     351: (0.0047, 0.01175, 0.05838),
     198: (-0.01249, -0.00673, 0.06135),
     420: (0.01249, -0.00673, 0.06135),
-    # Göz köşeleri ve alt kapak (üst kapak noktaları kalibre edilmedi: ışın göz aralığından çukura düşüyor)
-    33: (-0.04123, 0.0187, 0.02993),
-    263: (0.04123, 0.0187, 0.02993),
-    133: (-0.01495, 0.01724, 0.03612),
-    362: (0.01495, 0.01724, 0.03612),
-    145: (-0.02878, 0.01441, 0.03686),
-    374: (0.02878, 0.01441, 0.03686),
-    153: (-0.02403, 0.01505, 0.03678),
-    380: (0.02403, 0.01505, 0.03678),
-    173: (-0.01622, 0.01938, 0.03512),
-    398: (0.01622, 0.01938, 0.03512),
+    # Tüm 16 göz çevresi noktası (köşeler + üst kapak + alt kapak: stereo üçgenleme ile çukura düşmeden kalibre)
+    33: (-0.04124, 0.01853, 0.03239),
+    263: (0.04124, 0.01853, 0.03239),
+    133: (-0.01494, 0.01695, 0.0371),
+    362: (0.01494, 0.01695, 0.0371),
+    159: (-0.03025, 0.02289, 0.03935),
+    386: (0.03025, 0.02289, 0.03935),
+    145: (-0.02912, 0.01372, 0.03928),
+    374: (0.02912, 0.01372, 0.03928),
+    158: (-0.02528, 0.02276, 0.0392),
+    385: (0.02528, 0.02276, 0.0392),
+    153: (-0.02423, 0.01449, 0.0387),
+    380: (0.02423, 0.01449, 0.0387),
+    173: (-0.01663, 0.01847, 0.03758),
+    398: (0.01663, 0.01847, 0.03758),
+    246: (-0.03978, 0.01953, 0.0343),
+    466: (0.03978, 0.01953, 0.0343),
+    # Kulak önü (tragion: 234/454), çene köşesi (gonion: 132/361, 58/288, 172/397), menton (152) ve dudak çapaları
+    234: (-0.07279, 0.00199, -0.02537),
+    454: (0.07279, 0.00199, -0.02537),
+    132: (-0.06796, -0.03124, -0.02388),
+    361: (0.06796, -0.03124, -0.02388),
+    58: (-0.06192, -0.04887, -0.01813),
+    288: (0.06192, -0.04887, -0.01813),
+    172: (-0.05351, -0.0613, -0.00601),
+    397: (0.05351, -0.0613, -0.00601),
+    152: (0.0, -0.08324, 0.04858),
+    61: (-0.02246, -0.04486, 0.04365),
+    291: (0.02246, -0.04486, 0.04365),
+    0: (0.0, -0.03772, 0.06177),
+    17: (0.0, -0.05251, 0.05804),
 }
 
 # Çapraz ve profil (|yaw| > 20°) MediaPipe görünümlerinde kolumella noktalarının şablon hedefleri (metre).
@@ -475,7 +500,8 @@ def _find_extra_flame_anchors() -> dict[int, np.ndarray]:
         outer & (np.abs(v[:, 0]) < 0.005) & (v[:, 1] < sub[1] - 0.042) & (v[:, 2] > 0.03)
     )[0]
     chin = v[chin_candidates[int(np.argmax(v[chin_candidates, 2] - 0.5 * v[chin_candidates, 1]))]]
-    cheek_l = nearest_outer(np.array([0.068, eye_l[1] - 0.025, 0.010]), v[:, 0] > 0.05)
+    # Kulak önü / tragion (MP 234/454): eskiden z=+10 mm (yanak) alındığı için TPS tüm çene konturunu öne büküyordu
+    cheek_l = nearest_outer(np.array([0.0728, 0.0020, -0.0254]), v[:, 0] > 0.055)
 
     anchors: dict[int, np.ndarray] = {
         9: v[lms["glabella"]],
@@ -579,8 +605,8 @@ def project_targets_to_template_surface(targets: np.ndarray) -> tuple[np.ndarray
     outer = _outer_skin_vertex_mask()
     warped_targets = np.asarray(targets, dtype=np.float64).reshape(-1, 3)
 
-    # Sadece dış yüz derisi üçgenlerine izdüşür (rtree gerektirmeden cKDTree + trimesh.triangles.closest_point)
-    valid_face_mask = outer[faces].all(axis=1) & (v[faces, 2].mean(axis=1) > -0.04)
+    # Sadece dış yüz derisi üçgenlerine izdüşür (kulak önü z≈-25 mm dahil: z > -0.06)
+    valid_face_mask = outer[faces].all(axis=1) & (v[faces, 2].mean(axis=1) > -0.06)
     valid_face_ids = np.where(valid_face_mask)[0]
     sub_faces = faces[valid_face_ids]
     sub_tris = v[sub_faces]  # (M, 3, 3)
@@ -617,10 +643,18 @@ def embedding_from_targets(
     obl_bary: np.ndarray | None = None
     if oblique_targets is not None:
         obl_face_idx, obl_bary = project_targets_to_template_surface(oblique_targets)
-    weights = np.array(
-        [3.0 if idx in NOSE_MP_SET else (0.5 if idx in CONTOUR_MP_SET else 1.5) for idx in mp_arr.tolist()],
-        dtype=np.float32,
-    )
+    def _pt_weight(idx: int) -> float:
+        if idx in NOSE_MP_SET:
+            return 4.0
+        if idx in EYE_MP_SET:
+            return 2.5
+        if idx in EAR_JAW_ANCHOR_MP_SET:
+            return 1.8
+        if idx in CONTOUR_MP_SET:
+            return 0.8
+        return 1.5
+
+    weights = np.array([_pt_weight(idx) for idx in mp_arr.tolist()], dtype=np.float32)
     return LandmarkEmbedding(
         mp_indices=mp_arr,
         face_indices=face_idx,

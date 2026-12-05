@@ -455,19 +455,20 @@ def fit_multiview(
     # Aşama 2: Ortak şekil β + ifade ψ + çene + iris ölçeği + kamera ince ayarı
     opt2 = torch.optim.Adam(
         [
-            {"params": [betas], "lr": 0.03},
+            {"params": [betas], "lr": 0.035},
             {"params": [psi, jaw], "lr": 0.015},
             {"params": [log_scale, *log_f_deltas], "lr": 0.005},
             {"params": [*rvecs, *tvecs], "lr": 0.006},
         ]
     )
 
+    beta_mask = torch.zeros((1, flame_model.n_shape), dtype=torch.float32, device=device)
+    beta_mask[:, :n_sh] = 1.0
+
     for _ in range(stage2_iters):
         opt2.zero_grad()
-        # Yalnız ilk n_sh ve n_ex bileşeni aktif tut
-        b_masked = betas.clone()
-        if n_sh < b_masked.shape[1]:
-            b_masked[:, n_sh:] = 0.0
+        # Yalnız ilk n_sh ve n_ex bileşeni aktif tut (±3σ anatomik sınır)
+        b_masked = betas.clamp(-3.0, 3.0) * beta_mask
         e_Use = psi[:, : flame_model.n_expr] if flame_model.n_expr > 0 else None
 
         scale = torch.exp(log_scale.clamp(-0.18, 0.18))
@@ -500,7 +501,9 @@ def fit_multiview(
                     iris_terms += 1
 
         reproj_mean = reproj_total / sum(vd.view_weight for vd in views)
-        reg_shape = 1.2e-3 * (b_masked**2).mean()
+        # Normalize Huber kaybı ~1e-4 mertebesindedir: eski 4e-4/aktif-β iken şekil mean face'e kilitleniyordu.
+        # 1.4e-4 ile FLAME PCA şekli (burun kemeri, kafa/kulak derinliği, çene) bozulmadan kişiye oturur.
+        reg_shape = 1.4e-4 * (b_masked[:, : max(n_sh, 1)] ** 2).mean()
         reg_expr = 8.0e-3 * (psi**2).mean() + 2.5e-2 * (jaw**2).mean()
         # Ölçeği iris belirler; şablona çekme zayıf (2e-2 iken ölçek 1.00-1.01'de kilitli kalıyordu)
         reg_scale = 2.0e-3 * (log_scale**2).mean() + 1.5e-2 * torch.stack(log_f_deltas).pow(2).mean()
@@ -513,7 +516,7 @@ def fit_multiview(
     # Çıktı mesh'i: nötr ifade ve kapalı çene (psi=0, jaw=0) ile üretilir ki cerrahi simülasyon nötr kafada yapılsın;
     # ancak doku izdüşümü için kameralar ifade farkından etkilenmeyecek şekilde son kez kontrol edilir.
     with torch.no_grad():
-        b_final = betas.clone()
+        b_final = betas.clamp(-3.0, 3.0).clone()
         if n_sh < b_final.shape[1]:
             b_final[:, n_sh:] = 0.0
         scale_val = float(torch.exp(log_scale.clamp(-0.18, 0.18)).item())
