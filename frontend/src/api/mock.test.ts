@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+import { ApiError, issuesFromBody } from './errors';
+import { createMockApi } from './mock';
+
+const photo = (name: string, type = 'image/jpeg') => new File([new Uint8Array([1, 2, 3])], name, { type });
+
+function clockApi() {
+  let t = 1_000_000;
+  const api = createMockApi({ latencyMs: 0, durationS: 10, now: () => t });
+  return { api, advance: (seconds: number) => (t += seconds * 1000) };
+}
+
+describe('sahte sunucu', () => {
+  it('validate: alan açısını ve dosya adındaki uyarı kodunu döndürür', async () => {
+    const { api } = clockApi();
+    const res = await api.validatePhoto(photo('sag_BLURRY.jpg'), 'right45');
+    expect(res.detected_view).toBe('right45');
+    expect(res.yaw).toBe(45);
+    expect(res.issues.map((i) => i.code)).toEqual(['BLURRY']);
+    expect(res.issues[0].severity).toBe('warning');
+  });
+
+  it('validate: fotoğraf olmayan dosyada UNSUPPORTED_FILE', async () => {
+    const { api } = clockApi();
+    const res = await api.validatePhoto(photo('not.txt', 'text/plain'));
+    expect(res.issues[0]).toMatchObject({ code: 'UNSUPPORTED_FILE', severity: 'error' });
+  });
+
+  it('reconstruct: zorunlu fotoğraf eksikse 400 + MISSING_PHOTO', async () => {
+    const { api } = clockApi();
+    const err = await api.reconstruct({ photos: { front: photo('a.jpg') } }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(400);
+    expect((err as ApiError).issues[0].code).toBe('MISSING_PHOTO');
+  });
+
+  it('iş aşamaları sırayla ilerler ve süre sonunda biter', async () => {
+    const { api, advance } = clockApi();
+    const { job_id } = await api.reconstruct({
+      photos: { front: photo('a.jpg'), right45: photo('b.jpg'), left45: photo('c.jpg') },
+    });
+    const first = await api.getJob(job_id);
+    expect(first).toMatchObject({ status: 'running', stage: 'io', progress: 0 });
+
+    advance(5);
+    const middle = await api.getJob(job_id);
+    expect(middle.status).toBe('running');
+    expect(middle.progress).toBeCloseTo(0.5);
+    expect(['fitting', 'nose_refine']).toContain(middle.stage);
+
+    advance(6);
+    const done = await api.getJob(job_id);
+    expect(done).toMatchObject({ status: 'done', stage: 'done', progress: 1, elapsed_s: 10 });
+    expect(done.timings.total).toBe(10);
+  });
+
+  it('silinen iş 404 döner', async () => {
+    const { api } = clockApi();
+    const { job_id } = await api.reconstruct({
+      photos: { front: photo('a.jpg'), right45: photo('b.jpg'), left45: photo('c.jpg') },
+    });
+    await api.deleteJob(job_id);
+    await expect(api.getJob(job_id)).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('hata gövdesi', () => {
+  it('sözleşme ve FastAPI detail biçimlerini okur', () => {
+    const issues = [{ code: 'MISSING_PHOTO', severity: 'error', message: 'x' }];
+    expect(issuesFromBody({ issues })).toEqual(issues);
+    expect(issuesFromBody({ detail: { issues } })).toEqual(issues);
+    expect(issuesFromBody({ detail: 'Not Found' })).toEqual([]);
+    expect(issuesFromBody(null)).toEqual([]);
+  });
+});
