@@ -59,6 +59,8 @@ interface UploadState {
   generateIssues: Issue[];
   /** Üretim MAX_GENERATE_MS içinde bitmedi; yoklama bırakıldı (`generateFailed` da true). */
   generateTimedOut: boolean;
+  /** Bu ekranın başlattığı son iş. Süre dolunca "Beklemeye devam et" bunu yoklar; yükleme sürerken dolduysa null. */
+  waitingJobId: string | null;
   /** Toplu bırakma: açılar tanınırken true. */
   bulkChecking: boolean;
   /** Toplu bırakmada yer kalmayan dosyaların adları. */
@@ -71,8 +73,10 @@ interface UploadState {
   removeFile: (slot: MediaSlot) => void;
   /** Sağ ve sol çaprazı (ve profilleri) yer değiştirir; SWAPPED_SIDES önerisi. */
   swapSides: () => Promise<void>;
-  /** `force`: kontrol hatalarına rağmen üret (yanlış alarm durumunda kullanıcı devam edebilsin). */
-  generate: (force?: boolean) => Promise<void>;
+  /** Uyar ama kilitleme: yalnız eksik zorunlu fotoğraf ya da okunamayan dosya üretimi engeller. */
+  generate: () => Promise<void>;
+  /** Süre dolduktan sonra aynı işi yeni bir MAX_GENERATE_MS boyunca yoklar; yeni iş açmaz. */
+  keepWaiting: () => Promise<void>;
   clear: () => void;
 }
 
@@ -99,8 +103,12 @@ export function statusFromIssues(issues: Issue[]): SlotStatus {
 export const missingRequired = (slots: UploadState['slots']): PhotoSlot[] =>
   REQUIRED_SLOTS.filter((slot) => !slots[slot]);
 
-export const hasBlockingErrors = (slots: UploadState['slots']): boolean =>
-  Object.values(slots).some((entry) => entry?.status === 'error');
+/**
+ * Okunamayan dosya (UNSUPPORTED_FILE) var mı: "Oluştur"u yalnız bu ve eksik zorunlu fotoğraf kilitler.
+ * Fotoğraf kontrollerinin hepsi uyarıdır; üretimi durdurmaz (docs/api.md, uyar ama kilitleme).
+ */
+export const hasUnreadableFile = (slots: UploadState['slots']): boolean =>
+  Object.values(slots).some((entry) => entry?.issues.some((issue) => issue.code === 'UNSUPPORTED_FILE'));
 
 export const isChecking = (slots: UploadState['slots']): boolean =>
   Object.values(slots).some((entry) => entry?.status === 'checking');
@@ -108,6 +116,37 @@ export const isChecking = (slots: UploadState['slots']): boolean =>
 const missingPhotoIssue = (): Issue => ({ code: 'MISSING_PHOTO', severity: 'error', message: tr.issues.MISSING_PHOTO });
 
 export const useUploadStore = create<UploadState>()((set, get) => {
+  /** İş bitene, hata verene ya da `deadline` gelene kadar yoklar (süre dolarsa GenerateTimeout fırlatır). */
+  const pollJob = async (jobId: string, deadline: number) => {
+    const session = useSessionStore.getState;
+    let failures = 0;
+    while (session().jobId === jobId) {
+      try {
+        const job = await beforeDeadline(api.getJob(jobId), deadline);
+        failures = 0;
+        session().updateJob(job);
+        if (job.status === 'done') return;
+        if (job.status === 'error') {
+          set({ generateFailed: true, generateIssues: job.error ? [job.error] : [] });
+          return;
+        }
+      } catch (error) {
+        if (error instanceof GenerateTimeout) throw error;
+        failures += 1;
+        if (failures >= MAX_POLL_FAILURES) throw error;
+      }
+      await sleep(POLL_MS);
+    }
+  };
+
+  const fail = (error: unknown) => {
+    if (error instanceof GenerateTimeout) {
+      set({ generateFailed: true, generateIssues: [], generateTimedOut: true });
+    } else {
+      set({ generateFailed: true, generateIssues: error instanceof ApiError ? error.issues : [] });
+    }
+  };
+
   /** Alanın hâlâ aynı dosyayı taşıdığından emin olarak günceller (eski kontrol cevabı yenisini ezmesin). */
   const patchIfCurrent = (slot: MediaSlot, original: File, patch: Partial<SlotEntry>) => {
     const entry = get().slots[slot];
@@ -154,6 +193,7 @@ export const useUploadStore = create<UploadState>()((set, get) => {
     generateFailed: false,
     generateIssues: [],
     generateTimedOut: false,
+    waitingJobId: null,
     bulkChecking: false,
     bulkLeftovers: [],
 
@@ -218,19 +258,25 @@ export const useUploadStore = create<UploadState>()((set, get) => {
       await Promise.all(moved.map((s) => validate(s, get().slots[s]!)));
     },
 
-    generate: async (force = false) => {
+    generate: async () => {
       const { slots, generating } = get();
       if (generating) return;
       if (missingRequired(slots).length > 0) {
         set({ generateFailed: true, generateIssues: [missingPhotoIssue()], generateTimedOut: false });
         return;
       }
-      if (!force && hasBlockingErrors(slots)) return;
+      if (hasUnreadableFile(slots)) return;
 
       const startedAt = Date.now();
-      set({ generating: true, startedAt, generateFailed: false, generateIssues: [], generateTimedOut: false });
-      const session = useSessionStore.getState;
       const deadline = startedAt + MAX_GENERATE_MS;
+      set({
+        generating: true,
+        startedAt,
+        generateFailed: false,
+        generateIssues: [],
+        generateTimedOut: false,
+        waitingJobId: null,
+      });
       try {
         const photos: Partial<Record<PhotoSlot, File>> = {};
         for (const slot of PHOTO_SLOTS) {
@@ -241,32 +287,25 @@ export const useUploadStore = create<UploadState>()((set, get) => {
           api.reconstruct({ photos, video: slots.video?.file ?? null }),
           deadline,
         );
-        session().startJob(job_id, startedAt);
-
-        let failures = 0;
-        while (session().jobId === job_id) {
-          try {
-            const job = await beforeDeadline(api.getJob(job_id), deadline);
-            failures = 0;
-            session().updateJob(job);
-            if (job.status === 'done') break;
-            if (job.status === 'error') {
-              set({ generateFailed: true, generateIssues: job.error ? [job.error] : [] });
-              break;
-            }
-          } catch (error) {
-            if (error instanceof GenerateTimeout) throw error;
-            failures += 1;
-            if (failures >= MAX_POLL_FAILURES) throw error;
-          }
-          await sleep(POLL_MS);
-        }
+        useSessionStore.getState().startJob(job_id, startedAt);
+        set({ waitingJobId: job_id });
+        await pollJob(job_id, deadline);
       } catch (error) {
-        if (error instanceof GenerateTimeout) {
-          set({ generateFailed: true, generateIssues: [], generateTimedOut: true });
-        } else {
-          set({ generateFailed: true, generateIssues: error instanceof ApiError ? error.issues : [] });
-        }
+        fail(error);
+      } finally {
+        set({ generating: false });
+      }
+    },
+
+    keepWaiting: async () => {
+      const { generating, generateTimedOut, waitingJobId } = get();
+      // Yalnız bu ekranın başlattığı ve hâlâ oturumdaki iş: eski ya da başka bir iş yoklanmaz.
+      if (generating || !generateTimedOut || !waitingJobId || useSessionStore.getState().jobId !== waitingJobId) return;
+      set({ generating: true, generateFailed: false, generateIssues: [], generateTimedOut: false });
+      try {
+        await pollJob(waitingJobId, Date.now() + MAX_GENERATE_MS);
+      } catch (error) {
+        fail(error);
       } finally {
         set({ generating: false });
       }
@@ -281,6 +320,7 @@ export const useUploadStore = create<UploadState>()((set, get) => {
         generateFailed: false,
         generateIssues: [],
         generateTimedOut: false,
+        waitingJobId: null,
         bulkChecking: false,
         bulkLeftovers: [],
       });

@@ -5,3 +5,8 @@ import { tr } from '../../i18n/tr';
 export function issueText(issue: Issue): string {
   return (tr.issues as Record<string, string>)[issue.code] ?? issue.message;
 }
+
+/** İş bittikten sonra dönen uyarı: geçmiş zamanlı metin (ör. "yedek yolla oluşturuldu"); yoksa issueText. */
+export function jobWarningText(issue: Issue): string {
+  return (tr.jobWarnings as Record<string, string>)[issue.code] ?? issueText(issue);
+}

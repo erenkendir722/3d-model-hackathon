@@ -59,16 +59,19 @@ export const tr = {
     ok: 'Fotoğraf uygun',
     unchecked: 'Fotoğraf şu an kontrol edilemedi; model oluşturulurken tekrar kontrol edilecek.',
     noPreview: 'Bu tarayıcı önizleme gösteremiyor; dosya yine de kullanılacak.',
-    hasErrors: 'Kırmızı uyarısı olan fotoğrafları değiştirin.',
-    forceGenerate: 'Uyarılara rağmen oluştur',
+    unreadableFile: 'Okunamayan dosyayı değiştirin ya da kaldırın.',
     uploading: 'Fotoğraflar gönderiliyor…',
     generateFailed: 'Model oluşturulamadı. Sunucu bağlantısını kontrol edip tekrar deneyin.',
     generateTimeout: (seconds: number) =>
-      `Model ${seconds} saniye içinde hazır olmadı, bekleme durduruldu. Tekrar deneyin; sorun sürerse sunucuyu kontrol edin.`,
+      `Model ${seconds} saniye içinde hazır olmadı. Sunucu hâlâ çalışıyor olabilir: beklemeye devam edebilir ya da yeniden oluşturabilirsiniz.`,
+    uploadTimeout: (seconds: number) =>
+      `Fotoğraflar ${seconds} saniye içinde gönderilemedi. Bağlantıyı kontrol edip tekrar deneyin.`,
+    keepWaiting: 'Beklemeye devam et',
   },
   issues: {
     MISSING_PHOTO: 'Zorunlu fotoğraflardan biri eksik. Ön, sağ çapraz ve sol çapraz fotoğrafları gerekli.',
     UNSUPPORTED_FILE: 'Bu dosya türü desteklenmiyor. JPG, PNG ya da HEIC fotoğraf; MP4 ya da MOV video yükleyin.',
+    PIPELINE_FAILED: 'Model üretilirken beklenmedik bir hata oluştu. Lütfen tekrar deneyin.',
     FACE_NOT_FOUND: 'Fotoğrafta yüz bulunamadı. Yüzün net göründüğü ve kadrajın ortasında olduğu bir fotoğraf yükleyin.',
     MULTIPLE_FACES: 'Fotoğrafta birden fazla yüz var. Yalnızca tek kişinin göründüğü bir fotoğraf yükleyin.',
     WRONG_POSE: 'Fotoğrafın açısı bu alana uymuyor. Örnek çizimdeki gibi çekilmiş bir fotoğraf yükleyin.',
@@ -78,8 +81,17 @@ export const tr = {
     FACE_TOO_SMALL: 'Yüz kadrajda çok küçük. Biraz daha yakından çekmeniz önerilir.',
     NOT_NEUTRAL: 'Yüz ifadesi nötr değil (gülümseme, açık ağız ya da kapalı göz). Nötr ifade daha doğru sonuç verir.',
     GLASSES: 'Gözlük algılandı. Gözlüksüz çekilmiş bir fotoğraf daha doğru sonuç verir.',
+    NOSE_OCCLUDED:
+      'Burun bölgesi kısmen kapalı görünüyor (el, maske ya da aksesuar). Burnun tamamen açık olduğu bir fotoğraf önerilir.',
     FOREHEAD_COVERED: 'Alın saç ya da şapkayla kapalı görünüyor. Alnın açık olduğu bir fotoğraf önerilir.',
   } satisfies Record<IssueCode, string>,
+  /**
+   * İş bittikten sonra `warnings` içinde dönen kodlar: geçmiş zamanlı metin (docs/api.md, uyar ama kilitleme).
+   * Burada olmayan kod için `issues` metni gösterilir.
+   */
+  jobWarnings: {
+    FACE_NOT_FOUND: 'Ön fotoğrafta yüz bulunamadı; model yedek yolla oluşturuldu. Burun ayrıntıları daha az doğru olabilir.',
+  } satisfies Partial<Record<IssueCode, string>>,
   status: {
     connecting: 'Sunucuya bağlanılıyor…',
     healthOk: (device: string) => `Sunucu hazır (${device.toUpperCase()})`,

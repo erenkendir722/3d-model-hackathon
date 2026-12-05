@@ -16,7 +16,7 @@ import { referenceView } from '../../three/cameraMotion';
 import { pivotCenter, type ShadingMode } from '../../three/headModel';
 import { useViewRequest } from '../../three/useViewRequest';
 import type { Deformer } from '../deform/deformer';
-import { issueText } from '../upload/issueText';
+import { jobWarningText } from '../upload/issueText';
 import { ToolPanel } from './ToolPanel';
 import { useJobMetadata, vertexMapOf } from './useJobMetadata';
 
@@ -135,7 +135,7 @@ export function EditorScreen() {
             <Alert color="yellow" p="xs" title={tr.editor.pipelineNotes} maw={420}>
               {warnings.map((issue) => (
                 <Text key={issue.code} size="xs">
-                  {issueText(issue)}
+                  {jobWarningText(issue)}
                 </Text>
               ))}
             </Alert>

@@ -3,7 +3,7 @@ import type { Api } from '../../api/client';
 import { ApiError } from '../../api/errors';
 import type { JobStatus } from '../../api/types';
 import { useSessionStore } from '../../state/session';
-import { hasBlockingErrors, MAX_GENERATE_MS, missingRequired, useUploadStore } from './uploadStore';
+import { hasUnreadableFile, MAX_GENERATE_MS, missingRequired, useUploadStore } from './uploadStore';
 
 // Gerçek ağ yerine hızlı sahte sunucu (gecikme yok, üretim 50 ms).
 const mocked = vi.hoisted(() => ({ api: null as unknown as Api }));
@@ -44,24 +44,47 @@ describe('yükleme durumu', () => {
     const entry = upload().slots.front!;
     expect(entry.status).toBe('warning');
     expect(entry.issues.map((i) => i.code)).toEqual(['BLURRY']);
-    expect(hasBlockingErrors(upload().slots)).toBe(false);
+    expect(hasUnreadableFile(upload().slots)).toBe(false);
   });
 
-  it('hata kodu üretimi engeller, force ile geçilebilir', async () => {
+  it('uyar ama kilitleme: fotoğraf uyarıları "Oluştur"u kilitlemez', async () => {
     await fillRequired();
     await upload().setFile('left45', photo('sol_FACE_NOT_FOUND.jpg'));
-    expect(hasBlockingErrors(upload().slots)).toBe(true);
+    await upload().setFile('front', photo('on_WRONG_POSE_MULTIPLE_FACES_NOSE_OCCLUDED.jpg'));
+    expect(upload().slots.left45!.status).toBe('warning');
+    expect(upload().slots.front!.status).toBe('warning');
+    expect(hasUnreadableFile(upload().slots)).toBe(false);
+    await upload().generate();
+    expect(useSessionStore.getState().screen).toBe('editor');
+  });
+
+  it('okunamayan dosya kilitler; dosya değişince kilit kalkar', async () => {
+    await fillRequired();
+    await upload().setFile('left45', new File([new Uint8Array([1])], 'sol.txt', { type: 'text/plain' }));
+    expect(upload().slots.left45!.status).toBe('error');
+    expect(hasUnreadableFile(upload().slots)).toBe(true);
     await upload().generate();
     expect(useSessionStore.getState().jobId).toBeNull();
-    await upload().generate(true);
+    await upload().setFile('left45', photo('sol.jpg'));
+    expect(hasUnreadableFile(upload().slots)).toBe(false);
+    await upload().generate();
     expect(useSessionStore.getState().screen).toBe('editor');
+  });
+
+  it('iş PIPELINE_FAILED ile biterse hata gösterilir, düzenleyiciye geçilmez', async () => {
+    await fillRequired();
+    await upload().setFile('front', photo('on_PIPELINE_FAILED.jpg'));
+    await upload().generate();
+    expect(upload().generateFailed).toBe(true);
+    expect(upload().generateIssues.map((i) => i.code)).toEqual(['PIPELINE_FAILED']);
+    expect(useSessionStore.getState().screen).toBe('upload');
   });
 
   it('kontrol isteği başarısız olursa fotoğraf "kontrol edilemedi" olarak kullanılabilir kalır', async () => {
     vi.spyOn(mocked.api, 'validatePhoto').mockRejectedValueOnce(new Error('ağ yok'));
     await upload().setFile('front', photo('on.jpg'));
     expect(upload().slots.front!.status).toBe('unchecked');
-    expect(hasBlockingErrors(upload().slots)).toBe(false);
+    expect(hasUnreadableFile(upload().slots)).toBe(false);
   });
 
   it('zorunlu fotoğraf eksikse MISSING_PHOTO gösterilir', async () => {
@@ -89,13 +112,13 @@ describe('yükleme durumu', () => {
   it('"Yerlerini değiştir" sonrası ters taraf uyarısı kalkar', async () => {
     await fillRequired();
     await upload().setFile('right45', photo('ters_SWAPPED_SIDES.jpg'));
-    expect(upload().slots.right45!.status).toBe('error');
-    expect(hasBlockingErrors(upload().slots)).toBe(true);
+    expect(upload().slots.right45!.status).toBe('warning');
+    expect(hasUnreadableFile(upload().slots)).toBe(false); // uyar ama kilitleme
     await upload().swapSides();
     expect(upload().slots.left45!.original.name).toBe('ters_SWAPPED_SIDES.jpg');
     expect(upload().slots.left45!.status).toBe('ok');
     expect(upload().slots.right45!.status).toBe('ok');
-    expect(hasBlockingErrors(upload().slots)).toBe(false);
+    expect(hasUnreadableFile(upload().slots)).toBe(false);
   });
 
   it('üretim: istek → yoklama → model hazır → düzenleme ekranı, süre ölçülür', async () => {
@@ -183,6 +206,74 @@ describe('yükleme durumu', () => {
     }
   });
 
+  it('"Beklemeye devam et": aynı işi yoklar, yeni iş açmaz', async () => {
+    await fillRequired();
+    vi.useFakeTimers();
+    try {
+      const reconstruct = vi.spyOn(mocked.api, 'reconstruct');
+      let ready = false;
+      vi.spyOn(mocked.api, 'getJob').mockImplementation(async (jobId) =>
+        ready ? { ...running(jobId), status: 'done', stage: 'done', progress: 1 } : running(jobId),
+      );
+      const first = upload().generate();
+      await vi.advanceTimersByTimeAsync(MAX_GENERATE_MS + 1_000);
+      await first;
+      const jobId = upload().waitingJobId;
+      expect(upload().generateTimedOut).toBe(true);
+      expect(jobId).toBe(useSessionStore.getState().jobId);
+
+      ready = true;
+      const again = upload().keepWaiting();
+      expect(upload().generating).toBe(true);
+      expect(upload().generateTimedOut).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await again;
+      expect(reconstruct).toHaveBeenCalledTimes(1);
+      expect(useSessionStore.getState().jobId).toBe(jobId);
+      expect(useSessionStore.getState().screen).toBe('editor');
+      expect(upload().generateFailed).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('"Beklemeye devam et" de 90 sn sonra yeniden durur', async () => {
+    await fillRequired();
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(mocked.api, 'getJob').mockImplementation(async (jobId) => running(jobId));
+      const first = upload().generate();
+      await vi.advanceTimersByTimeAsync(MAX_GENERATE_MS + 1_000);
+      await first;
+      const again = upload().keepWaiting();
+      await vi.advanceTimersByTimeAsync(MAX_GENERATE_MS + 1_000);
+      await again;
+      expect(upload().generateTimedOut).toBe(true);
+      expect(upload().generating).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('fotoğraflar gönderilirken süre dolarsa beklenecek iş yoktur', async () => {
+    await fillRequired();
+    vi.useFakeTimers();
+    try {
+      const getJob = vi.spyOn(mocked.api, 'getJob');
+      vi.spyOn(mocked.api, 'reconstruct').mockImplementation(() => new Promise(() => {}));
+      const first = upload().generate();
+      await vi.advanceTimersByTimeAsync(MAX_GENERATE_MS);
+      await first;
+      expect(upload().generateTimedOut).toBe(true);
+      expect(upload().waitingJobId).toBeNull();
+      await upload().keepWaiting();
+      expect(upload().generating).toBe(false);
+      expect(getJob).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('yeni üretim önceki zaman aşımı bayrağını temizler', async () => {
     useUploadStore.setState({ generateFailed: true, generateTimedOut: true });
     await fillRequired();
@@ -240,7 +331,7 @@ describe('toplu bırakma', () => {
   it('"Taşı": boş alana taşır, dolu alanla yer değiştirir ve yeniden kontrol eder', async () => {
     await upload().setFile('front', photo('a.jpg'));
     await upload().setFile('right45', photo('ters_SWAPPED_SIDES.jpg'));
-    expect(upload().slots.right45!.status).toBe('error');
+    expect(upload().slots.right45!.status).toBe('warning');
 
     await upload().moveFile('right45', 'left45');
     expect(upload().slots.right45).toBeUndefined();

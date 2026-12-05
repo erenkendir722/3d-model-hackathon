@@ -3,7 +3,7 @@ import { Alert, Button, Card, Group, Progress, Stack, Text } from '@mantine/core
 import { tr } from '../../i18n/tr';
 import { useSessionStore } from '../../state/session';
 import { issueText } from './issueText';
-import { hasBlockingErrors, isChecking, MAX_GENERATE_MS, missingRequired, useUploadStore } from './uploadStore';
+import { hasUnreadableFile, isChecking, MAX_GENERATE_MS, missingRequired, useUploadStore } from './uploadStore';
 
 /** "Oluştur"dan bu yana geçen süre (sn), 10 Hz güncellenir. */
 function useElapsedSeconds(startedAt: number | null, active: boolean): number {
@@ -23,12 +23,15 @@ export function GeneratePanel() {
   const generateFailed = useUploadStore((s) => s.generateFailed);
   const generateIssues = useUploadStore((s) => s.generateIssues);
   const generateTimedOut = useUploadStore((s) => s.generateTimedOut);
+  const waitingJobId = useUploadStore((s) => s.waitingJobId);
+  const keepWaiting = useUploadStore((s) => s.keepWaiting);
   const generate = useUploadStore((s) => s.generate);
   const job = useSessionStore((s) => s.job);
   const elapsed = useElapsedSeconds(startedAt, generating);
 
   const missing = missingRequired(slots).length > 0;
-  const blocked = hasBlockingErrors(slots);
+  // Uyar ama kilitleme: fotoğraf uyarıları kilitlemez; yalnız eksik ya da okunamayan dosya.
+  const blocked = hasUnreadableFile(slots);
   const checking = isChecking(slots);
   const stageLabel = job && job.status === 'running' ? tr.status.stages[job.stage] : tr.upload.uploading;
 
@@ -59,20 +62,22 @@ export function GeneratePanel() {
           </Text>
         )}
         {!generating && !missing && blocked && (
-          <Group gap="sm">
-            <Text size="sm" c="red.7">
-              {tr.upload.hasErrors}
-            </Text>
-            <Button size="xs" variant="subtle" color="gray" onClick={() => void generate(true)}>
-              {tr.upload.forceGenerate}
-            </Button>
-          </Group>
+          <Text size="sm" c="red.7">
+            {tr.upload.unreadableFile}
+          </Text>
         )}
 
         {generateFailed && (
           <Alert color="red">
-            {generateTimedOut ? (
-              <Text size="sm">{tr.upload.generateTimeout(MAX_GENERATE_MS / 1000)}</Text>
+            {generateTimedOut && waitingJobId ? (
+              <Stack gap="xs" align="flex-start">
+                <Text size="sm">{tr.upload.generateTimeout(MAX_GENERATE_MS / 1000)}</Text>
+                <Button size="xs" variant="light" color="red" onClick={() => void keepWaiting()}>
+                  {tr.upload.keepWaiting}
+                </Button>
+              </Stack>
+            ) : generateTimedOut ? (
+              <Text size="sm">{tr.upload.uploadTimeout(MAX_GENERATE_MS / 1000)}</Text>
             ) : generateIssues.length > 0 ? (
               generateIssues.map((issue) => (
                 <Text key={issue.code} size="sm">
