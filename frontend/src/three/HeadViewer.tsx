@@ -14,7 +14,8 @@ import {
   type OrbitPose,
   type ViewRequest,
 } from './cameraMotion';
-import { createClayMaterial, createHeadMaterial, extractHeadModel, type ShadingMode } from './headModel';
+import { createClayMaterial, createHeadMaterial, extractHeadModel, type HeadModel, type ShadingMode } from './headModel';
+import { createDeformer, type Deformer, type DeformerOptions, type ToolValueInput } from '../features/deform/deformer';
 
 // Işık: three.js fiziksel birimlerinde önden bakan beyaz yüzeyin parlaklığı ≈ (yarımküre + anahtar) / π.
 // Toplam ≈ π tutulur: doku renkleri fotoğraftaki gibi kalır, gölgelenme burnun biçimini gösterir.
@@ -123,12 +124,43 @@ function CameraRig({ target, view }: { target: Vec3; view: ViewRequest }) {
   return null;
 }
 
-function HeadMesh({ url, shading }: { url: string; shading: ShadingMode }) {
+const NO_VALUES: ToolValueInput = {};
+
+/** Motor kurulamazsa model düzenlenmemiş görünür; görüntüleyici çökmez (CLAUDE.md: akış asla çökmemeli). */
+function safeDeformer(model: HeadModel | null, options: DeformerOptions): Deformer | null {
+  if (!model) return null;
+  try {
+    return createDeformer(model.geometry, options);
+  } catch (error) {
+    console.error('Deformasyon motoru kurulamadı', error);
+    return null;
+  }
+}
+
+interface HeadMeshProps extends Pick<HeadViewerProps, 'values' | 'vertexMap' | 'pivot' | 'onDeformer'> {
+  url: string;
+  shading: ShadingMode;
+}
+
+function HeadMesh({ url, shading, values, vertexMap, pivot, onDeformer }: HeadMeshProps) {
   const gltf = useLoader(GLTFLoader, url);
   const model = useMemo(() => extractHeadModel(gltf.scene), [gltf]);
   const material = useMemo(() => (model ? createHeadMaterial(model, shading) : null), [model, shading]);
+  // Motor model ya da metadata değişince bir kez kurulur (~10 ms); kaydırıcı yalnız apply'ı çağırır (<1 ms).
+  const deformer = useMemo(() => safeDeformer(model, { vertexMap, pivot }), [model, vertexMap, pivot]);
   useEffect(() => () => model?.geometry.dispose(), [model]);
   useEffect(() => () => material?.dispose(), [material]);
+  useEffect(() => {
+    try {
+      deformer?.apply(values ?? NO_VALUES);
+    } catch (error) {
+      console.error('Deformasyon uygulanamadı', error);
+    }
+  }, [deformer, values]);
+  useEffect(() => {
+    onDeformer?.(deformer);
+    return () => onDeformer?.(null);
+  }, [deformer, onDeformer]);
   if (!model || !material) throw new Error('GLB dosyasında mesh bulunamadı');
   return <mesh geometry={model.geometry} material={material} />;
 }
@@ -182,10 +214,26 @@ export interface HeadViewerProps {
   view?: ViewRequest;
   /** Yükleme hatası. Kullanıcıya gösterilecek Türkçe metin tr.ts'den gelir; error.message gösterilmez. */
   onError?: (error: unknown) => void;
+  /**
+   * Araç değerleri (F6), arayüz birimleriyle: düzenleme ekranında `useEditorStore((s) => s.values)`.
+   * Verilmezse model düzenlenmemiş görünür (karşılaştırmada "öncesi").
+   */
+  values?: ToolValueInput | null;
+  /** metadata.vertex_map. Deformasyon FLAME vertex'lerinde hesaplanır, GLB'ye bununla dağıtılır (dikiş yırtılmaz). */
+  vertexMap?: ArrayLike<number> | null;
+  /** metadata.pivot ({nasion, pronasale, subnasale}). Araç alanları bu noktalara göre kurulur; yoksa mesh'ten tahmin edilir. */
+  pivot?: Readonly<Record<string, unknown>> | null;
+  /**
+   * Motor kurulunca çağrılır (model ya da metadata değişince yeniden). `deformer.limits` bu burunda geçerli
+   * aralığı verir (ör. kemer en çok kendi yüksekliği kadar azalır). vertexMap, pivot ve bu fonksiyon sabit
+   * referans olmalı (store'dan ya da useCallback); her çizimde yeni dizi verilirse motor her seferinde yeniden kurulur.
+   */
+  onDeformer?: (deformer: Deformer | null) => void;
 }
 
 /**
- * 3D kafa görüntüleyici (F5) ve görünüm geçişleri (F10, F7). Sahip: Anıl. Birim metre; görünümler cameraPresets.ts'de.
+ * 3D kafa görüntüleyici (F5), görünüm geçişleri (F10, F7) ve burun deformasyonu (F6, features/deform). Sahip: Anıl.
+ * Birim metre; görünümler cameraPresets.ts'de.
  * Fare: sol tuş döndür, tekerlek yakınlaştır, sağ tuş kaydır. Dokunma: tek parmak döndür, iki parmak yakınlaştır/kaydır.
  */
 export function HeadViewer({
@@ -194,6 +242,10 @@ export function HeadViewer({
   target = ORIGIN,
   view = DEFAULT_VIEW,
   onError,
+  values,
+  vertexMap,
+  pivot,
+  onDeformer,
 }: HeadViewerProps) {
   const handleError = (error: unknown) => {
     // Önbellekteki başarısız sonuç silinir; aynı adres yeniden denenince baştan yüklenir.
@@ -217,7 +269,14 @@ export function HeadViewer({
       {url ? (
         <ModelErrorBoundary key={url} onError={handleError}>
           <Suspense fallback={null}>
-            <HeadMesh url={url} shading={shading} />
+            <HeadMesh
+              url={url}
+              shading={shading}
+              values={values}
+              vertexMap={vertexMap}
+              pivot={pivot}
+              onDeformer={onDeformer}
+            />
           </Suspense>
         </ModelErrorBoundary>
       ) : (
