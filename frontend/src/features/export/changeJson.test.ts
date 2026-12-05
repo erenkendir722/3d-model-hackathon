@@ -10,7 +10,7 @@ import {
   toChangeJsonMeasurements,
   type ChangeJsonInput,
 } from './changeJson';
-import { MEASUREMENT_IDS, MEASUREMENTS, type MeasurementId, type MeasurementRow } from '../measure/measurements';
+import { MEASUREMENTS, type MeasurementId, type MeasurementRow } from '../measure/measurements';
 
 /** Türkiye saatiyle an (ms): ay 1–12. */
 const trTime = (month: number, day: number, h: number, m: number, s: number) =>
@@ -247,23 +247,7 @@ describe('ölçümler (F15 → measurements)', () => {
     });
   });
 
-  it('12 ölçümün anahtarları change_json_schema.md listesiyle aynı (#26 ile kesinleşen liste)', () => {
-    const keys = Object.keys(toChangeJsonMeasurements(MEASUREMENT_IDS.map((id) => row(id, 1, 2))));
-    expect(keys).toEqual([
-      'nasofrontal_angle_deg',
-      'nasolabial_angle_deg',
-      'tip_projection_mm',
-      'goode_ratio',
-      'nose_length_mm',
-      'hump_height_mm',
-      'midline_deviation_mm',
-      'alar_width_mm',
-      'dorsum_width_mm',
-      'tip_width_mm',
-      'alar_base_width_mm',
-      'columella_length_mm',
-    ]);
-  });
+  // 12 ölçümün anahtar listesi docs/change_json_schema.md'den okunarak changeJson.contract.test.ts'te sınanır.
 
   it('ölçülemeyen satır yazılmaz; satır yoksa boş nesne (null değer yok)', () => {
     const out = toChangeJsonMeasurements([row('hump_height', null, 1.2), row('nose_length', 47.9, null)]);
