@@ -145,7 +145,8 @@ export const tr = {
     curtainHandle: 'Perde çizgisi: solda öncesi, sağda sonrası',
     curtainValue: (percent: number) => `%${Math.round(percent)}`,
     curtainHint: 'Çizgiyi fareyle ya da parmağınızla sürükleyin; ok tuşlarıyla da kaydırabilirsiniz.',
-    rotationLocked: 'İki model hep aynı açıdan görünsün diye döndürme şimdilik kapalı.',
+    rotationLocked:
+      'İki model hep aynı açıdan görünsün diye fareyle döndürme şimdilik kapalı; görünüm düğmeleri ikisini birlikte çevirir.',
   },
   measure: {
     /** Ölçüm adları (F15). Kimlikler ve sıra: features/measure/measurements.ts → MEASUREMENT_IDS. */
@@ -184,7 +185,7 @@ export const tr = {
     files: 'Dosyalar',
     download: 'İndir',
     changeCount: (count: number) => (count === 0 ? 'Henüz değişiklik yok' : `${count} araç değişti`),
-    editedPending: 'Deformasyon motoru gelince açılacak.',
+    editedPending: 'Hazırlanıyor; yakında açılacak.',
     noServerFile: 'Deneme modunda sunucu dosyası yok.',
     downloadFailed: 'Dosya indirilemedi. Sunucu bağlantısını kontrol edip tekrar deneyin.',
     openDirect: 'Dosyayı yeni sekmede aç',

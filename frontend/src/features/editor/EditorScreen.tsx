@@ -9,9 +9,9 @@ import { api } from '../../api/client';
 import type { ToolId } from '../../config/tools';
 import { tr } from '../../i18n/tr';
 import { generationSeconds, useSessionStore } from '../../state/session';
+import { ViewButtons } from '../../components/ViewButtons';
 import { useEditorStore } from '../../state/store';
 import { HeadViewer } from '../../three/HeadViewer';
-import { VIEW_IDS } from '../../three/cameraPresets';
 import { referenceView } from '../../three/cameraMotion';
 import { pivotCenter, type ShadingMode } from '../../three/headModel';
 import { useViewRequest } from '../../three/useViewRequest';
@@ -109,14 +109,7 @@ export function EditorScreen() {
               { value: 'clay', label: tr.editor.clayMode },
             ]}
           />
-          {/* F10: 6 standart görünüm tek tıkla; kullanıcı döndürdükten sonra aynı düğme yeniden o görünüme döndürür. */}
-          <Button.Group orientation="vertical" aria-label={tr.editor.views}>
-            {VIEW_IDS.map((id) => (
-              <Button key={id} size="compact-xs" variant={view.id === id ? 'filled' : 'default'} onClick={() => goToView(id)}>
-                {tr.viewer.views[id]}
-              </Button>
-            ))}
-          </Button.Group>
+          <ViewButtons active={view.id} onSelect={goToView} orientation="vertical" />
         </Stack>
 
         {loadFailed && (

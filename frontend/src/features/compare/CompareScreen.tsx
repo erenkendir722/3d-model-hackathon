@@ -1,16 +1,21 @@
-// Karşılaştırma ekranı (F8 yan yana, F9 perde). Sahip: Arda. Görüntüleyici (HeadViewer) Anıl'ın.
+// Karşılaştırma ekranı (F8 yan yana, F9 perde, F10 ortak görünüm, F16 fark haritası). Sahip: Arda.
+// Görüntüleyici (HeadViewer) ve fark haritası Anıl'ın. Görünüm isteği ekranda bir kez tutulur, iki tarafa aynısı gider.
 // İki görüntüleyici iki kipte de aynı sırada kalır: kip değişince yalnız yerleşim değişir, WebGL bağlamları
 // yeniden kurulmaz ve model yeniden yüklenmez.
 import { useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
-import { Alert, Badge, Box, Button, Flex, Group, Paper, SegmentedControl, Stack, Text } from '@mantine/core';
+import { Alert, Badge, Box, Button, Flex, Group, Paper, SegmentedControl, Stack, Switch, Text } from '@mantine/core';
 import { api } from '../../api/client';
+import { ViewButtons } from '../../components/ViewButtons';
 import { tr } from '../../i18n/tr';
 import { useSessionStore } from '../../state/session';
 import { useEditorStore, type ToolValues } from '../../state/store';
 import { HeadViewer } from '../../three/HeadViewer';
 import type { Vec3 } from '../../three/cameraPresets';
+import type { ViewRequest } from '../../three/cameraMotion';
 import { pivotCenter, type ShadingMode } from '../../three/headModel';
+import { useViewRequest } from '../../three/useViewRequest';
 import { useJobMetadata, vertexMapOf } from '../editor/useJobMetadata';
+import { HeatmapLegend } from '../heatmap/HeatmapLegend';
 import classes from './CompareScreen.module.css';
 import { CURTAIN_START, curtainClipPath, positionFromKey, positionFromPointer, type CompareMode } from './curtain';
 
@@ -39,6 +44,10 @@ interface ViewerPaneProps {
   label: string | null;
   style: CSSProperties;
   onError: () => void;
+  /** Ortak görünüm isteği: iki taraf aynı açıya geçer (F10). */
+  view: ViewRequest;
+  /** Fark haritası (F16): yalnız SONRASI'nda anlamlı. */
+  heatmap?: boolean;
   /** SONRASI: onaylı araç değerleri ve motorun metadata'sı. Verilmezse model düzenlenmemiş görünür (ÖNCESİ). */
   deform?: {
     values: ToolValues;
@@ -47,21 +56,23 @@ interface ViewerPaneProps {
   };
 }
 
-function ViewerPane({ url, target, shading, label, style, onError, deform }: ViewerPaneProps) {
+function ViewerPane({ url, target, shading, label, style, onError, view, heatmap, deform }: ViewerPaneProps) {
   return (
     // Paper'ın zemini opak: perdede üstteki (SONRASI) katmanın boş yerlerinden alttaki model görünmez.
     // Konum yalnız style'dan gelir (yan yana: relative + flex, perde: absolute): Mantine'in pos prop'u style'ı ezer.
     <Paper withBorder style={{ overflow: 'hidden', minWidth: 0, minHeight: 0, ...style }}>
       {/*
         TODO(Anıl): iki görüntüleyici için kamera senkronu (ortak kamera / onCameraChange) gelince
-        rotationLocked (pointer-events: none) kaldırılır ve iki taraf birlikte döner. O zamana kadar
-        döndürme kapalı: iki taraf hep aynı açıda (ön görünüm) kalır.
+        rotationLocked (pointer-events: none) kaldırılır ve iki taraf birlikte döner. O zamana kadar fareyle
+        döndürme kapalı; görünüm düğmeleri iki tarafı birlikte çevirir (aynı view isteği).
       */}
       <Box pos="absolute" inset={0} className={classes.rotationLocked}>
         <HeadViewer
           url={url}
           shading={shading}
           target={target}
+          view={view}
+          heatmap={heatmap}
           onError={onError}
           values={deform?.values}
           vertexMap={deform?.vertexMap}
@@ -177,6 +188,8 @@ export function CompareScreen() {
   const [position, setPosition] = useState(CURTAIN_START);
   const [loadFailed, setLoadFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [heatmap, setHeatmap] = useState(false);
+  const [view, goToView] = useViewRequest();
   const stageRef = useRef<HTMLDivElement>(null);
 
   const url = jobId ? api.jobFileUrl(jobId, 'model.glb') : null;
@@ -209,16 +222,27 @@ export function CompareScreen() {
             { value: 'curtain', label: tr.compare.curtain },
           ]}
         />
-        <SegmentedControl
-          size="xs"
-          aria-label={tr.editor.shading}
-          value={shading}
-          onChange={(value) => setShading(value === 'clay' ? 'clay' : 'texture')}
-          data={[
-            { value: 'texture', label: tr.editor.textureMode },
-            { value: 'clay', label: tr.editor.clayMode },
-          ]}
-        />
+        <ViewButtons active={view.id} onSelect={goToView} />
+        <Group gap="md" wrap="nowrap">
+          <Switch
+            size="sm"
+            label={tr.compare.heatmap}
+            checked={heatmap}
+            onChange={(event) => setHeatmap(event.currentTarget.checked)}
+          />
+          {/* Fark haritası açıkken renkler doku/kil yerine geçer: mod seçimi o sırada anlamsız. */}
+          <SegmentedControl
+            size="xs"
+            aria-label={tr.editor.shading}
+            value={shading}
+            disabled={heatmap}
+            onChange={(value) => setShading(value === 'clay' ? 'clay' : 'texture')}
+            data={[
+              { value: 'texture', label: tr.editor.textureMode },
+              { value: 'clay', label: tr.editor.clayMode },
+            ]}
+          />
+        </Group>
       </Group>
 
       <Flex
@@ -235,6 +259,7 @@ export function CompareScreen() {
           shading={shading}
           label={curtain ? null : tr.common.before}
           style={curtain ? layer : sideBySide}
+          view={view}
           onError={() => setLoadFailed(true)}
         />
         <ViewerPane
@@ -244,11 +269,19 @@ export function CompareScreen() {
           shading={shading}
           label={curtain ? null : tr.common.after}
           style={curtain ? { ...layer, clipPath: curtainClipPath(position) } : sideBySide}
+          view={view}
+          heatmap={heatmap}
           onError={() => setLoadFailed(true)}
         />
         {curtain && <SideLabel side="left">{tr.common.before}</SideLabel>}
         {curtain && <SideLabel side="right">{tr.common.after}</SideLabel>}
         {curtain && <CurtainHandle position={position} onChange={setPosition} stageRef={stageRef} />}
+        {/* SONRASI iki kipte de sağda: lejant onun köşesinde. */}
+        {heatmap && (
+          <Box pos="absolute" bottom={LABEL_OFFSET} right={LABEL_OFFSET} style={{ zIndex: 3, pointerEvents: 'none' }}>
+            <HeatmapLegend />
+          </Box>
+        )}
 
         {loadFailed && (
           <Alert color="red" pos="absolute" top="40%" left="50%" style={{ transform: 'translate(-50%, -50%)', zIndex: 4 }}>
