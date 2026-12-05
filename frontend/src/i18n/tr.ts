@@ -151,6 +151,10 @@ export const tr = {
     curtain: 'Perde',
     measurements: 'Ölçümler',
     heatmap: 'Fark haritası (mm)',
+    /** Fark haritası lejantı (features/heatmap/HeatmapLegend): çubuğun iki ucu ve en büyük sapma. */
+    heatmapInward: 'İçe',
+    heatmapOutward: 'Dışa',
+    heatmapMax: (mm: number) => `En büyük: ${mm.toFixed(1).replace('.', ',')} mm`,
     overlay: 'Fotoğrafla bindir',
     overlayOpacity: 'Fotoğraf saydamlığı',
     mode: 'Karşılaştırma biçimi',
