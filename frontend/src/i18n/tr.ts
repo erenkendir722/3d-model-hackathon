@@ -2,6 +2,7 @@
 // Bileşenlere metin gömme; buraya ekle. Backend Issue.message yalnız yedek olarak gösterilir.
 
 import type { IssueCode, JobStage, PhotoSlot } from '../api/types';
+import type { ViewId } from '../three/cameraPresets';
 
 export const tr = {
   app: {
@@ -76,6 +77,21 @@ export const tr = {
     redo: 'İleri al',
     textureMode: 'Doku',
     clayMode: 'Kil',
+  },
+  viewer: {
+    /** 6 standart görünüm (F10). Kimlikler: three/cameraPresets.ts → VIEW_IDS. */
+    views: {
+      front: 'Ön',
+      right45: 'Sağ çapraz',
+      right90: 'Sağ profil',
+      left45: 'Sol çapraz',
+      left90: 'Sol profil',
+      bottom: 'Alt',
+    } satisfies Record<ViewId, string>,
+    /** HeadViewer onError: GLB yüklenemedi. */
+    loadFailed: 'Model yüklenemedi. Bağlantıyı kontrol edip tekrar deneyin.',
+    controlsHint:
+      'Fare: sürükleyerek döndürün, tekerlekle yakınlaştırın, sağ tuşla kaydırın. Dokunmatik: tek parmakla döndürün, iki parmakla yakınlaştırın.',
   },
   compare: {
     sideBySide: 'Yan yana',
