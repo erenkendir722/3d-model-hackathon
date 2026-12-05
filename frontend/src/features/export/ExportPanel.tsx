@@ -199,13 +199,13 @@ export function ExportPanel({ onDeleted, onConfirmChange }: ExportPanelProps) {
   if (!jobId) return null;
 
   const validSubject = isValidSubject(subject);
-  // Pafta kareleri sunucudaki modelden çizilir: sahte sunucuda kapalı.
-  const paftaAvailable = api.jobFileUrl(jobId, 'model.glb') !== null;
+  // Düzenlenmiş GLB ve pafta sunucudaki modelden üretilir: sahte sunucuda kapalı.
+  const modelOnServer = api.jobFileUrl(jobId, 'model.glb') !== null;
   const paftaRow = (format: PaftaFormat): FileRowProps => ({
     label: format === 'png' ? tr.export.paftaPng : tr.export.paftaPdf,
     fileName: exportFileName(subject, format === 'png' ? 'paftaPng' : 'paftaPdf'),
-    note: paftaAvailable ? tr.export.paftaNote : tr.export.noServerFile,
-    disabled: !paftaAvailable || !validSubject,
+    note: modelOnServer ? tr.export.paftaNote : tr.export.noServerFile,
+    disabled: !modelOnServer || !validSubject,
     data: () => paftaBlob(jobId, format),
     mimeType: PAFTA_MIME[format],
     onError: (error) => {
@@ -217,7 +217,6 @@ export function ExportPanel({ onDeleted, onConfirmChange }: ExportPanelProps) {
   const changeCount = toolChanges(committed).length;
   // Düzenlenmiş GLB tarayıcıda üretilir: "yeni sekmede aç" orijinali açacağı için o bağlantı gösterilmez.
   const failedUrl = failedFile && failedFile !== 'editedGlb' ? api.jobFileUrl(jobId, failedFile) : null;
-  const modelOnServer = api.jobFileUrl(jobId, 'model.glb') !== null;
 
   /** Sunucudaki dosya: adres yoksa (sahte sunucu) düğme kapalı. */
   const serverFile = (file: JobFile): Pick<FileRowProps, 'note' | 'disabled' | 'data' | 'onError' | 'onDownload'> => {
