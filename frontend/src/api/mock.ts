@@ -139,5 +139,10 @@ export function createMockApi({ latencyMs = 250, durationS = 8, now = Date.now }
 
     // Sahte modda dosya yok: görüntüleyici yer tutucu kafayı gösterir, indirme düğmeleri kapalı kalır.
     jobFileUrl: () => null,
+
+    async fetchJobFile(jobId, file) {
+      await wait();
+      throw new ApiError(404, `/api/jobs/${jobId}/${file}`);
+    },
   };
 }

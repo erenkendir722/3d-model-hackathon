@@ -17,6 +17,10 @@ interface SessionState {
   finishedAt: number | null;
   /** metadata.json: dönme merkezi (pivot), video kare sayısı… Model hazır olunca yüklenir. */
   metadata: JobMetadata | null;
+  /** Kişi kodu (örn. "kisi1"): dışa aktarılan dosyaların adı. Yeni işte ve sıfırlamada korunur. */
+  subject: string;
+  /** Kısa süre görünen bilgi mesajı (örn. "Verilerimi sil" sonrası). */
+  notice: string | null;
   /** Ekran değiştir. Model hazır değilken düzenleme/karşılaştırmaya geçilmez. */
   goTo: (screen: Screen) => void;
   /** Yeni iş başladı: önceki model ve araç değerleri temizlenir. */
@@ -27,7 +31,12 @@ interface SessionState {
   setMetadata: (jobId: string, metadata: JobMetadata) => void;
   /** Başa dön (yeni kişi ya da "Verilerimi sil" sonrası). */
   clearSession: () => void;
+  setSubject: (subject: string) => void;
+  showNotice: (message: string) => void;
+  dismissNotice: () => void;
 }
+
+export const DEFAULT_SUBJECT = 'kisi1';
 
 /** Yüklemeden modele geçen süre (sn); model hazır değilse null. */
 export const generationSeconds = (state: Pick<SessionState, 'startedAt' | 'finishedAt'>): number | null =>
@@ -45,6 +54,8 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
   startedAt: null,
   finishedAt: null,
   metadata: null,
+  subject: DEFAULT_SUBJECT,
+  notice: null,
 
   goTo: (screen) => {
     if (screen !== 'upload' && !isModelReady(get())) return;
@@ -53,7 +64,7 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
 
   startJob: (jobId, startedAt = Date.now()) => {
     resetEditor();
-    set({ jobId, job: null, screen: 'upload', startedAt, finishedAt: null, metadata: null });
+    set({ jobId, job: null, screen: 'upload', startedAt, finishedAt: null, metadata: null, notice: null });
   },
 
   updateJob: (job) => {
@@ -69,6 +80,10 @@ export const useSessionStore = create<SessionState>()((set, get) => ({
 
   clearSession: () => {
     resetEditor();
-    set({ screen: 'upload', jobId: null, job: null, startedAt: null, finishedAt: null, metadata: null });
+    set({ screen: 'upload', jobId: null, job: null, startedAt: null, finishedAt: null, metadata: null, notice: null });
   },
+
+  setSubject: (subject) => set({ subject }),
+  showNotice: (message) => set({ notice: message }),
+  dismissNotice: () => set({ notice: null }),
 }));

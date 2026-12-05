@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { canRedo, canUndo, isPristine, useEditorStore, zeroValues } from './store';
 
 const store = () => useEditorStore.getState();
@@ -6,6 +6,8 @@ const store = () => useEditorStore.getState();
 beforeEach(() => {
   useEditorStore.setState(useEditorStore.getInitialState(), true);
 });
+
+afterEach(() => vi.useRealTimers());
 
 describe('düzenleyici durumu', () => {
   it('commit → geri al → ileri al', () => {
@@ -61,5 +63,55 @@ describe('düzenleyici durumu', () => {
     store().reset();
     expect(isPristine(store())).toBe(true);
     expect(canUndo(store())).toBe(true); // sıfırlama da geri alınabilir
+  });
+});
+
+describe('değişiklik kaydı (history)', () => {
+  it('commit, geri al ve ileri al zaman damgasıyla kaydedilir', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    store().setValue('dorsal_hump', -2);
+    store().commit();
+    vi.setSystemTime(2_000);
+    store().undo();
+    vi.setSystemTime(3_000);
+    store().redo();
+    expect(store().changeLog).toEqual([
+      { t: 1_000, tool: 'dorsal_hump', from: 0, to: -2 },
+      { t: 2_000, tool: 'dorsal_hump', from: -2, to: 0 },
+      { t: 3_000, tool: 'dorsal_hump', from: 0, to: -2 },
+    ]);
+  });
+
+  it('onaylanmamış sürükleme, boş commit ve boş ileri al kayda girmez', () => {
+    store().setValue('radix', 1);
+    store().undo(); // geçmiş yok: yalnız sürükleme geri alınır
+    store().commit();
+    store().redo();
+    expect(store().values.radix).toBe(0);
+    expect(store().changeLog).toEqual([]);
+  });
+
+  it('sıfırlama tek kayıttır; zaten sıfırsa kayıt yazılmaz', () => {
+    store().setValue('tip_width', -1.5);
+    store().setValue('deviation', 40);
+    store().commit();
+    store().reset();
+    store().reset();
+    const log = store().changeLog;
+    expect(log.map((e) => e.tool)).toEqual(['tip_width', 'deviation', 'reset']);
+    expect(log[2]).toMatchObject({ tool: 'reset', from: { tip_width: -1.5, deviation: 40 }, to: { tip_width: 0, deviation: 0 } });
+  });
+
+  it('sıfırlamayı geri almak değişen her araç için ayrı kayıt yazar', () => {
+    store().setValue('tip_width', -1.5);
+    store().setValue('deviation', 40);
+    store().commit();
+    store().reset();
+    store().undo();
+    expect(store().changeLog.slice(-2)).toMatchObject([
+      { tool: 'tip_width', from: 0, to: -1.5 },
+      { tool: 'deviation', from: 0, to: 40 },
+    ]);
   });
 });
