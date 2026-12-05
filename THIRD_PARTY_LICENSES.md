@@ -29,7 +29,7 @@ Notlar:
 | Uvicorn, Starlette, python-multipart | BSD-3-Clause / Apache-2.0 | ✔ |
 | PyTorch | BSD-3-Clause | ✔ |
 | NumPy, SciPy | BSD-3-Clause | ✔ |
-| OpenCV (opencv-contrib-python) | Apache-2.0 | ✔ |
+| OpenCV (opencv-contrib-python; video okuma dahil) | Apache-2.0 (paketlenmiş FFmpeg: LGPL-2.1) | ✔ |
 | MediaPipe (Python paketi) | Apache-2.0 | ✔ |
 | Open3D | MIT | ✔ |
 | trimesh | MIT | ✔ |
@@ -37,7 +37,6 @@ Notlar:
 | onnxruntime | MIT | ✔ |
 | Pillow | MIT-CMU (HPND) | ✔ |
 | pi-heif | BSD-3-Clause (paketlenmiş libheif / libde265: LGPL-3.0) | ✔ |
-| PyAV | BSD-3-Clause (paketlenmiş FFmpeg: derleme seçeneklerine göre LGPL/GPL, **kontrol edilecek**) | ⚠ |
 | Ultralytics (yalnız `ml` ekstrası) | AGPL-3.0 | ✖ |
 
 **Frontend (npm):**

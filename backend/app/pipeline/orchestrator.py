@@ -3,8 +3,13 @@
 Kural: Kişi 1'in modeli MUTLAKA çıkar. Her aşama kendi try/except'iyle yedeğe düşer; en kötü durumda
 ön fotoğraf dokulu yer tutucu kafa yazılır. Gri mesh asla çıkmaz.
 
-Durum (iskelet): landmarks / fitting / nose_refine Ayhan'ın modülleri gelince _run_* içinde bağlanacak.
+Durum: landmarks / fitting / nose_refine Ayhan'ın modülleri gelince _run_* içinde bağlanacak.
 O zamana kadar akış yer tutucu kafayla uçtan uca çalışır (Arda ve Anıl gerçek API'ye karşı geliştirir).
+
+Oturtmanın dolduracağı alanlar: ctx.vertices (5023, 3) metre, ctx.faces, ctx.topology = "FLAME2023",
+ctx.cameras = [{view, K, R, t, width, height}] (OpenCV). Görünüm adı fotoğraf alanı (front, right45, …)
+ya da video karesi için "video_<i>" (i = ctx.video_frames sırası). Doku tüm kameraları kullanır;
+metadata.cameras yalnız fotoğraf alanlarını taşır (bindirme görünümü).
 """
 
 import io
@@ -23,7 +28,7 @@ from app.core.errors import issue
 from app.core.jobs import JobStore
 from app.core.timing import StageTimer
 from app.pipeline import export
-from app.pipeline.io import LoadedImage, UnsupportedFileError, load_image
+from app.pipeline.io import LoadedImage, UnsupportedFileError, VideoFrame, extract_video_frames, load_image
 from app.pipeline.texture import bake_texture
 from app.pipeline.texture.projection import Camera, project
 from app.pipeline.texture.uv_raster import UVAtlas, build_atlas
@@ -63,7 +68,7 @@ class Context:
 
     inputs: JobInputs
     images: dict[str, LoadedImage] = field(default_factory=dict)
-    video_frames: list[np.ndarray] = field(default_factory=list)
+    video_frames: list[VideoFrame] = field(default_factory=list)  # kamera görünüm adı: video_<i>
     observations: dict[str, Any] = field(default_factory=dict)  # Ayhan: alan → landmarks.detect çıktısı
     fit: Any = None  # Ayhan'ın oturtma çıktısı (ham)
     # Kaynak topolojideki geometri: oturtma varsa FLAME (5023 vertex), yoksa yer tutucu elipsoit.
@@ -89,7 +94,12 @@ def _stage_io(ctx: Context) -> None:
             if slot in REQUIRED_SLOTS:
                 raise JobFailed(issue("UNSUPPORTED_FILE")) from None
             log.warning("isteğe bağlı fotoğraf okunamadı, atlanıyor: %s", slot)
-    # TODO(Eren): ctx.video_frames = io.extract_video_frames(ctx.inputs.video) (+5 video bonusu)
+    if ctx.inputs.video is not None:  # +5 video bonusu; başarısızsa akış videosuz sürer
+        try:
+            ctx.video_frames = extract_video_frames(ctx.inputs.video)
+            log.info("video: %d kare seçildi", len(ctx.video_frames))
+        except Exception:
+            log.exception("video okunamadı, videosuz devam ediliyor")
 
 
 def _run_landmarks(ctx: Context) -> None:
@@ -117,7 +127,9 @@ def _stage_texture(ctx: Context) -> None:
 def _bake(ctx: Context) -> None:
     assert ctx.vertices is not None and ctx.faces is not None
     atlas = ctx.atlas if ctx.atlas is not None else _placeholder_atlas()
-    views = [(Camera.from_dict(c), ctx.images[c["view"]].rgb) for c in ctx.cameras if c["view"] in ctx.images]
+    views = [
+        (Camera.from_dict(c), img) for c in ctx.cameras if (img := _view_image(ctx, c["view"])) is not None
+    ]
     result = bake_texture(ctx.vertices, ctx.faces, atlas, views, get_settings().texture_size)
     normals = export.vertex_normals(ctx.vertices, ctx.faces)  # kaynak topolojide → dikişte gölge kırığı yok
     ctx.mesh = export.MeshData(
@@ -128,6 +140,16 @@ def _bake(ctx: Context) -> None:
         normals=normals[atlas.vmapping],
     )
     ctx.texture_jpeg = result.jpeg
+
+
+def _view_image(ctx: Context, view: str) -> np.ndarray | None:
+    """Kamera görünüm adını görüntüye çevirir: fotoğraf alanı (front, right45, …) ya da video_<i>."""
+    if view in ctx.images:
+        return ctx.images[view].rgb
+    suffix = view.removeprefix("video_")
+    if view.startswith("video_") and suffix.isdigit() and int(suffix) < len(ctx.video_frames):
+        return ctx.video_frames[int(suffix)].rgb
+    return None
 
 
 def _front_projection_texture(ctx: Context) -> None:
@@ -260,11 +282,12 @@ def _metadata(ctx: Context, timings: dict[str, float]) -> dict[str, Any]:
         "topology": ctx.topology,
         "flame_vertex_count": int(ctx.mesh.vertex_map.max()) + 1,
         "vertex_map": ctx.mesh.vertex_map.astype(int).tolist(),
-        "cameras": ctx.cameras,
+        "cameras": [c for c in ctx.cameras if c["view"] in REQUIRED_SLOTS + OPTIONAL_SLOTS],
         "pivot": ctx.pivot,
         "inputs_used": {
             **{slot: slot in ctx.images for slot in REQUIRED_SLOTS + OPTIONAL_SLOTS},
-            "video_frames": len(ctx.video_frames),
+            # kamerası olan (oturtmaya ve dokuya giren) video kareleri; arayüzdeki "Video: N kare" rozeti
+            "video_frames": sum(c["view"].startswith("video_") for c in ctx.cameras),
         },
         "timings": timings,
         "warnings": [w.model_dump() for w in ctx.warnings],
