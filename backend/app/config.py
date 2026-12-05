@@ -1,0 +1,43 @@
+"""Uygulama ayarları. Ortam değişkenleri BURUN_ önekiyle okunur (.env.example)."""
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="BURUN_", env_file=REPO_ROOT / ".env", extra="ignore")
+
+    device: str = "auto"  # auto | cuda | mps | cpu
+    data_dir: Path = REPO_ROOT / "data" / "runtime"  # yüklenen dosyalar ve iş çıktıları (gitignored)
+    assets_dir: Path = REPO_ROOT / "assets"
+    frontend_dist: Path = REPO_ROOT / "frontend" / "dist"
+    serve_frontend: bool = False  # make demo: derlenmiş frontend'i aynı porttan sun
+    enable_classifiers: bool = True  # gözlük / alın kapalı YOLO-cls sınıflandırıcıları
+    texture_size: int = 2048
+    cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+@lru_cache
+def resolve_device(preference: str = "auto") -> str:
+    """auto ise CUDA → MPS → CPU sırasıyla ilk kullanılabilir cihazı döndürür."""
+    if preference != "auto":
+        return preference
+    try:
+        import torch
+    except ImportError:  # pipeline bağımlılıkları kurulmamış
+        return "cpu"
+    if torch.cuda.is_available():
+        return "cuda"
+    mps = getattr(torch.backends, "mps", None)
+    if mps is not None and mps.is_available():
+        return "mps"
+    return "cpu"

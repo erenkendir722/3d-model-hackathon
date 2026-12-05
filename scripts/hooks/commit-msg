@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Takım kuralı: commit mesajlarında yapay zekâ asistanı imzası olmaz.
+# "Co-Authored-By: Claude ...", "Claude-Session: ..." ve "Generated with Claude Code" satırlarını otomatik siler.
+# make setup (make hooks) ile etkinleşir: core.hooksPath=scripts/hooks
+
+msg_file=$1
+[ -f "$msg_file" ] || exit 0
+
+pattern='^[[:space:]]*(Co-Authored-By:.*(Claude|anthropic\.com)|Claude-Session:|.*Generated with \[?Claude Code)'
+if grep -qiE "$pattern" "$msg_file"; then
+  tmp="${msg_file}.burun.$$"
+  grep -viE "$pattern" "$msg_file" > "$tmp" || true
+  mv "$tmp" "$msg_file"
+  echo "ℹ️  Commit mesajındaki Claude imzası kaldırıldı (takım kuralı)."
+fi
+exit 0

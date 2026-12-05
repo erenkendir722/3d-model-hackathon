@@ -1,0 +1,62 @@
+# Burun 3D: ortak komutlar.  Kullanım: make <hedef>   (liste: make help)
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+.PHONY: help setup hooks dirs setup-backend setup-pipeline setup-ml setup-frontend models
+.PHONY: dev backend frontend check test-backend test-frontend build demo sync purge
+
+help: ## Hedefleri listele
+	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
+
+setup: hooks dirs setup-backend setup-frontend ## İlk kurulum: git kancaları + klasörler + backend + frontend
+	@echo "✅ Kurulum tamam. 3D akış bağımlılıkları için: make setup-pipeline"
+
+hooks: ## Git pre-commit kancasını etkinleştir (kişisel veri koruması)
+	git config core.hooksPath scripts/hooks
+	chmod +x scripts/*.sh scripts/hooks/*
+
+dirs: ## Yerel (gitignored) veri klasörlerini oluştur
+	mkdir -p data/dev data/test data/team data/runtime submission
+
+setup-backend: ## Backend temel bağımlılıkları (uv)
+	cd backend && uv sync --inexact
+
+setup-pipeline: ## + 3D akış: torch, mediapipe, open3d, opencv...
+	cd backend && uv sync --inexact --extra pipeline
+
+setup-ml: ## + Ultralytics (sınıflandırıcı eğitimi / çıkarımı)
+	cd backend && uv sync --inexact --extra pipeline --extra ml
+
+setup-frontend: ## Frontend bağımlılıkları (package-lock.json'dan)
+	cd frontend && npm ci
+
+models: ## MediaPipe model dosyalarını indir (FLAME elle: assets/flame/README.md)
+	bash scripts/download_models.sh
+
+dev: ## Geliştirme: backend :8000 + frontend :5173 birlikte
+	$(MAKE) -j2 backend frontend
+
+backend: ## Yalnız backend (otomatik yeniden yükleme)
+	cd backend && uv run uvicorn app.main:app --reload --port 8000
+
+frontend: ## Yalnız frontend (Vite)
+	cd frontend && npm run dev
+
+check: test-backend test-frontend ## Tüm testler + tip kontrolü (PR öncesi zorunlu)
+
+test-backend: ## Backend testleri
+	cd backend && uv run pytest -q
+
+test-frontend: ## Frontend tip kontrolü + testler
+	cd frontend && npm run typecheck && npm test
+
+build: ## Frontend üretim derlemesi
+	cd frontend && npm run build
+
+demo: build ## Tek port demo: http://localhost:8000
+	cd backend && BURUN_SERVE_FRONTEND=true uv run uvicorn app.main:app --port 8000
+
+sync: ## Güvenli senkron (main: pull --rebase · dal: origin/main üzerine rebase)
+	bash scripts/git_sync.sh
+
+purge: ## Etkinlik sonu: tüm kişisel verileri sil
+	bash scripts/purge_data.sh

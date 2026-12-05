@@ -1,0 +1,36 @@
+{
+  "schema_version": "0.1",
+  "topology": "FLAME 2023 (5023 vertex)",
+  "status": "TODO: Anıl, RegionPicker ile doldurulacak (FLAME şablonu Ayhan'dan)",
+  "regions": {
+    "nose_all": [],
+    "radix": [],
+    "dorsum": [],
+    "supratip": [],
+    "tip_lobule": [],
+    "columella": [],
+    "alar_left": [],
+    "alar_right": [],
+    "alar_base_left": [],
+    "alar_base_right": [],
+    "sidewall_left": [],
+    "sidewall_right": []
+  },
+  "landmarks": {
+    "glabella": null,
+    "nasion": null,
+    "rhinion": null,
+    "supratip": null,
+    "pronasale": null,
+    "columella_point": null,
+    "subnasale": null,
+    "labrale_superius": null,
+    "alare_left": null,
+    "alare_right": null,
+    "alar_crease_left": null,
+    "alar_crease_right": null,
+    "subalare_left": null,
+    "subalare_right": null
+  },
+  "mirror_map": null
+}

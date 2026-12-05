@@ -1,0 +1,52 @@
+[project]
+name = "burun3d-backend"
+version = "0.1.0"
+description = "Fotoğraftan kişiye özgü 3D burun simülasyonu: API ve 3D akış"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "python-multipart>=0.0.9",
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "numpy>=1.26,<3",
+    "pillow>=10.3",
+]
+
+[project.optional-dependencies]
+# 3D akış (make setup-pipeline). opencv-contrib, mediapipe ile aynı dağıtım: tek cv2 kalsın diye.
+pipeline = [
+    "torch>=2.3",
+    "mediapipe>=0.10.14",
+    "opencv-contrib-python>=4.9",
+    "scipy>=1.13",
+    "trimesh>=4.4",
+    "open3d>=0.18",
+    "av>=12",
+    "pi-heif>=0.16",
+    "xatlas>=0.0.9",
+    "onnxruntime>=1.18",
+]
+# Ultralytics YOLO-cls eğitimi/çıkarımı (AGPL-3.0, README'de "ticari değil" işaretli): make setup-ml
+ml = [
+    "ultralytics>=8.3",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "httpx>=0.27",
+    "ruff>=0.5",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"

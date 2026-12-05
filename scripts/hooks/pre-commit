@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Kişisel veri ve büyük ikili dosya koruması. make setup (make hooks) ile etkinleşir: core.hooksPath=scripts/hooks
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -z "$staged" ] && exit 0
+
+blocked=$(printf '%s\n' "$staged" \
+  | grep -Ei '^(data|submission)/|\.(jpe?g|heic|heif|mov|mp4|m4v|avi|webm|glb|gltf|obj|ply|pkl|pt|pth|onnx|ckpt|tflite|task)$' \
+  || true)
+
+big=""
+while IFS= read -r file; do
+  [ -n "$file" ] || continue
+  size=$(git cat-file -s ":$file" 2>/dev/null || echo 0)
+  if [ "$size" -gt 10485760 ]; then
+    big="${big}${file} ($((size / 1048576)) MB)"$'\n'
+  fi
+done <<EOF
+$staged
+EOF
+
+if [ -n "$blocked" ] || [ -n "$big" ]; then
+  echo "❌ Commit durduruldu."
+  if [ -n "$blocked" ]; then
+    echo "Kişisel veri ya da model/medya dosyası olabilir (data/, submission/, fotoğraf, video, GLB/OBJ, ağırlık):"
+    printf '%s\n' "$blocked" | sed 's/^/   - /'
+  fi
+  if [ -n "$big" ]; then
+    echo "10 MB'tan büyük dosya:"
+    printf '%s' "$big" | sed 's/^/   - /'
+  fi
+  echo "Çıkarmak için: git restore --staged <dosya>"
+  echo "Yüz içermeyen ve lisansı uygun bir dosyaysa önce Eren'e sor; sonra: git commit --no-verify"
+  exit 1
+fi
+exit 0

@@ -1,0 +1,54 @@
+// API sözleşmesi: backend/app/api/schemas.py'nin aynası. Değişince AYNI PR'da docs/api.md ile birlikte güncelle.
+
+export type PhotoSlot = 'front' | 'right45' | 'left45' | 'right90' | 'left90';
+export type Severity = 'error' | 'warning';
+export type JobState = 'queued' | 'running' | 'done' | 'error';
+export type JobStage = 'queued' | 'io' | 'landmarks' | 'fitting' | 'nose_refine' | 'texture' | 'export' | 'done';
+
+export type IssueCode =
+  | 'MISSING_PHOTO'
+  | 'UNSUPPORTED_FILE'
+  | 'FACE_NOT_FOUND'
+  | 'MULTIPLE_FACES'
+  | 'WRONG_POSE'
+  | 'SWAPPED_SIDES'
+  | 'BLURRY'
+  | 'BAD_LIGHTING'
+  | 'FACE_TOO_SMALL'
+  | 'NOT_NEUTRAL'
+  | 'GLASSES'
+  | 'FOREHEAD_COVERED';
+
+export interface HealthResponse {
+  status: 'ok';
+  device: string; // cuda | mps | cpu
+  version: string;
+}
+
+export interface Issue {
+  code: IssueCode;
+  severity: Severity;
+  message: string;
+}
+
+export interface ValidateResponse {
+  detected_view: PhotoSlot | null;
+  yaw: number | null; // derece; + = kamera kişinin sağında
+  pitch: number | null;
+  issues: Issue[];
+}
+
+export interface ReconstructResponse {
+  job_id: string;
+}
+
+export interface JobStatus {
+  job_id: string;
+  status: JobState;
+  stage: JobStage;
+  progress: number; // 0..1
+  elapsed_s: number;
+  timings: Record<string, number>;
+  warnings: Issue[];
+  error: Issue | null;
+}

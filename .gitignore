@@ -1,0 +1,70 @@
+# ⚠ Kişisel veri: yüz fotoğrafları, videolar, üretilen modeller (PDF §10.4). ASLA commit etme.
+data/
+submission/
+
+# Lisanslı / büyük model dosyaları (README'lerde indirme adımları var)
+assets/flame/*
+!assets/flame/README.md
+assets/weights/*
+!assets/weights/README.md
+assets/mediapipe/*.task
+assets/mediapipe/*.tflite
+assets/precomputed/*
+!assets/precomputed/README.md
+ml/datasets/
+ml/runs/
+*.pt
+*.pth
+*.onnx
+*.ckpt
+*.pkl
+
+# Yarışma raporu Pro Sicht'e ait; repoya girmez
+Hackathon_3D_Burun_Yarisma_Raporu.pdf
+
+# Sunum ve rapor çıktıları (yüz içerebilir); yalnız README ve kaynak Markdown commit edilir
+docs/presentation/*
+!docs/presentation/README.md
+docs/report/*.pdf
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+
+# Node
+node_modules/
+frontend/dist/
+
+# Ortam ve yerel ayarlar
+.env
+.env.local
+.claude/settings.local.json
+
+# İşletim sistemi / editör
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+.ipynb_checkpoints/
+
+# Çıktılar ve medya (yanlışlıkla eklenmesin)
+outputs/
+*.glb
+*.gltf
+*.obj
+*.mtl
+*.ply
+*.mov
+*.MOV
+*.mp4
+*.heic
+*.HEIC
+*.jpg
+*.jpeg
+*.JPG
+*.JPEG

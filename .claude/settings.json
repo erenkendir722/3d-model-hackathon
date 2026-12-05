@@ -1,0 +1,33 @@
+{
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
+  "includeCoAuthoredBy": false,
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/git_guard.sh\" start",
+            "timeout": 20,
+            "statusMessage": "Git senkron kontrolü..."
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/git_guard.sh\" end",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
