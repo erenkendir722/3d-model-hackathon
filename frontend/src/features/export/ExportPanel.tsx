@@ -1,4 +1,5 @@
-// Dışa aktarma paneli (F12): orijinal GLB, değişiklik JSON'u, OBJ + doku ZIP ve "Verilerimi sil". Sahip: Arda.
+// Dışa aktarma paneli (F12): orijinal GLB, değişiklik JSON'u, OBJ + doku ZIP, düzenlenmiş GLB ve "Verilerimi sil".
+// Sahip: Arda.
 // Başlıktaki "Dışa aktar" düğmesi bunu bir Drawer içinde açar (app/App.tsx); yalnız model hazırken görünür.
 import { useState } from 'react';
 import { Alert, Anchor, Button, Divider, DownloadTrigger, Group, Modal, Stack, Text, TextInput } from '@mantine/core';
@@ -9,6 +10,7 @@ import { ApiError } from '../../api/errors';
 import { tr } from '../../i18n/tr';
 import { generationSeconds, useSessionStore } from '../../state/session';
 import { useEditorStore } from '../../state/store';
+import { GLB_MIME } from '../../three/editedGlb';
 import { useUploadStore } from '../upload/uploadStore';
 import {
   buildChangeJson,
@@ -18,6 +20,7 @@ import {
   toChangeJsonMeasurements,
   toolChanges,
 } from './changeJson';
+import { fetchEditedGlb } from './editedModel';
 
 type DownloadData = () => Promise<Blob | string> | Blob | string;
 
@@ -80,6 +83,18 @@ function changesJsonText(): string {
     }),
   );
 }
+
+/** İndirme anındaki onaylı değerler ve oturum metadata'sıyla düzenlenmiş GLB. */
+function editedGlbBlob(jobId: string): Promise<Blob> {
+  return fetchEditedGlb(api, {
+    jobId,
+    committed: useEditorStore.getState().committed,
+    metadata: useSessionStore.getState().metadata,
+  });
+}
+
+/** İndirilemeyen dosya: sunucudaki dosyalardan biri ya da tarayıcıda üretilen düzenlenmiş GLB. */
+type FailedDownload = JobFile | 'editedGlb';
 
 interface ExportPanelProps {
   /** Veriler silinip yükleme ekranına dönüldü: Drawer kapanır. */
@@ -177,13 +192,15 @@ export function ExportPanel({ onDeleted, onConfirmChange }: ExportPanelProps) {
   const subject = useSessionStore((s) => s.subject);
   const setSubject = useSessionStore((s) => s.setSubject);
   const committed = useEditorStore((s) => s.committed);
-  const [failedFile, setFailedFile] = useState<JobFile | null>(null);
+  const [failedFile, setFailedFile] = useState<FailedDownload | null>(null);
 
   if (!jobId) return null;
 
   const validSubject = isValidSubject(subject);
   const changeCount = toolChanges(committed).length;
-  const failedUrl = failedFile ? api.jobFileUrl(jobId, failedFile) : null;
+  // Düzenlenmiş GLB tarayıcıda üretilir: "yeni sekmede aç" orijinali açacağı için o bağlantı gösterilmez.
+  const failedUrl = failedFile && failedFile !== 'editedGlb' ? api.jobFileUrl(jobId, failedFile) : null;
+  const modelOnServer = api.jobFileUrl(jobId, 'model.glb') !== null;
 
   /** Sunucudaki dosya: adres yoksa (sahte sunucu) düğme kapalı. */
   const serverFile = (file: JobFile): Pick<FileRowProps, 'note' | 'disabled' | 'data' | 'onError' | 'onDownload'> => {
@@ -226,13 +243,20 @@ export function ExportPanel({ onDeleted, onConfirmChange }: ExportPanelProps) {
         <FileRow
           label={tr.export.editedGlb}
           fileName={exportFileName(subject, 'editedGlb')}
-          note={tr.export.editedPending}
-          disabled
+          note={modelOnServer ? (changeCount === 0 ? tr.export.editedUnchanged : undefined) : tr.export.noServerFile}
+          disabled={!modelOnServer || !validSubject}
+          data={() => editedGlbBlob(jobId)}
+          mimeType={GLB_MIME}
+          onError={(error) => {
+            console.error('Düzenlenmiş GLB üretilemedi', error);
+            setFailedFile('editedGlb');
+          }}
+          onDownload={() => setFailedFile(null)}
         />
         {failedFile && (
           <Alert color="red" p="xs">
             <Stack gap={4}>
-              <Text size="sm">{tr.export.downloadFailed}</Text>
+              <Text size="sm">{failedFile === 'editedGlb' ? tr.export.editedFailed : tr.export.downloadFailed}</Text>
               {failedUrl && (
                 <Anchor href={failedUrl} target="_blank" rel="noopener" size="sm">
                   {tr.export.openDirect}
