@@ -40,7 +40,7 @@
 ```
 
 - **Uyar ama kilitleme:** `UNSUPPORTED_FILE` dışındaki her sorun `warning` döner. Hiçbiri "Oluştur"u kilitlemez.
-- **`detected_view`:** `slot` verildiyse o alan. Boşsa tahmin edilen görünüm (toplu bırakma); açı bulunamazsa `null`.
+- **`detected_view`:** `slot` verildiyse o alan. Boşsa yaw'dan tahmin edilen görünüm (toplu bırakma): \|yaw\| ≤ 20° ön, 20–50° çapraz, ≥ 50° profil (`landmarks.classify_view`). Açı bulunamazsa `null`.
 - **`yaw`, `pitch`:** derece; yaw + = kamera kişinin sağında. Yüz bulunamadıysa `null`.
 - Kontrol modülü ya da modeli yoksa (`make models`) `issues` boş döner; yükleme sürer.
 
@@ -123,14 +123,14 @@ Kodlar `backend/app/core/errors.py` içindedir. Arayüz önce `frontend/src/i18n
 | `PIPELINE_FAILED` | error | iş `error` | Üretim beklenmedik bir hatayla durdu |
 | `FACE_NOT_FOUND` | warning | `/validate`, iş `warnings` | Yüz bulunamadı. İşte: ön fotoğrafta yüz yok, akış yedek yola geçti |
 | `MULTIPLE_FACES` | warning | `/validate` | Birden fazla yüz var; en büyüğü kullanılır |
-| `WRONG_POSE` | warning | `/validate` | Açı alana uymuyor: ön \|yaw\| ≤ 18°; çapraz 20–68° ve doğru yönde; profil \|yaw\| ≥ 62° ve doğru yönde |
+| `WRONG_POSE` | warning | `/validate` | Açı alana uymuyor: ön \|yaw\| ≤ 18°; çapraz 15–68° ve doğru yönde; profil \|yaw\| ≥ 40° ve doğru yönde |
 | `SWAPPED_SIDES` | warning | `/validate` | Sağ ve sol (çapraz ya da profil) yer değiştirmiş. Arayüz "yerlerini değiştir" önerir |
-| `BLURRY` | warning | `/validate` | Yüz kırpıntısında Laplacian varyansı düşük |
+| `BLURRY` | warning | `/validate` | Yüz kırpıntısında Laplacian varyansı 10'dan düşük |
 | `BAD_LIGHTING` | warning | `/validate` | Parlaklık düşük ya da yüzün sol ve sağ yarısı dengesiz |
-| `FACE_TOO_SMALL` | warning | `/validate` | Yüz yüksekliği görüntünün %30'undan az |
+| `FACE_TOO_SMALL` | warning | `/validate` | Yüz yüksekliği görüntünün %22'sinden ya da 150 pikselden az |
 | `NOT_NEUTRAL` | warning | `/validate` | Gülümseme, açık ağız ya da kapalı göz (blendshape) |
 | `GLASSES` | warning | `/validate` | Gözlük var (YOLO-seg; model yoksa kontrol atlanır) |
 | `NOSE_OCCLUDED` | warning | `/validate` | Burun el, maske ya da aksesuarla kısmen kapalı (YOLO-seg; yalnız ön ve çapraz; model yoksa atlanır) |
 | `FOREHEAD_COVERED` | warning | `/validate` | Alın saç ya da şapkayla kapalı (alın bölgesinde saç maskesi oranı; YOLO-seg, yoksa MediaPipe saç maskesi) |
 
-Açı eşikleri `backend/app/pipeline/quality.py` (`_check_pose`) ile aynıdır; biri değişirse öteki de güncellenir.
+Eşikler `backend/app/pipeline/quality.py` (`FRONT_MAX_YAW`, `OBLIQUE_YAW`, `PROFILE_MIN_YAW`, `BLUR_MIN_LAPLACIAN`, `MIN_FACE_HEIGHT_*`) ve `landmarks.classify_view` ile aynıdır; biri değişirse öteki de güncellenir. Değerler FEI ve takım ölçümleriyle ayarlandı (#28).
