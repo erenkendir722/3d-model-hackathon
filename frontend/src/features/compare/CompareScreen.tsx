@@ -48,15 +48,18 @@ interface ViewerPaneProps {
   view: ViewRequest;
   /** Fark haritası (F16): yalnız SONRASI'nda anlamlı. */
   heatmap?: boolean;
-  /** SONRASI: onaylı araç değerleri ve motorun metadata'sı. Verilmezse model düzenlenmemiş görünür (ÖNCESİ). */
-  deform?: {
-    values: ToolValues;
-    vertexMap: number[] | null;
-    pivot: Readonly<Record<string, unknown>> | null;
-  };
+  /**
+   * metadata.vertex_map ve metadata.pivot: İKİ tarafa da verilir. Burun noktaları ikisinde de aynı yerden
+   * kurulur; yoksa ÖNCESİ noktaları mesh'ten tahmin eder ve ölçümler panelle uyuşmayabilir.
+   */
+  vertexMap: number[] | null;
+  pivot: Readonly<Record<string, unknown>> | null;
+  /** SONRASI: onaylı araç değerleri. Verilmezse model düzenlenmemiş görünür (ÖNCESİ). */
+  values?: ToolValues;
 }
 
-function ViewerPane({ url, target, shading, label, style, onError, view, heatmap, deform }: ViewerPaneProps) {
+function ViewerPane(props: ViewerPaneProps) {
+  const { url, target, shading, label, style, onError, view, heatmap, vertexMap, pivot, values } = props;
   return (
     // Paper'ın zemini opak: perdede üstteki (SONRASI) katmanın boş yerlerinden alttaki model görünmez.
     // Konum yalnız style'dan gelir (yan yana: relative + flex, perde: absolute): Mantine'in pos prop'u style'ı ezer.
@@ -74,9 +77,9 @@ function ViewerPane({ url, target, shading, label, style, onError, view, heatmap
           view={view}
           heatmap={heatmap}
           onError={onError}
-          values={deform?.values}
-          vertexMap={deform?.vertexMap}
-          pivot={deform?.pivot}
+          values={values}
+          vertexMap={vertexMap}
+          pivot={pivot}
         />
       </Box>
       {label && <SideLabel side="left">{label}</SideLabel>}
@@ -195,12 +198,10 @@ export function CompareScreen() {
   const url = jobId ? api.jobFileUrl(jobId, 'model.glb') : null;
   // pivotCenter her çağrıda yeni dizi döndürür: metadata değişmedikçe aynı hedef kalsın (kamera sıfırlanmasın).
   const target = useMemo(() => pivotCenter(metadata?.pivot), [metadata]);
-  // SONRASI aynı modeli onaylı değerlerle düzenler (her görüntüleyici geometrinin kendi kopyasını kullanır).
-  // vertexMap ve pivot sabit referans: değişirse motor yeniden kurulur.
-  const after = useMemo(
-    () => ({ values: committed, vertexMap: vertexMapOf(metadata), pivot: metadata?.pivot ?? null }),
-    [committed, metadata],
-  );
+  // vertexMap ve pivot iki tarafa da (sabit referans: değişirse motor yeniden kurulur). SONRASI aynı modeli onaylı
+  // değerlerle düzenler; her görüntüleyici geometrinin kendi kopyasını kullanır.
+  const vertexMap = useMemo(() => vertexMapOf(metadata), [metadata]);
+  const pivot = metadata?.pivot ?? null;
   const curtain = mode === 'curtain';
   const layer: CSSProperties = { position: 'absolute', inset: 0 };
   const sideBySide: CSSProperties = { position: 'relative', flex: 1 };
@@ -260,11 +261,15 @@ export function CompareScreen() {
           label={curtain ? null : tr.common.before}
           style={curtain ? layer : sideBySide}
           view={view}
+          vertexMap={vertexMap}
+          pivot={pivot}
           onError={() => setLoadFailed(true)}
         />
         <ViewerPane
           url={url}
-          deform={after}
+          values={committed}
+          vertexMap={vertexMap}
+          pivot={pivot}
           target={target}
           shading={shading}
           label={curtain ? null : tr.common.after}
