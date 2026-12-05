@@ -3,6 +3,7 @@ import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { type Camera, type DirectionalLight, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { followsOwnTween, leadCameraLink, leaveCameraLink, syncCameraLink, type CameraLink } from './cameraLink';
 import { VIEW_DISTANCE_M, VIEW_FOV_DEG, VIEW_PRESETS, cameraPosition, type Vec3 } from './cameraPresets';
 import {
   VIEW_TWEEN_S,
@@ -80,6 +81,8 @@ interface Tween {
   from: OrbitPose;
   to: OrbitPose;
   elapsed: number;
+  /** Başladığı andaki ortak kamera dokunuş sayacı (cameraLink.ts, followsOwnTween). */
+  stamp: number;
 }
 
 function applyPose(camera: Camera, controls: OrbitLike | null, pose: OrbitPose): void {
@@ -91,16 +94,30 @@ function applyPose(camera: Camera, controls: OrbitLike | null, pose: OrbitPose):
   controls?.target.set(tx, ty, tz);
 }
 
+interface CameraRigProps {
+  target: Vec3;
+  view: ViewRequest;
+  link: CameraLink | null;
+}
+
 /**
  * Kamera yönetimi. İlk açılışta ve yeni model gelince (hedef değişir) istenen görünüme animasyonsuz yerleşir.
  * Görünüm isteği gelince (F10, F7) bulunduğu yerden küre üzerinde yumuşakça geçer; kaydırılmış hedef ve
  * yakınlaştırma da görünümün sabit değerlerine döner. Kullanıcı geçiş sırasında sürüklerse geçiş bırakılır.
+ * Ortak kamerada (cameraLink.ts) kullanıcı dokununca bu görüntüleyici sürücü olur; değilse sürücüyü izler.
  */
-function CameraRig({ target, view }: { target: Vec3; view: ViewRequest }) {
+function CameraRig({ target, view, link }: CameraRigProps) {
   const camera = useThree((state) => state.camera);
   const controls = asOrbit(useThree((state) => state.controls));
   const tween = useRef<Tween | null>(null);
   const placed = useRef<{ key: string; controls: OrbitLike | null } | null>(null);
+  // Bağdaki kimliği: görüntüleyici ömrü boyunca aynı nesne.
+  const [member] = useState(() => ({}));
+  // Geçiş başlarken bağın dokunuş sayacı okunur; bağ değişti diye görünüm yeniden başlamasın diye ref.
+  const linkRef = useRef(link);
+  useEffect(() => {
+    linkRef.current = link;
+  }, [link]);
   const [tx, ty, tz] = target;
   const { id, seq } = view;
 
@@ -116,26 +133,36 @@ function CameraRig({ target, view }: { target: Vec3; view: ViewRequest }) {
       return;
     }
     const from = poseFromPosition(camera.position.toArray(), controls?.target.toArray() ?? goal.target);
-    tween.current = { from, to: goal, elapsed: 0 };
+    tween.current = { from, to: goal, elapsed: 0, stamp: linkRef.current?.touches ?? 0 };
   }, [camera, controls, tx, ty, tz, id, seq]);
 
+  // Kullanıcı sürükler, yakınlaştırır ya da kaydırırsa: geçiş bırakılır, ortak kamerada bu görüntüleyici sürer.
   useEffect(() => {
     if (!controls) return;
-    const cancel = () => {
+    const start = () => {
       tween.current = null;
+      if (link) leadCameraLink(link, member);
     };
-    controls.addEventListener('start', cancel);
-    return () => controls.removeEventListener('start', cancel);
-  }, [controls]);
+    controls.addEventListener('start', start);
+    return () => controls.removeEventListener('start', start);
+  }, [controls, link, member]);
+
+  useEffect(() => (link ? () => leaveCameraLink(link, member) : undefined), [link, member]);
 
   // OrbitControls kendi güncellemesini önce yapar (öncelik −1); geçiş pozu onun üzerine yazılır.
+  // Ortak kamera en son: sürücü son pozunu yazar, izleyici o poza geçer. Ortak görünüm geçişinde izleyici
+  // kendi (aynı) geçişini sürdürür; geçiş sırasında kullanıcı dokunduysa geçişi bırakıp sürücüyü izler.
   useFrame((state, delta) => {
     const active = tween.current;
-    if (!active) return;
-    active.elapsed += delta;
-    const t = Math.min(1, active.elapsed / VIEW_TWEEN_S);
-    applyPose(state.camera, asOrbit(state.controls), interpolatePose(active.from, active.to, easeInOutCubic(t)));
-    if (t >= 1) tween.current = null;
+    if (active) {
+      active.elapsed += delta;
+      const t = Math.min(1, active.elapsed / VIEW_TWEEN_S);
+      applyPose(state.camera, asOrbit(state.controls), interpolatePose(active.from, active.to, easeInOutCubic(t)));
+      if (t >= 1) tween.current = null;
+    }
+    const orbit = asOrbit(state.controls);
+    if (!link || !orbit || (active && followsOwnTween(link, member, active.stamp))) return;
+    if (syncCameraLink(link, member, state.camera, orbit.target) === 'follow') tween.current = null;
   });
 
   return null;
@@ -319,6 +346,12 @@ export interface HeadViewerProps {
    * Noktalar bulunamazsa (burun yok) null. Sabit referans olmalı (useState'in set fonksiyonu ya da useCallback).
    */
   onMeasure?: (rows: MeasurementRow[] | null) => void;
+  /**
+   * Ortak kamera (F8, F9): ekranda `useCameraLink()` ile bir kez oluşturulur, iki görüntüleyiciye aynısı verilir.
+   * Kullanıcı hangisini döndürür, yakınlaştırır ya da kaydırırsa öteki aynı açıdan izler. Görünüm isteği (view)
+   * yine iki tarafa birlikte verilir. Yeniden çizime yol açmaz. Verilmezse görüntüleyici kendi başına döner.
+   */
+  cameraLink?: CameraLink | null;
 }
 
 /**
@@ -340,6 +373,7 @@ export function HeadViewer({
   heatmap = false,
   measurements = false,
   onMeasure,
+  cameraLink = null,
 }: HeadViewerProps) {
   const handleError = (error: unknown) => {
     // Önbellekteki başarısız sonuç silinir; aynı adres yeniden denenince baştan yüklenir.
@@ -399,7 +433,7 @@ export function HeadViewer({
           minDistance={MIN_DISTANCE_M}
           maxDistance={MAX_DISTANCE_M}
         />
-        <CameraRig target={target} view={view} />
+        <CameraRig target={target} view={view} link={cameraLink} />
         {figures && <MeasureProjector set={figures} layer={layer} />}
       </Canvas>
       {figures && <MeasureLayer ref={layer} set={figures} />}
