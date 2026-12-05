@@ -39,9 +39,19 @@ export interface Alae {
   dy: number;
   /** alare'nin subnasale'ye göre ilerilik (m). */
   dz: number;
+  /** Taraf başına alare vertex'i (en dış keskin duvar noktası); o tarafta duvar keskin değilse null. Ölçümler kullanır. */
+  left: number | null;
+  right: number | null;
 }
 
-function measureSide(coords: NoseCoords, normals: ArrayLike<number>, top: number, side: 1 | -1): Alae | null {
+interface Side {
+  halfWidth: number;
+  dy: number;
+  dz: number;
+  vertex: number;
+}
+
+function measureSide(coords: NoseCoords, normals: ArrayLike<number>, top: number, side: 1 | -1): Side | null {
   const { count, x, dy, dz } = coords;
   const inRegion = (i: number) => {
     const lateral = side * x[i];
@@ -51,12 +61,16 @@ function measureSide(coords: NoseCoords, normals: ArrayLike<number>, top: number
   };
   let loose = -Infinity;
   let strict = -Infinity;
+  let vertex = -1;
   for (let i = 0; i < count; i++) {
     if (!inRegion(i)) continue;
     const facing = side * normals[3 * i];
     const lateral = side * x[i];
     if (facing >= LOOSE_LATERAL_NORMAL && lateral > loose) loose = lateral;
-    if (facing >= STRICT_LATERAL_NORMAL && lateral > strict) strict = lateral;
+    if (facing >= STRICT_LATERAL_NORMAL && lateral > strict) {
+      strict = lateral;
+      vertex = i;
+    }
   }
   if (!Number.isFinite(strict) || loose - strict > MAX_WALL_SPREAD) return null;
   let sumDy = 0;
@@ -68,7 +82,7 @@ function measureSide(coords: NoseCoords, normals: ArrayLike<number>, top: number
     sumDz += dz[i];
     hits += 1;
   }
-  return { halfWidth: strict, dy: sumDy / hits, dz: sumDz / hits };
+  return { halfWidth: strict, dy: sumDy / hits, dz: sumDz / hits, vertex };
 }
 
 /**
@@ -80,12 +94,12 @@ export function measureAlae(coords: NoseCoords, normals: ArrayLike<number>, fram
   if (normals.length < 3 * coords.count) return null;
   const top = frame.anchors.pronasale[1] - frame.anchors.subnasale[1];
   if (!(top > 0)) return null;
-  const sides = [measureSide(coords, normals, top, 1), measureSide(coords, normals, top, -1)].filter(
-    (s): s is Alae => s !== null,
-  );
+  const left = measureSide(coords, normals, top, 1);
+  const right = measureSide(coords, normals, top, -1);
+  const sides = [left, right].filter((s): s is Side => s !== null);
   if (sides.length === 0) return null;
-  const mean = (key: keyof Alae) => sides.reduce((sum, s) => sum + s[key], 0) / sides.length;
+  const mean = (key: 'halfWidth' | 'dy' | 'dz') => sides.reduce((sum, s) => sum + s[key], 0) / sides.length;
   const halfWidth = mean('halfWidth');
   if (halfWidth < MIN_HALF_WIDTH || halfWidth > MAX_HALF_WIDTH) return null;
-  return { halfWidth, dy: mean('dy'), dz: mean('dz') };
+  return { halfWidth, dy: mean('dy'), dz: mean('dz'), left: left?.vertex ?? null, right: right?.vertex ?? null };
 }

@@ -20,6 +20,13 @@ const DEG = Math.PI / 180;
 const MIN_PEAK = 0.3;
 /** Kemer bundan alçaksa "kemer yok" sayılır: azaltma bir şey yapmaz. */
 const MIN_HUMP_M = 0.1 * MM;
+/**
+ * Sırt kemerinin bölgesi, sırt ekseni boyunca (0 = nasion, 1 = pronasale). Kemer azaltma burada tam etkilidir;
+ * kemer artırmanın tümseği de bunun içindedir. Ölçüm (kemer yüksekliği) aynı bölgede ölçülür (landmarks.ts): uca
+ * yakın kısım (sd ≈ 0,74-0,84) uç üstü aracınındır. FLAME'in dışbükey sırtında en yüksek nokta sd 0,8'dedir;
+ * bölge oraya uzansaydı ölçülen tepe tümseğin dışında kalır, kemer +1,5 ölçümde +1,18 görünürdü.
+ */
+export const HUMP_SD_RANGE: readonly [number, number] = [0.15, 0.7];
 
 export interface ToolField {
   /** Etkilenen kaynak (FLAME) vertex'leri. */
@@ -282,7 +289,7 @@ function humpField(
   let apex = -1;
   const down = collect(count, (i, v) => {
     if (hd[i] <= 0) return;
-    const d = band(sd[i], 0.15, 0.8, 0.12) * band(ax(i), 0, mm(6), mm(6)) * envelope(i) * hd[i];
+    const d = band(sd[i], HUMP_SD_RANGE[0], HUMP_SD_RANGE[1], 0.12) * band(ax(i), 0, mm(6), mm(6)) * envelope(i) * hd[i];
     v[0] = -d * nd[0];
     v[1] = -d * nd[1];
     v[2] = -d * nd[2];

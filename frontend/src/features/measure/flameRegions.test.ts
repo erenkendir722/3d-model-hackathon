@@ -2,6 +2,7 @@
 // Kaynak Ayhan'ın otomatik önerisi; burada yapı ve sol–sağ simetrisi sınanır (konumlar şablonda doğrulandı).
 import { describe, expect, it } from 'vitest';
 import text from '../../../../shared/flame_regions.json?raw';
+import { FLAME_LANDMARKS, FLAME_VERTEX_COUNT } from './flameLandmarks';
 
 interface FlameRegions {
   schema_version: string;
@@ -60,6 +61,11 @@ describe('shared/flame_regions.json', () => {
     }
     for (const name of MIDLINE_LANDMARKS) expect(m[data.landmarks[name]], name).toBe(data.landmarks[name]);
     for (const part of PAIRED) expect(m[data.landmarks[`${part}_left`]], part).toBe(data.landmarks[`${part}_right`]);
+  });
+
+  it('flameLandmarks.ts JSON ile aynı (uygulama indeksleri oradan okur)', () => {
+    expect(FLAME_VERTEX_COUNT).toBe(VERTEX_COUNT);
+    expect({ ...FLAME_LANDMARKS }).toEqual(data.landmarks);
   });
 
   it('pivot noktaları backend ile aynı (metadata.pivot: nasion 3560, pronasale 3564, subnasale 3507)', () => {
