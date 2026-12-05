@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useEditorStore, zeroValues } from './store';
+import { canRedo, canUndo, isPristine, useEditorStore, zeroValues } from './store';
 
 const store = () => useEditorStore.getState();
 
@@ -41,5 +41,25 @@ describe('düzenleyici durumu', () => {
     expect(store().values).toEqual(zeroValues());
     store().undo();
     expect(store().values.tip_width).toBe(-1.5);
+  });
+
+  it('düğme durumları: geri al / ileri al / sıfırla', () => {
+    expect(canUndo(store())).toBe(false);
+    expect(canRedo(store())).toBe(false);
+    expect(isPristine(store())).toBe(true);
+
+    store().setValue('tip_width', -1); // sürükleniyor, henüz onaylanmadı
+    expect(canUndo(store())).toBe(true);
+    expect(isPristine(store())).toBe(false);
+
+    store().commit();
+    store().undo();
+    expect(canRedo(store())).toBe(true);
+    expect(isPristine(store())).toBe(true);
+
+    store().redo();
+    store().reset();
+    expect(isPristine(store())).toBe(true);
+    expect(canUndo(store())).toBe(true); // sıfırlama da geri alınabilir
   });
 });

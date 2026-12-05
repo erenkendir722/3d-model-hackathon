@@ -14,6 +14,17 @@ function sameValues(a: ToolValues, b: ToolValues): boolean {
 
 const HISTORY_LIMIT = 200;
 
+type HistoryView = Pick<EditorState, 'values' | 'committed' | 'past' | 'future'>;
+
+/** Geri al düğmesi: geçmiş var ya da onaylanmamış (sürüklenen) bir değişiklik var. */
+export const canUndo = (s: HistoryView): boolean => s.past.length > 0 || !sameValues(s.values, s.committed);
+export const canRedo = (s: HistoryView): boolean => s.future.length > 0;
+/** Hiçbir araç kullanılmamış (Sıfırla düğmesi kapalı). */
+export const isPristine = (s: Pick<EditorState, 'values' | 'committed'>): boolean => {
+  const zero = zeroValues();
+  return sameValues(s.values, zero) && sameValues(s.committed, zero);
+};
+
 interface EditorState {
   /** Canlı değerler (kaydırıcı sürüklenirken). Deformasyon bunu kullanır. */
   values: ToolValues;
