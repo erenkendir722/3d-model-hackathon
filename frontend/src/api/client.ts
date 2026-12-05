@@ -26,6 +26,8 @@ export interface JobMetadata {
   pivot?: Readonly<Record<string, unknown>>;
   /** GLB vertex → FLAME vertex. Deformasyon FLAME vertex'lerinde hesaplanır, GLB'ye bununla dağıtılır (dikiş yırtılmaz). */
   vertex_map?: number[];
+  /** "FLAME2023": model FLAME ile oturtuldu. Yedek yolda ("PLACEHOLDER") ölçümler gösterilmez. */
+  topology?: string;
   inputs_used?: { video_frames?: number } & Record<string, unknown>;
   timings?: Record<string, number>;
   warnings?: Issue[];

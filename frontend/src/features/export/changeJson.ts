@@ -1,6 +1,7 @@
 // Değişiklik JSON'u (F12): `<kişi>_changes.json`, docs/change_json_schema.md ile birebir. Sahip: Arda.
-// Saf fonksiyonlar (DOM yok): vitest ile node ortamında test edilir. Ölçümler Anıl'ın ölçüm modülü gelince dolar.
+// Saf fonksiyonlar (DOM yok): vitest ile node ortamında test edilir. Ölçümler F15 satırlarından (toChangeJsonMeasurements).
 import { TOOL_IDS, TOOLS, type ToolId, type ToolUnit } from '../../config/tools';
+import type { MeasurementRow, MeasurementUnit } from '../measure/measurements';
 import type { ChangeLogEntry, ToolValues } from '../../state/store';
 import type { ViewId } from '../../three/cameraPresets';
 import { stepPrecision } from '../editor/sliderMath';
@@ -54,7 +55,7 @@ export interface ChangeJsonInput {
   generationSeconds: number | null;
   /** Dosyanın oluşturulduğu an (ms). */
   now: number;
-  /** Anıl'ın ölçüm modülü gelince verilir; şimdilik boş. */
+  /** Ölçümler: toChangeJsonMeasurements(store.measurementRows). Verilmezse boş nesne. */
   measurements?: Record<string, Measurement>;
 }
 
@@ -117,6 +118,30 @@ export function toolChanges(committed: ToolValues): ToolChange[] {
     });
   }
   return changes;
+}
+
+/** Anahtar = ölçüm kimliği + birim eki (docs/change_json_schema.md); goode_ratio eksizdir. */
+const MEASUREMENT_SUFFIX: Record<MeasurementUnit, string> = { mm: '_mm', deg: '_deg', ratio: '' };
+/** Arayüzde gösterilen basamak: mm ve derece 1, oran 2 (ör. 0.47). */
+const MEASUREMENT_DIGITS: Record<MeasurementUnit, number> = { mm: 1, deg: 1, ratio: 2 };
+
+/**
+ * Ölçüm satırları → `measurements` (MEASUREMENT_IDS sırasıyla). Ölçülemeyen satır (öncesi ya da sonrası yok)
+ * yazılmaz; null değer yoktur. Satır yoksa (model FLAME değil, burun bulunamadı) boş nesne.
+ */
+export function toChangeJsonMeasurements(rows: readonly MeasurementRow[] | null): Record<string, Measurement> {
+  const out: Record<string, Measurement> = {};
+  for (const row of rows ?? []) {
+    if (row.before === null || row.after === null) continue;
+    if (!Number.isFinite(row.before) || !Number.isFinite(row.after)) continue;
+    const digits = MEASUREMENT_DIGITS[row.unit];
+    out[`${row.id}${MEASUREMENT_SUFFIX[row.unit]}`] = {
+      before: round(row.before, digits),
+      after: round(row.after, digits),
+      unit: row.unit,
+    };
+  }
+  return out;
 }
 
 export function buildChangeJson({

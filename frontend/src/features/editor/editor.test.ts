@@ -3,7 +3,7 @@ import { ApiError } from '../../api/errors';
 import { createMockApi } from '../../api/mock';
 import { TOOL_IDS, TOOLS } from '../../config/tools';
 import { sliderRange, stepPrecision } from './sliderMath';
-import { fetchJobMetadata } from './useJobMetadata';
+import { fetchJobMetadata, isFlameModel } from './useJobMetadata';
 
 const photo = (name: string) => new File([new Uint8Array([1])], name, { type: 'image/jpeg' });
 const photos = { front: photo('a.jpg'), right45: photo('b.jpg'), left45: photo('c.jpg') };
@@ -92,5 +92,15 @@ describe('metadata yükleme', () => {
     cancelled = true;
     expect(await pending).toBeNull();
     expect(calls).toBe(1);
+  });
+});
+
+describe('ölçüm yalnız FLAME modelde (metadata.topology)', () => {
+  it('FLAME2023 ve "FLAME 2023 (…)" ölçülür; yedek yol ve eksik metadata ölçülmez', () => {
+    expect(isFlameModel({ topology: 'FLAME2023' })).toBe(true);
+    expect(isFlameModel({ topology: 'FLAME 2023 (5023 vertex)' })).toBe(true);
+    expect(isFlameModel({ topology: 'PLACEHOLDER' })).toBe(false);
+    expect(isFlameModel({})).toBe(false);
+    expect(isFlameModel(null)).toBe(false);
   });
 });

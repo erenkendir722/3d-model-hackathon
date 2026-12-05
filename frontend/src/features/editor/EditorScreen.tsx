@@ -18,7 +18,7 @@ import { useViewRequest } from '../../three/useViewRequest';
 import type { Deformer } from '../deform/deformer';
 import { issueText } from '../upload/issueText';
 import { ToolPanel } from './ToolPanel';
-import { useJobMetadata, vertexMapOf } from './useJobMetadata';
+import { isFlameModel, useJobMetadata, vertexMapOf } from './useJobMetadata';
 
 export function EditorScreen() {
   useJobMetadata();
@@ -30,6 +30,7 @@ export function EditorScreen() {
   const undo = useEditorStore((s) => s.undo);
   const redo = useEditorStore((s) => s.redo);
   const setConstraints = useEditorStore((s) => s.setConstraints);
+  const setMeasurementRows = useEditorStore((s) => s.setMeasurementRows);
 
   const [shading, setShading] = useState<ShadingMode>('texture');
   const [activeTool, setActiveTool] = useState<ToolId | null>(null);
@@ -55,6 +56,8 @@ export function EditorScreen() {
   // Motor vertexMap/pivot değişince yeniden kurulur: metadata değişmedikçe aynı referans kalsın.
   const vertexMap = useMemo(() => vertexMapOf(metadata), [metadata]);
   const pivot = metadata?.pivot ?? null;
+  // F15: ölçümler yalnız FLAME modelde; satırlar store'a, oradan değişiklik JSON'una (dışa aktarma her ekrandan açılır).
+  const measurable = isFlameModel(metadata);
   const videoFrames = metadata?.inputs_used?.video_frames ?? 0;
   const warnings = job?.warnings ?? [];
 
@@ -82,6 +85,7 @@ export function EditorScreen() {
           vertexMap={vertexMap}
           pivot={pivot}
           onDeformer={setDeformer}
+          onMeasure={measurable ? setMeasurementRows : undefined}
           onError={() => setLoadFailed(true)}
         />
 

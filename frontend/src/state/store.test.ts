@@ -169,3 +169,21 @@ describe('motor kısıtları (setConstraints)', () => {
     expect(store().ranges.dorsal_hump.min).toBe(TOOLS.dorsal_hump.min);
   });
 });
+
+describe('ölçüm satırları (değişiklik JSON\'u için)', () => {
+  const rows = [
+    { id: 'nose_length', unit: 'mm', view: 'profile', before: 47.9, after: 47.6, delta: -0.3 },
+  ] as const;
+
+  it('görüntüleyici ekrandan kalkarken gelen null son satırları silmez', () => {
+    store().setMeasurementRows(rows);
+    store().setMeasurementRows(null);
+    expect(store().measurementRows).toBe(rows);
+  });
+
+  it('yeni iş (store sıfırlanınca) satırlar temizlenir', () => {
+    store().setMeasurementRows(rows);
+    useEditorStore.setState(useEditorStore.getInitialState(), true);
+    expect(store().measurementRows).toBeNull();
+  });
+});
