@@ -13,7 +13,7 @@ Problem, çözüm ve sonuç tek paragrafta. Ölçülen süre ve donanım burada 
 1. **Girdi ve uygunluk kontrolü:** MediaPipe ve kendi eğittiğimiz sınıflandırıcılar.
 2. **Çok açılı FLAME oturtma:** kayıp fonksiyonu, ağırlıklar, iris ile ölçek, kanonik hizalama.
 3. **Burun ince ayarı:** profil silüeti ve vertex ofsetleri.
-4. **Doku:** görünürlük, ağırlıklar, renk eşitleme, çok bantlı harmanlama.
+4. **Doku:** görünürlük, ağırlıklar, renk eşitleme (L\*a\*b\*), dolgu.
 5. **Deformasyon araçları:** ağırlık ve yön alanları, birim tamlığı, simetri.
 6. **Karşılaştırma:** 6 görünüm, perde, ölçümler, fark haritası, bindirme, pafta.
 

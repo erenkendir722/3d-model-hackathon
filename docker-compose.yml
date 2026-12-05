@@ -27,6 +27,7 @@ services:
       BURUN_ENABLE_FITTING: ${BURUN_ENABLE_FITTING:-true}
       BURUN_ENABLE_NOSE_REFINE: ${BURUN_ENABLE_NOSE_REFINE:-true}
       BURUN_TEXTURE_SIZE: ${BURUN_TEXTURE_SIZE:-2048}
+      BURUN_TEXTURE_EQUALIZE: ${BURUN_TEXTURE_EQUALIZE:-false}
     volumes:
       - burun-veri:/data
       # FLAME imaja girmediyse çalışma anında bağlanabilir (ilk açılışta önbellek üretilir):
