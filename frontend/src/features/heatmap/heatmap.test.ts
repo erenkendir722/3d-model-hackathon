@@ -255,15 +255,19 @@ describe('fark haritası (sentetik yüz, kişisel veri yok)', () => {
     }
   });
 
-  it('güncelleme hızlı (<2 ms)', () => {
+  it('güncelleme hızlı (<8 ms)', () => {
     const s = setup();
     s.deformer.apply({ tip_projection: 4, dorsal_hump: -1 });
+    // Isınma: ilk turlar JIT derlemesini de sayar.
+    for (let k = 0; k < 5; k++) s.heatmap.update();
     const runs = 50;
     const start = performance.now();
     for (let k = 0; k < runs; k++) s.heatmap.update();
     const perUpdate = (performance.now() - start) / runs;
     console.log(`fark haritası güncellemesi: ${perUpdate.toFixed(3)} ms (${s.deformer.sourceOf.length} vertex)`);
-    expect(perUpdate).toBeLessThan(2);
+    // 60 fps'de yarım kare: kaydırıcı akıcılığı için anlamlı, yük altında kırılmaz (hız bütçesi kalktı, #49).
+    // Yanlışlıkla O(n²) bir şey girerse bu boyutta saniyeler sürer; gerileme yine yakalanır.
+    expect(perUpdate).toBeLessThan(8);
   });
 });
 
