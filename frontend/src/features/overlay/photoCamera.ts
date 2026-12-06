@@ -72,10 +72,11 @@ function parseCamera(value: unknown): PhotoCamera | null {
 
 /**
  * metadata.cameras'tan fotoğraf görünümlerinin kameraları. Bozuk ya da eksik kayıt atlanır (akış çökmez);
- * video kameraları ("video_<i>") alınmaz. Aynı görünümden birden çok varsa ilki.
+ * video kameraları ("video_<i>") alınmaz. Aynı görünümden birden çok varsa ilki. Herhangi bir nesne alır:
+ * JobMetadata'nın `cameras` alanını tiplemesi gerekmez (TypeScript'in "zayıf tip" denetimine takılmasın).
  */
-export function photoCamerasOf(metadata: { readonly cameras?: unknown } | null | undefined): PhotoCamera[] {
-  const list = metadata?.cameras;
+export function photoCamerasOf(metadata: object | null | undefined): PhotoCamera[] {
+  const list = metadata ? (metadata as { readonly cameras?: unknown }).cameras : undefined;
   if (!Array.isArray(list)) return [];
   const cameras: PhotoCamera[] = [];
   for (const item of list) {

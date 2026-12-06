@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../api/errors';
-import { overlayPhotoFile, peekServerPhoto, releaseServerPhotos, serverPhotoUrl } from './serverPhoto';
+import {
+  chooseOverlayPhoto,
+  overlayPhotoFile,
+  peekServerPhoto,
+  prefetchServerPhotos,
+  releaseServerPhotos,
+  serverPhotoUrl,
+} from './serverPhoto';
 
 const jpeg = () => new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xd9])], { type: 'image/jpeg' });
 
@@ -86,5 +93,41 @@ describe('bindirme fotoğrafı sunucudan', () => {
     expect(await request).toBeNull();
     expect(create).not.toHaveBeenCalled();
     expect(peekServerPhoto('is1', 'front')).toBeUndefined();
+  });
+});
+
+describe('hangi fotoğraf gösterilir (useOverlayPhotoUrl)', () => {
+  const base = { jobId: 'is1', cameraSlots: ['front', 'right45'] as const, preview: 'blob:onizleme' };
+
+  it('yalnız kamerası olan açılar çekilir', async () => {
+    const client = fakeClient();
+    await prefetchServerPhotos(client, 'is1', base.cameraSlots);
+    expect(client.calls.map(([, file]) => file)).toEqual(['photos/front.jpg', 'photos/right45.jpg']);
+  });
+
+  it('alt görünüm ve kamerası olmayan açı → null; iş yoksa önizleme', () => {
+    expect(chooseOverlayPhoto({ ...base, slot: null })).toBeNull();
+    expect(chooseOverlayPhoto({ ...base, slot: 'left90' })).toBeNull();
+    expect(chooseOverlayPhoto({ ...base, slot: 'front', jobId: null })).toBe('blob:onizleme');
+  });
+
+  it('yüklenirken null; sunucuda varsa o, yoksa önizleme', async () => {
+    let finish: (blob: Blob) => void = () => {};
+    const client = fakeClient((file) =>
+      file === 'photos/front.jpg'
+        ? new Promise<Blob>((resolve) => (finish = resolve))
+        : Promise.reject(new ApiError(404, file)),
+    );
+    let settled = 0;
+    const done = prefetchServerPhotos(client, 'is1', base.cameraSlots, () => settled++);
+    await vi.waitFor(() => expect(settled).toBe(1)); // right45 (404) bitti, front hâlâ yükleniyor: beklemeden bildirildi
+    expect(chooseOverlayPhoto({ ...base, slot: 'right45' })).toBe('blob:onizleme');
+    expect(chooseOverlayPhoto({ ...base, slot: 'front' })).toBeNull();
+    finish(jpeg());
+    await done;
+    expect(settled).toBe(2);
+    expect(chooseOverlayPhoto({ ...base, slot: 'front' })).toMatch(/^blob:/);
+    expect(chooseOverlayPhoto({ ...base, slot: 'front' })).not.toBe('blob:onizleme');
+    expect(chooseOverlayPhoto({ ...base, slot: 'right45' })).toBe('blob:onizleme');
   });
 });

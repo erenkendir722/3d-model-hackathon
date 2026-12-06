@@ -166,3 +166,16 @@ describe('metadata.cameras ayrıştırma', () => {
     expect(containFit(1200, 1600, 600, 1000)).toEqual({ scale: 0.5, x: 0, y: 100 });
   });
 });
+
+it('photoCamerasOf, cameras alanını tiplemeyen metadata nesnesini de kabul eder (JobMetadata)', () => {
+  interface MetadataLike {
+    pivot?: Readonly<Record<string, unknown>>;
+    topology?: string;
+  }
+  const raw = {
+    topology: 'FLAME2023',
+    cameras: [{ view: 'front', K: [[1450, 0, 600], [0, 1450, 800], [0, 0, 1]], R: [[1, 0, 0], [0, -1, 0], [0, 0, -1]], t: [0, 0, 0.45], width: 1200, height: 1600 }],
+  };
+  const metadata: MetadataLike = raw;
+  expect(photoCamerasOf(metadata).map((c) => c.view)).toEqual(['front']);
+});

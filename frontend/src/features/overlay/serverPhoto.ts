@@ -63,3 +63,44 @@ export function serverPhotoUrl(client: Fetcher, jobId: string, slot: PhotoSlot):
 export function peekServerPhoto(jobId: string, slot: PhotoSlot): string | null | undefined {
   return cachedJob === jobId ? resolved.get(slot) : undefined;
 }
+
+/**
+ * Kamerası olan açıların fotoğraflarını birlikte çeker (görünüm değişince bindirme beklemeden gelsin). `onEach` her açı
+ * bitince çağrılır: yavaş bir açı ötekilerin gösterilmesini bekletmez.
+ */
+export function prefetchServerPhotos(
+  client: Fetcher,
+  jobId: string,
+  slots: readonly PhotoSlot[],
+  onEach?: () => void,
+): Promise<(string | null)[]> {
+  return Promise.all(
+    slots.map((slot) =>
+      serverPhotoUrl(client, jobId, slot).then((url) => {
+        onEach?.();
+        return url;
+      }),
+    ),
+  );
+}
+
+/**
+ * Bindirmede hangi adres gösterilir (useOverlayPhotoUrl):
+ * - alt görünüm (fotoğrafı yok) ya da o açının kamerası yok → null (bindirme yok);
+ * - iş yok (geliştirme) → yükleme önizlemesi;
+ * - sunucu fotoğrafı yükleniyor → null (kısa süre); sunucuda var → o; yok → yükleme önizlemesi.
+ */
+export function chooseOverlayPhoto(input: {
+  slot: PhotoSlot | null;
+  jobId: string | null;
+  cameraSlots: readonly PhotoSlot[];
+  preview: string | null;
+}): string | null {
+  const { slot, jobId, cameraSlots, preview } = input;
+  if (!slot) return null;
+  if (!jobId) return preview;
+  if (!cameraSlots.includes(slot)) return null;
+  const server = peekServerPhoto(jobId, slot);
+  if (server === undefined) return null;
+  return server ?? preview;
+}
