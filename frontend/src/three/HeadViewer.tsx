@@ -1,7 +1,7 @@
 import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
-import { type Camera, type DirectionalLight, Vector3 } from 'three';
+import { type Camera, type DirectionalLight, PerspectiveCamera, Vector3 } from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { followsOwnTween, leadCameraLink, leaveCameraLink, syncCameraLink, type CameraLink } from './cameraLink';
 import { VIEW_DISTANCE_M, VIEW_FOV_DEG, VIEW_PRESETS, cameraPosition, type Vec3 } from './cameraPresets';
@@ -37,6 +37,13 @@ import {
   type MeasurementRow,
   type MeasurementSet,
 } from '../features/measure/measurements';
+import {
+  applyPhotoCamera,
+  photoMatchesCamera,
+  type PhotoCamera,
+  type PhotoOverlay,
+  type PhotoOverlayError,
+} from '../features/overlay/photoCamera';
 
 const MIN_DISTANCE_M = 0.2;
 const MAX_DISTANCE_M = 1.5;
@@ -158,6 +165,63 @@ function CameraRig({ target, view, link }: CameraRigProps) {
   });
 
   return null;
+}
+
+/**
+ * Fotoğraf bindirmede kamera (features/overlay/photoCamera.ts): fotoğrafın çekildiği yerde, fotoğrafın odağı ve
+ * görüntü merkeziyle; döndürme kapalıdır. OrbitControls (öncelik −1) ve R3F yeniden boyutlandırması bunun
+ * altında kalır: her karede yeniden kurulur. Bindirme kapanınca izdüşüm görüntüleyicinin fov/aspect'ine döner,
+ * konumu CameraRig yeniden kurar (istenen görünüme animasyonsuz yerleşir).
+ */
+function PhotoCameraRig({ photo }: { photo: PhotoCamera }) {
+  const camera = useThree((state) => state.camera);
+  useEffect(
+    () => () => {
+      if (camera instanceof PerspectiveCamera) camera.updateProjectionMatrix();
+    },
+    [camera],
+  );
+  useFrame(({ camera: current, size }) => {
+    if (current instanceof PerspectiveCamera) applyPhotoCamera(current, photo, size.width, size.height);
+  });
+  return null;
+}
+
+/**
+ * Bindirilen fotoğraf: görüntüleyiciyi kaplar, `object-fit: contain` ile (kamera da fotoğrafı böyle sığdırılmış
+ * sayar). Yüklenince en-boy oranı kameraya uymazsa gösterilmez (yanlış oturan bindirme yanıltır).
+ */
+function OverlayPhoto({ overlay, onError }: { overlay: PhotoOverlay; onError?: (reason: PhotoOverlayError) => void }) {
+  const [fits, setFits] = useState(false);
+  const opacity = overlay.opacity === undefined || !Number.isFinite(overlay.opacity) ? 0.5 : overlay.opacity;
+  return (
+    <img
+      src={overlay.url}
+      alt=""
+      aria-hidden
+      draggable={false}
+      data-photo-overlay={overlay.camera.view}
+      onLoad={(event) => {
+        const { naturalWidth, naturalHeight } = event.currentTarget;
+        const ok = photoMatchesCamera(overlay.camera, naturalWidth, naturalHeight);
+        setFits(ok);
+        if (!ok) onError?.('size');
+      }}
+      onError={() => {
+        setFits(false);
+        onError?.('load');
+      }}
+      style={{
+        position: 'absolute',
+        inset: 0,
+        width: '100%',
+        height: '100%',
+        objectFit: 'contain',
+        opacity: fits ? Math.min(1, Math.max(0, opacity)) : 0,
+        pointerEvents: 'none',
+      }}
+    />
+  );
 }
 
 const NO_VALUES: ToolValueInput = {};
@@ -366,6 +430,16 @@ export interface HeadViewerProps {
    * yine iki tarafa birlikte verilir. Yeniden çizime yol açmaz. Verilmezse görüntüleyici kendi başına döner.
    */
   cameraLink?: CameraLink | null;
+  /**
+   * Fotoğraf bindirme: verilince kamera fotoğrafın kamerasına kilitlenir (döndürme kapalı, ortak kameradan çıkar,
+   * `view` yok sayılır) ve fotoğraf modelin üstünde `opacity` saydamlıkla gösterilir. null ya da verilmezse normal
+   * görüntüleyici; kapatınca istenen görünüme döner. Kamera: `photoCameraFor(photoCamerasOf(metadata), view)`,
+   * fotoğraf: `useOverlayPhotoUrl(view)` (features/overlay). Yedek yolda (FLAME değil) kamera kişiye oturtulmamıştır;
+   * bindirme önerilmez.
+   */
+  photoOverlay?: PhotoOverlay | null;
+  /** Bindirme gösterilemedi: fotoğraf açılamadı ('load') ya da en-boy oranı kameraya uymuyor ('size'). */
+  onPhotoOverlayError?: (reason: PhotoOverlayError) => void;
 }
 
 /**
@@ -389,6 +463,8 @@ export function HeadViewer({
   measurements = false,
   onMeasure,
   cameraLink = null,
+  photoOverlay = null,
+  onPhotoOverlayError,
 }: HeadViewerProps) {
   const handleError = (error: unknown) => {
     // Önbellekteki başarısız sonuç silinir; aynı adres yeniden denenince baştan yüklenir.
@@ -443,16 +519,28 @@ export function HeadViewer({
         )}
         <OrbitControls
           makeDefault
+          enabled={!photoOverlay}
           enableDamping
           dampingFactor={0.12}
           minDistance={MIN_DISTANCE_M}
           maxDistance={MAX_DISTANCE_M}
         />
-        <CameraRig target={target} view={view} link={cameraLink} />
+        {photoOverlay ? (
+          <PhotoCameraRig photo={photoOverlay.camera} />
+        ) : (
+          <CameraRig target={target} view={view} link={cameraLink} />
+        )}
         {/* CameraRig'den sonra: ışık, kameranın bu karedeki son pozuna (geçiş, ortak kamera) göre yerleşir. */}
         <CameraKeyLight />
         {figures && <MeasureProjector set={figures} layer={layer} />}
       </Canvas>
+      {photoOverlay && (
+        <OverlayPhoto
+          key={`${photoOverlay.camera.view} ${photoOverlay.url}`}
+          overlay={photoOverlay}
+          onError={onPhotoOverlayError}
+        />
+      )}
       {figures && <MeasureLayer ref={layer} set={figures} />}
     </div>
   );
