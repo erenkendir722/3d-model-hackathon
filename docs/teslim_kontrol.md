@@ -27,7 +27,7 @@
   - **Karar ölçütü:** süre hedefi yok, kalite önceliklidir. Tek kesin sınır yarışmanın 10 dk kuralıdır (Kişi 1 çıkmazsa sıfır puan).
   - En kötü toplam bu sınıra rahat pay bırakmıyorsa sırayla şunlar denenir:
     1. `BURUN_TEXTURE_SIZE=1024`.
-    2. Video kare sayısını düşürmek.
+    2. `BURUN_VIDEO_MAX_FRAMES=12` (video aday kare sayısı; varsayılan 24).
     3. İterasyonları azaltmak.
   - Sonuç `--json` ile kaydedilir ve makineler karşılaştırılır.
 - [ ] **Telefon dosyaları:** dev setinde HEIC fotoğraf ve dikey çekilmiş MOV/MP4 video denendi. Model dik çıkıyor; `video karesi` sayısı 0'dan büyük.

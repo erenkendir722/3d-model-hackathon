@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     enable_nose_refine: bool = True  # profil silüetiyle burun ince ayarı (oturtma açıkken)
     texture_size: int = 2048
     texture_equalize: bool = False  # v2 renk eşitleme (L*a*b*); dev setinde gözle kontrol edilince açılır
+    # Video. Süre 10 dk sınırına yaklaşırsa önce bunlar düşürülür (docs/teslim_kontrol.md).
+    video_max_frames: int = 24  # zaman dilimi başına en net kare; her kare MediaPipe'tan geçer
+    video_deadline_s: float = 60.0  # çözme üst sınırı; 4K60 20 sn telefon videosu ≈10 sn (CPU, H.264)
     mock_stage_delay_s: float = 0.0  # arayüz geliştirme: aşama başına yapay gecikme (ilerleme çubuğu)
     cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
 

@@ -3,7 +3,7 @@
 load_image(source) -> LoadedImage
     EXIF yönünü uygular, HEIC'i (pi-heif kuruluysa) açar, uzun kenarı ~1600 px'e küçültür,
     EXIF'ten 35 mm eşdeğer odak uzaklığını okur (yoksa None).
-extract_video_frames(path, max_frames=12) -> list[VideoFrame]
+extract_video_frames(path, max_frames=24, deadline_s=60) -> list[VideoFrame]
     OpenCV (FFmpeg) ile çözer; zaman eksenini max_frames dilime böler, her dilimden en net kareyi
     (Laplacian varyansı) uzun kenar 1280 px olarak döndürür. Açıya (yaw) göre seçim landmarks'tan sonra.
     Döndürme: OpenCV'nin FFmpeg okuyucusu telefon videolarındaki döndürmeyi görmüyor (cv2 5.1 /
@@ -96,8 +96,11 @@ def is_video(filename: str | None) -> bool:
 # ---------------------------------------------------------------- video
 
 VIDEO_LONG_EDGE = 1280
-VIDEO_MAX_FRAMES = 12  # landmarks bütçesi: 5 foto + ~12 kare ≤ 3 sn (docs/architecture.md)
-VIDEO_DEADLINE_S = 6.0  # çok uzun/ağır videoda hız bonusunu korumak için çözmeyi kes
+# Varsayılanlar; orkestratör BURUN_VIDEO_MAX_FRAMES ve BURUN_VIDEO_DEADLINE_S ayarlarını geçirir (config.py).
+VIDEO_MAX_FRAMES = 24  # yaw kutuları (multiview_fit) için aday; her biri MediaPipe'tan geçer
+# Çözme üst sınırı. Dilimler videonun tamamına göre dağıtılır; kesilirse dönüşün sonu (bir taraf) kaybolur.
+# 6 sn'de 4K60 20 sn videonun yalnız ~%58'i çözülüyordu (sentetik H.264, M serisi CPU).
+VIDEO_DEADLINE_S = 60.0
 _CANDIDATES_PER_SLICE = 4  # dilim başına netliği ölçülen kare sayısı
 _SHARPNESS_EDGE = 480  # netlik bu boyutta ölçülür (çözünürlükten bağımsız karşılaştırma)
 

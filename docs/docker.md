@@ -92,6 +92,8 @@ Değişkenler kabuktan ya da repo kökündeki `.env`'den okunur.
 | `BURUN_ENABLE_NOSE_REFINE` | `true` | Profil silüetiyle burun ince ayarı |
 | `BURUN_TEXTURE_SIZE` | `2048` | Doku çözünürlüğü. Süre 10 dk sınırına yaklaşırsa `1024` |
 | `BURUN_TEXTURE_EQUALIZE` | `false` | `true`: görünümler arası renk eşitleme (L\*a\*b\*). Dokuya ~0,2 sn ekler (5 fotoğraf, 2048 px) |
+| `BURUN_VIDEO_MAX_FRAMES` | `24` | Videodan alınan aday kare sayısı (zaman dilimi başına en net kare; her biri MediaPipe'tan geçer, oturtmaya en çok 7'si girer). Süre 10 dk sınırına yaklaşırsa `12` |
+| `BURUN_VIDEO_DEADLINE_S` | `60` | Video çözme üst sınırı, sn. Kesilirse dönüşün sonu (bir taraf) kaybolur; 4K60 20 sn video ≈10 sn |
 | `TORCH_VARIANT` (derleme) | `cpu` | `cpu` · `cu126` · `cu128` · `lock` (uv.lock'taki PyPI torch'u, CUDA 13) |
 | `WITH_YOLO` (derleme) | `0` | `1`: Ultralytics + YOLO ağırlıkları (AGPL, ✖) |
 | `REQUIRE_FLAME` (derleme) | `0` | `1`: FLAME yoksa derleme durur |

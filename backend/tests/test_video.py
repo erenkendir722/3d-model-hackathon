@@ -92,6 +92,32 @@ def test_unreadable_video(tmp_path: Path) -> None:
         extract_video_frames(bad)
 
 
+def test_deadline_cuts_end_of_video(video: Path) -> None:
+    """Kesme dolunca çözme durur: dilimler videonun tamamına dağıtıldığı için sondaki dilimler boş kalır."""
+    frames = extract_video_frames(video, max_frames=6, deadline_s=0.0)
+    assert [f.index for f in frames] == [0]
+
+
+def test_stage_io_uses_video_settings(video: Path, monkeypatch) -> None:
+    from app.pipeline import orchestrator
+
+    seen: dict = {}
+
+    def fake_extract(path: Path, **kwargs):
+        seen.update(kwargs)
+        return []
+
+    monkeypatch.setattr(orchestrator, "extract_video_frames", fake_extract)
+    monkeypatch.setenv("BURUN_VIDEO_MAX_FRAMES", "7")
+    monkeypatch.setenv("BURUN_VIDEO_DEADLINE_S", "0")
+    get_settings.cache_clear()
+    try:
+        orchestrator._stage_io(orchestrator.Context(inputs=orchestrator.JobInputs(photos={}, video=video)))
+    finally:
+        get_settings.cache_clear()
+    assert seen == {"max_frames": 7, "deadline_s": 1.0}  # bozuk kesme değeri alt sınıra çekilir
+
+
 def test_reconstruct_with_video(video: Path, tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("BURUN_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("BURUN_TEXTURE_SIZE", "512")

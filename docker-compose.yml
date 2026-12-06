@@ -28,6 +28,8 @@ services:
       BURUN_ENABLE_NOSE_REFINE: ${BURUN_ENABLE_NOSE_REFINE:-true}
       BURUN_TEXTURE_SIZE: ${BURUN_TEXTURE_SIZE:-2048}
       BURUN_TEXTURE_EQUALIZE: ${BURUN_TEXTURE_EQUALIZE:-false}
+      BURUN_VIDEO_MAX_FRAMES: ${BURUN_VIDEO_MAX_FRAMES:-24}
+      BURUN_VIDEO_DEADLINE_S: ${BURUN_VIDEO_DEADLINE_S:-60}
     volumes:
       - burun-veri:/data
       # FLAME imaja girmediyse çalışma anında bağlanabilir (ilk açılışta önbellek üretilir):
