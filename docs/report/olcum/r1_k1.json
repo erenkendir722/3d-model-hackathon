@@ -1,0 +1,177 @@
+{
+  "mode": "süreç içi",
+  "env": {
+    "os": "Windows-10",
+    "machine": "AMD64",
+    "cpu_count": 28,
+    "ram_gb": 13.7,
+    "python": "3.11.18",
+    "device": "cpu",
+    "texture_size": 2048,
+    "packages": {
+      "torch": "2.15.0",
+      "mediapipe": "1.3.0",
+      "opencv-contrib-python": "5.1.0.95",
+      "open3d": "0.20.0",
+      "xatlas": "0.0.11",
+      "onnxruntime": "1.32.0",
+      "ultralytics": "8.4.227",
+      "numpy": "2.4.6",
+      "pi-heif": "1.4.0"
+    }
+  },
+  "inputs": {
+    "front": {
+      "suffix": ".jpg",
+      "mb": 0.16,
+      "width": 1200,
+      "height": 1600,
+      "sent_mb": 0.164,
+      "sent_width": 1200,
+      "sent_height": 1600
+    },
+    "left45": {
+      "suffix": ".jpg",
+      "mb": 0.18,
+      "width": 1200,
+      "height": 1600,
+      "sent_mb": 0.185,
+      "sent_width": 1200,
+      "sent_height": 1600
+    },
+    "left90": {
+      "suffix": ".jpg",
+      "mb": 0.24,
+      "width": 1200,
+      "height": 1600,
+      "sent_mb": 0.237,
+      "sent_width": 1200,
+      "sent_height": 1600
+    },
+    "right45": {
+      "suffix": ".jpg",
+      "mb": 0.19,
+      "width": 1200,
+      "height": 1600,
+      "sent_mb": 0.19,
+      "sent_width": 1200,
+      "sent_height": 1600
+    },
+    "right90": {
+      "suffix": ".jpg",
+      "mb": 0.22,
+      "width": 1200,
+      "height": 1600,
+      "sent_mb": 0.216,
+      "sent_width": 1200,
+      "sent_height": 1600
+    },
+    "video": {
+      "suffix": ".mp4",
+      "mb": 1.44,
+      "fps": 59.8,
+      "seconds": 8.3,
+      "width": 464,
+      "height": 832
+    }
+  },
+  "warmup_s": 7.1094618999632075,
+  "runs": [
+    {
+      "status": "done",
+      "total_s": 19.22,
+      "timings": {
+        "io": 0.72,
+        "landmarks": 0.253,
+        "fitting": 4.843,
+        "nose_refine": 2.548,
+        "texture": 10.178,
+        "export": 0.672
+      },
+      "error_code": null,
+      "warnings": [],
+      "topology": "FLAME2023",
+      "vertex_count": 6604,
+      "glb_mb": 0.7,
+      "video_frames": 3,
+      "upload_s": null,
+      "server_s": null,
+      "download_s": null
+    },
+    {
+      "status": "done",
+      "total_s": 19.815,
+      "timings": {
+        "io": 0.646,
+        "landmarks": 0.26,
+        "fitting": 4.974,
+        "nose_refine": 2.323,
+        "texture": 10.927,
+        "export": 0.682
+      },
+      "error_code": null,
+      "warnings": [],
+      "topology": "FLAME2023",
+      "vertex_count": 6604,
+      "glb_mb": 0.7,
+      "video_frames": 3,
+      "upload_s": null,
+      "server_s": null,
+      "download_s": null
+    },
+    {
+      "status": "done",
+      "total_s": 17.906,
+      "timings": {
+        "io": 0.714,
+        "landmarks": 0.277,
+        "fitting": 5.42,
+        "nose_refine": 2.052,
+        "texture": 8.871,
+        "export": 0.57
+      },
+      "error_code": null,
+      "warnings": [],
+      "topology": "FLAME2023",
+      "vertex_count": 6604,
+      "glb_mb": 0.7,
+      "video_frames": 3,
+      "upload_s": null,
+      "server_s": null,
+      "download_s": null
+    }
+  ],
+  "summary": {
+    "runs": 3,
+    "done": 3,
+    "total_median_s": 19.22,
+    "total_max_s": 19.815,
+    "stages": {
+      "io": {
+        "median": 0.714,
+        "max": 0.72
+      },
+      "landmarks": {
+        "median": 0.26,
+        "max": 0.277
+      },
+      "fitting": {
+        "median": 4.974,
+        "max": 5.42
+      },
+      "nose_refine": {
+        "median": 2.323,
+        "max": 2.548
+      },
+      "texture": {
+        "median": 10.178,
+        "max": 10.927
+      },
+      "export": {
+        "median": 0.672,
+        "max": 0.682
+      }
+    },
+    "within_limit": true
+  }
+}
