@@ -146,6 +146,15 @@ export const tr = {
       left90: 'Sol profil',
       bottom: 'Alt',
     } satisfies Record<ViewId, string>,
+    /** Dar ekranda (< 576 px) yatay görünüm düğmeleri; erişilebilir ad yine `views`. Açılar yükleme alanlarıyla aynı. */
+    viewsShort: {
+      front: 'Ön',
+      right45: 'Sağ 45°',
+      right90: 'Sağ 90°',
+      left45: 'Sol 45°',
+      left90: 'Sol 90°',
+      bottom: 'Alt',
+    } satisfies Record<ViewId, string>,
     /** HeadViewer onError: GLB yüklenemedi. */
     loadFailed: 'Model yüklenemedi. Bağlantıyı kontrol edip tekrar deneyin.',
     controlsHint:

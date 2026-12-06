@@ -20,6 +20,12 @@ import { jobWarningText } from '../upload/issueText';
 import { ToolPanel } from './ToolPanel';
 import { isFlameModel, useJobMetadata, vertexMapOf } from './useJobMetadata';
 
+/** Dar görüntüleyicide rozet metni kesilmek yerine alt satıra geçer (süre F18 için okunur kalmalı). */
+const WRAPPING_BADGE = {
+  root: { height: 'auto', paddingBlock: 4 },
+  label: { whiteSpace: 'normal', lineHeight: 1.3 },
+} as const;
+
 export function EditorScreen() {
   useJobMetadata();
   const jobId = useSessionStore((s) => s.jobId);
@@ -73,8 +79,18 @@ export function EditorScreen() {
   };
 
   return (
-    <Flex gap="md" h="100%" direction={{ base: 'column', md: 'row' }}>
-      <Paper withBorder pos="relative" style={{ flex: 1, minHeight: 360, overflow: 'hidden' }}>
+    // Dar ekranda (md altı) model üstte yapışık kalır, araç paneli altında kayar: kaydırıcıyı oynatırken model görünür.
+    // Yapışmanın sayfa boyunca sürmesi için kap içerik kadar uzar (h: auto).
+    <Flex gap="md" h={{ base: 'auto', md: '100%' }} direction={{ base: 'column', md: 'row' }}>
+      <Paper
+        withBorder
+        pos={{ base: 'sticky', md: 'relative' }}
+        top={0}
+        h={{ base: 'min(360px, 45dvh)', md: 'auto' }}
+        mih={{ base: 240, md: 360 }}
+        flex={{ base: 'none', md: 1 }}
+        style={{ overflow: 'hidden', zIndex: 2 }}
+      >
         <HeadViewer
           key={reloadKey}
           url={url}
@@ -89,14 +105,15 @@ export function EditorScreen() {
           onError={() => setLoadFailed(true)}
         />
 
-        <Stack gap={6} pos="absolute" top={12} left={12} align="flex-start">
+        {/* Sağ üstteki doku/kil ve görünüm düğmelerine (~100 px) yer bırakılır; telefonda rozet metni alt satıra geçer. */}
+        <Stack gap={6} pos="absolute" top={12} left={12} align="flex-start" maw="calc(100% - 140px)">
           {seconds !== null && (
-            <Badge size="lg" color="green" variant="filled">
+            <Badge size="lg" color="green" variant="filled" styles={WRAPPING_BADGE}>
               {tr.status.generatedIn(seconds)}
             </Badge>
           )}
           {videoFrames > 0 && (
-            <Badge size="md" color="grape" variant="light">
+            <Badge size="md" color="grape" variant="light" styles={WRAPPING_BADGE}>
               {tr.status.videoFrames(videoFrames)}
             </Badge>
           )}
@@ -143,7 +160,14 @@ export function EditorScreen() {
         </Stack>
       </Paper>
 
-      <Paper withBorder p="md" w={{ base: '100%', md: 360 }} h={{ base: 'auto', md: '100%' }}>
+      {/* isolation: kaydırıcı tutamaklarının z-index'i panelin içinde kalır, telefonda yapışık modelin üstüne çıkmaz. */}
+      <Paper
+        withBorder
+        p="md"
+        w={{ base: '100%', md: 360 }}
+        h={{ base: 'auto', md: '100%' }}
+        style={{ isolation: 'isolate' }}
+      >
         <ToolPanel activeTool={activeTool} onSelect={selectTool} />
       </Paper>
     </Flex>
