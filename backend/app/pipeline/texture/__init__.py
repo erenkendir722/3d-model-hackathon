@@ -3,8 +3,8 @@
     uv_raster.py   UV atlası (xatlas ya da FLAME UV) + texel → üçgen + barycentric (bir kerelik)
     projection.py  texel 3D noktası/normali → her görünüme izdüşüm; görünürlük (Open3D RaycastingScene);
                    ağırlık = görünürlük × max(0, n·v)^k × kenar sönümü
-    blending.py    v1 ağırlıklı ortalama, push-pull dolgu (padding dahil); v2 renk eşitleme (L*a*b*);
-                   TODO v2 çok bant
+    blending.py    v1 ağırlıklı ortalama, push-pull dolgu (padding dahil); v2 renk eşitleme (L*a*b*)
+    multiband.py   v2 çok bantlı harmanlama (UV Laplacian piramidi; BURUN_TEXTURE_MULTIBAND), hata → v1
 
 bake_texture(...) mesh'ten bağımsızdır: yer tutucu kafada da oturtulmuş FLAME'de de aynı çalışır.
 """
@@ -26,6 +26,7 @@ from app.pipeline.texture.blending import (
     seed_flame_back_of_head,
     to_jpeg,
 )
+from app.pipeline.texture.multiband import blend_views
 from app.pipeline.texture.projection import (
     EYE_MASK_MARGIN_PX,
     FLAME_HEAD_VERTEX_COUNT,
@@ -73,16 +74,21 @@ def bake_texture(
     equalize: bool | None = None,
     masks: dict[str, Any] | None = None,
     eye_masks: dict[str, np.ndarray] | None = None,
+    multiband: bool | None = None,
 ) -> BakeResult:
     """equalize: görünümler önden yana sırayla işlenir; her biri, önceki görünümlerle örtüşen texel'lerde
     birikmiş renge L*a*b* ile uydurulur (ön görünüm referanstır). None → ayar (BURUN_TEXTURE_EQUALIZE).
     masks: görünüm → Masks; kişi maskesi kenar sönümü ve saç örnekleri (kafa arkası dolgusu) için.
     eye_masks: görünüm → (H, W) göz açıklığı maskesi (MediaPipe kapak konturu); FLAME'de göz küresi yalnız
-    açıklık içinden, kapak yalnız açıklık dışından örnekler."""
-    if equalize is None:
+    açıklık içinden, kapak yalnız açıklık dışından örnekler.
+    multiband: v1 ağırlıklı ortalamanın yerine çok bantlı harmanlama (multiband.py); hata olursa v1 kalır.
+    None → ayar (BURUN_TEXTURE_MULTIBAND)."""
+    if equalize is None or multiband is None:
         from app.config import get_settings
 
-        equalize = get_settings().texture_equalize
+        settings = get_settings()
+        equalize = settings.texture_equalize if equalize is None else equalize
+        multiband = settings.texture_multiband if multiband is None else multiband
     t0 = time.perf_counter()
     timings: dict[str, float] = {}
 
@@ -100,7 +106,12 @@ def bake_texture(
     has_front = any(cam.view == "front" for cam, _ in views)
     front_lock = flame_front_lock(points) if (is_flame and has_front) else None
     ear_mask = flame_ear_region(points) if is_flame else None
-    regions = _flame_texel_regions(vertices, faces, normals, raster, points, vis) if is_flame else None
+    regions: _TexelRegions | None = None
+    if is_flame:
+        try:
+            regions = _flame_texel_regions(vertices, faces, normals, raster, points, vis)
+        except Exception:  # bölge kuralı isteğe bağlı: doku onsuz da çıkar
+            log.exception("doku bölge kuralları kurulamadı, atlanıyor")
     lap("setup")
 
     coverage: dict[str, float] = {}
@@ -119,9 +130,16 @@ def bake_texture(
                 if len(h_pts) >= 100:
                     hair_samples.append(h_pts[:: max(1, len(h_pts) // 2000)].astype(np.float32))
             fg_w = foreground_mask_weight(fg_bool)
-        w, px = view_weights(points, texel_n, cam, vis, fg_weight=fg_w, front_lock=front_lock, ear_mask=ear_mask)
+        w, px = view_weights(
+            points, texel_n, cam, vis, fg_weight=fg_w, front_lock=front_lock, ear_mask=ear_mask
+        )
         if regions is not None:
-            w = _apply_region_validity(w, px, cam, regions, eye_masks.get(cam.view) if eye_masks else None)
+            try:
+                w = _apply_region_validity(
+                    w, px, cam, regions, eye_masks.get(cam.view) if eye_masks else None
+                )
+            except Exception:
+                log.exception("bölge geçerliliği uygulanamadı (%s), atlanıyor", cam.view)
         per_view_w.append(w)
         per_view_px.append(px)
         coverage[cam.view] = round(float((w > 0).mean()), 3)
@@ -161,12 +179,25 @@ def bake_texture(
     texel_color = np.zeros((len(points), 3), np.float32)
     texel_color[covered] = acc[covered] / wsum[covered, None]
     unseen = round(float(1 - covered.mean()), 3)
-    if regions is not None:
-        covered = _fill_flame_regions(texel_color, covered, points, regions, ear_mask)
+    lap("blend")
+    if multiband and len(views) > 1:  # tek görünümde sonuç v1 ile aynıdır
+        blended = blend_views(
+            raster.texel_index, size, views, per_view_w, per_view_px, corrections, front_lock, v1=texel_color
+        )
+        if blended is not None:  # None: hata, v1 kalır (uyarı günlükte)
+            texel_color[covered] = blended[covered]
+        lap("multiband")
+    if regions is not None:  # bölge dolgusu harmanlamadan sonra, kafa arkası dolgusundan önce
+        try:
+            covered = _fill_flame_regions(texel_color, covered, points, regions, ear_mask)
+        except Exception:
+            log.exception("doku bölge dolgusu yapılamadı, atlanıyor")
         lap("regions")
 
     if is_flame and masks is not None:
-        texel_color, fill_covered = seed_flame_back_of_head(texel_color, covered, points, texel_n, hair_samples)
+        texel_color, fill_covered = seed_flame_back_of_head(
+            texel_color, covered, points, texel_n, hair_samples
+        )
     else:
         fill_covered = covered
 
@@ -203,7 +234,12 @@ class _TexelRegions:
 
 
 def _flame_texel_regions(
-    vertices: np.ndarray, faces: np.ndarray, normals: np.ndarray, raster: Any, points: np.ndarray, vis: Visibility
+    vertices: np.ndarray,
+    faces: np.ndarray,
+    normals: np.ndarray,
+    raster: Any,
+    points: np.ndarray,
+    vis: Visibility,
 ) -> _TexelRegions:
     corners = faces[raster.tri_id]
     bary = raster.bary.astype(np.float32)
@@ -309,7 +345,9 @@ def _fill_flame_regions(
             texel_color[cav] = cw * dark + (1.0 - cw) * prev
             covered[cav] = True
     # Göz küresi: açıklığın dışında kalan (mesh kapağı fotoğraftakinden açık) kısım 1,5 mm'de skleraya döner
-    _nearest_fill(texel_color, covered, points, regions.eyeball, regions.eyeball, far_m=0.0015, bright_far=True)
+    _nearest_fill(
+        texel_color, covered, points, regions.eyeball, regions.eyeball, far_m=0.0015, bright_far=True
+    )
     _nearest_fill(texel_color, covered, points, regions.eye_skin, regions.eye_skin)
     if ear_mask is not None:
         _nearest_fill(texel_color, covered, points, ear_mask > 0.5, ear_mask > 0.3)

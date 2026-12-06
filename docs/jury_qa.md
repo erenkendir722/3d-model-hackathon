@@ -11,7 +11,7 @@
 - **MediaPipe Face Landmarker:** her fotoğrafta 478 yüz noktası, baş pozu ve ifade (blendshape) çıkarır. Uygunluk kontrolü ve oturtma bunu kullanır.
 - **MediaPipe Image Segmenter:** kişi, saç ve ten maskesi verir. Profil silüeti ve doku ağırlıkları bunu kullanır.
 - **FLAME 2023 Open:** sabit topolojili parametrik kafa şablonudur; oturtma bu modelin uzayında yapılır.
-- **YOLO26s-seg (7 sınıf: ten, burun, kaş, göz, dudak, saç/şapka, gözlük):** Ultralytics platformunda, CelebAMask-HQ'nun 2.412 görüntüsüyle **biz eğittik**. Gözlük, alın kapalı ve burun kapalı uyarılarını üretir; dokuya giren ten maskesini verir.
+- **YOLO26s-seg (7 sınıf: ten, burun, kaş, göz, dudak, saç/şapka, gözlük):** Ultralytics platformunda, CelebAMask-HQ'nun 2.412 görüntüsüyle **biz eğittik**. Gözlük, alın kapalı ve burun kapalı uyarılarını üretir; ön fotoğrafta burun maskesinden kanat genişliğini ölçer (burun ince ayarı hedefi).
 - **YOLO26s-pose (18 burun/yüz noktası):** AFLW2000-3D, FEI ve AxonData karelerinden 2.667 görüntüyle, MediaPipe noktalarını damıtarak **biz eğittik**. Yalnız MediaPipe'ın yüz bulamadığı görünümde (çoğunlukla profil) yedek olarak çalışır.
 - **Bizim kodumuz:** MediaPipe→FLAME nokta gömmesi ve kalibrasyonu, çok açılı oturtma, burun ince ayarı, doku izdüşümü ve harmanlama, 12 deformasyon aracı, ölçümler, karşılaştırma ve pafta.
 
@@ -29,7 +29,7 @@
 
 - Çok açılı ortak oturtma: tüm görünümler aynı şekli paylaşır, her görünümün kendi kamerası olur. Metrik ölçek iris çapından gelir; ardından kanonik hizalama yapılır.
 - Profil silüetiyle vertex düzeyinde burun ince ayarı.
-- Görünürlüğe ve açıya göre ağırlıklı çok görünümlü doku: görünümler arası renk eşitleme (L\*a\*b\*), push-pull dolgu.
+- Görünürlüğe ve açıya göre ağırlıklı çok görünümlü doku: görünümler arası renk eşitleme (L\*a\*b\*), UV uzayında çok bantlı (Laplacian piramidi) harmanlama, push-pull dolgu. Göz, kaş ve dudakta ince ayrıntı yalnız ön fotoğraftan gelir.
 - 12 anatomik deformasyon aracı (mm ve derece), ölçüm çizgileri, mm fark haritası, pafta, fotoğraf–model bindirme.
 - Kendi eğittiğimiz iki model: YOLO26s-seg (gözlük, alın ve burun kapalı uyarıları, ten maskesi) ve YOLO26s-pose (profilde yedek burun noktaları).
 - MediaPipe→FLAME nokta gömmesi: hazır dosya yerine kendimiz ürettik ve 89 kişilik kalibrasyon setinde gerçek yüzlere göre düzelttik.

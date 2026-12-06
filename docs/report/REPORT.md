@@ -88,8 +88,17 @@ FLAME'in şekil uzayı burnu ortalamaya çekme eğilimindedir. Bu yüzden oturtm
 
 - **UV atlası:** sabit topoloji için bir kez hesaplanır (xatlas). Doku 2048 × 2048 px'tir.
 - **İzdüşüm:** her texel'in 3D noktası her kameraya izdüşürülür. Görünürlük Open3D ışın izlemeyle sınanır. Ağırlık = görünürlük × max(0, n·v)⁴ × kenar sönümü (görüntü kenarına 24 px'ten yakın izdüşümler sönümlenir). Yüzeye dik bakan görünüm baskın olur.
+- **Bölge kuralları (FLAME):** ağırlıklar harmanlamadan önce düzeltilir.
+  - Kişi maskesi (MediaPipe) kenardan 5 px aşındırılıp 12 px yumuşatılır; arka plan duvarı dokuya sızmaz.
+  - Göz, kapak, kaş, burun delikleri ve dudakta ön görünüm kilidi: ön görünümün ağırlığı 6 katına çıkar, diğerleri %4'e iner. Çapraz görünümün kayması çift kaş ya da çift dudak çizgisi bırakmaz.
+  - Kulakta en dik gören görünüm baskındır; 45° ve 90° üst üste binip çift kulak yapmaz.
+  - Göz küresi yalnız göz açıklığının içinden, kapak yalnız dışından örneklenir (açıklık MediaPipe kapak konturundan).
+  - Burun deliğinin iç cebi hiçbir fotoğraftan örneklenmez; rengi çevresindeki ciltten ortam örtmesiyle koyulaştırılarak üretilir.
+  - Hiçbir fotoğrafın görmediği kafa arkası, tepe ve ense, kişinin saç ve boyun renginden tohumlanır.
+  - Her kural ayrı ayrı hata yakalar; bir kural çalışmazsa yalnız o kural atlanır.
 - **Harmanlama:** ağırlıklı ortalama. Hiçbir fotoğrafın görmediği bölgeler ve UV adalarının çevresi push-pull dolgusuyla komşu renklerden doldurulur. Bu sayede gri ya da boş bölge kalmaz.
 - **Renk eşitleme (isteğe bağlı):** görünümler arası ışık farkı, örtüşen UV bölgesinde L\*a\*b\* uzayında kazanç (L için 0,7–1,4) ve kaydırma (a, b için ≤ 12) ile eşitlenir. Örtüşme 500 texel'den azsa o görünümde atlanır. Varsayılanı _X_ (dev setinde gözle kontrolden sonra karar verilecek).
+- **Çok bantlı harmanlama (isteğe bağlı):** her görünümün renk haritası UV uzayında Laplacian piramidine, normalize ağırlıkları Gauss piramidine ayrılır ve seviye seviye toplanır (Burt ve Adelson, 1983). Renk ve ışık farkı geniş bir bantta (2048 px'te ~64 texel), gözenek ve kirpik gibi ince ayrıntı dar bantta karışır. Böylece görünümün değiştiği yerde dikiş kalmaz ve ayrıntı bulanıklaşmaz. Göz, kaş, dudak ve burun deliğinde ince ayrıntı yalnız ön görünümden gelir. Görünüm haritaları tek tek işlenip birikimli toplandığından bellek görünüm sayısından bağımsızdır (2048 px'te ~240 MB). Adım hata verirse ağırlıklı ortalama kalır. Ek süre 2048 px'te 3 görünümle ~1,5 sn, video dahil 17 görünümle ~7 sn. Varsayılanı _X_.
 
 ### 3.6 Deformasyon araçları
 
@@ -159,12 +168,12 @@ Yarışma kuralı gereği Kişi 1'in modeli çıkmazsa takım puan alamaz. Bu y�
 | Yüz noktaları | Yüz bulunamayan görünüm oturtmadan çıkar; profilde silüet kullanılır. Ön fotoğrafta yüz yoksa üretim yine sürer, uyarı döner |
 | Oturtma | Hiçbir görünüm oturmazsa ortalama FLAME + varsayılan kamera; sonuç akla yatkın değilse (NaN, kafa boyu 10–45 cm dışında) yer tutucu kafa |
 | Burun ince ayarı | Atlanır, oturtulmuş burun kalır |
-| Doku | Renk eşitleme atlanır; doku çökerse yalnız ön izdüşüm + dolgu. Gri mesh çıkmaz |
+| Doku | Renk eşitleme, bölge kuralı ya da çok bantlı adım hata verirse yalnız o adım atlanır; doku çökerse yalnız ön izdüşüm + dolgu. Gri mesh çıkmaz |
 | Dışa aktarma | Arşiv atlanır; GLB ve metadata her zaman yazılır |
 
 ### 4.4 Test
 
-- **Otomatik testler:** backend'de pytest (API akışı, EXIF/HEIC, video, doku, oturtma), frontend'de vitest (deformasyon motoru, ölçümler, fark haritası, bindirme, dışa aktarma). 6 Aralık 04:45 itibarıyla backend 127 test (FLAME'siz makinede 10 test atlanıyor), frontend 354 test geçiyor. Testler yüz verisi kullanmaz; sentetik görüntülerle çalışır.
+- **Otomatik testler:** backend'de pytest (API akışı, EXIF/HEIC, video, doku, oturtma), frontend'de vitest (deformasyon motoru, ölçümler, fark haritası, bindirme, dışa aktarma). 6 Aralık 06:00 itibarıyla backend 165 test (FLAME'siz makinede 12'si atlanıyor), frontend 358 test geçiyor. Testler yüz verisi kullanmaz; sentetik görüntülerle çalışır.
 - **Kural:** her birleştirmeden önce bütün testler ve tip kontrolü koşulur.
 
 ## 5. Sonuçlar
@@ -225,14 +234,14 @@ Ekran görüntüleri: _X_ (yalnız izinli görseller).
 **Sınırlar**
 - FLAME'in kafa derisi saç hacmini taşımaz; saç dokuda düz bir yüzey olarak görünür.
 - Işık ve gölge dokuya gömülüdür; ışık ayrıştırma (albedo) yapılmadı.
-- Görünümler arası dikişler için çok bantlı (Laplacian piramidi) harmanlama yapılmadı; dikişleri ağırlıklı ortalama ve renk eşitleme yumuşatıyor.
+- Görünümler arası dikişleri renk eşitleme ve çok bantlı harmanlama yumuşatır, ama fotoğraflar arasındaki ışık farkının kendisi dokuda kalır.
 - Mutlak ölçek iris varsayımına bağlıdır (±%5).
 - Kulak ve boyun ayrıntısı sınırlıdır.
 - Ticari kullanım için YOLO modellerinin ve kalibrasyon verisinin lisanslanması ya da değiştirilmesi gerekir.
 
 **Daha fazla süreyle**
 - Diferansiyel render ile fotometrik ince ayar.
-- Işık ayrıştırma ve çok bantlı harmanlama.
+- Işık ayrıştırma.
 - Saç modeli.
 - Burun için daha yoğun nokta modeli.
 - Cerrahi tekniğe göre birkaç aracı birlikte süren hazır ayarlar (ör. taban daraltma ile kanat genişliği).
@@ -251,6 +260,7 @@ Ekran görüntüleri: _X_ (yalnız izinli görseller).
 ## Kaynakça
 
 - Li, T., Bolkart, T., Black, M. J., Li, H., Romero, J. (2017). Learning a model of facial shape and expression from 4D scans. *ACM Transactions on Graphics*, 36(6).
+- Burt, P. J., Adelson, E. H. (1983). A Multiresolution Spline with Application to Image Mosaics. *ACM Transactions on Graphics*, 2(4).
 - Lugaresi, C. vd. (2019). MediaPipe: A Framework for Building Perception Pipelines. arXiv:1906.08172.
 - Ablavatski, A. vd. (2020). Real-time Pupil Tracking from Monocular Video for Digital Puppetry. arXiv:2006.11341. (İris çapı 11,7 mm varsayımı.)
 - Lee, C.-H., Liu, Z., Wu, L., Luo, P. (2020). MaskGAN: Towards Diverse and Interactive Facial Image Manipulation. *CVPR*. (CelebAMask-HQ)
