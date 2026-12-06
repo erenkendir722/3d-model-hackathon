@@ -103,6 +103,88 @@ def push_pull(color: np.ndarray, covered: np.ndarray) -> np.ndarray:
     return filled
 
 
+def seed_flame_back_of_head(
+    texel_color: np.ndarray,
+    covered: np.ndarray,
+    points: np.ndarray,
+    normals: np.ndarray,
+    hair_rgb_samples: list[np.ndarray],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Görülmeyen arka kafa / tepe / ense texel'lerini kişinin saç ve boyun ten rengiyle tohumlar.
+
+    Görülen bölge ile tohumlanan arka bölge arasında ~14 mm boş geçiş kuşağı bırakılır ki `push_pull`
+    sınırı çok ölçekli olarak dikişsiz kaynaştırsın.
+    """
+    if not covered.any():
+        return texel_color, covered
+
+    x, y, z = points[:, 0], points[:, 1], points[:, 2]
+    # 1. Saç rengi: önce segmentasyon saç maskesinden gelen örnekler, yoksa görülen üst kafa texel'leri
+    if hair_rgb_samples:
+        h_all = np.concatenate(hair_rgb_samples, axis=0)
+        # Parlama ve gölge uçlarını kırp (%20-%75 arası doğal saç tonu)
+        lum = h_all.mean(axis=1)
+        lo_p, hi_p = np.percentile(lum, [20, 75])
+        sel_h = h_all[(lum >= lo_p) & (lum <= hi_p)]
+        hair_base = np.median(sel_h if len(sel_h) >= 10 else h_all, axis=0).astype(np.float32)
+        hair_std = np.clip(np.std(sel_h if len(sel_h) >= 10 else h_all, axis=0), 3.0, 14.0).astype(np.float32)
+    else:
+        scalp_seen = covered & (y > 0.055)
+        hair_base = (
+            np.median(texel_color[scalp_seen], axis=0).astype(np.float32)
+            if scalp_seen.sum() >= 20
+            else np.array([48.0, 38.0, 32.0], dtype=np.float32)
+        )
+        hair_std = np.array([6.0, 5.0, 5.0], dtype=np.float32)
+
+    # 2. Boyun / ense ten rengi: görülen alt yanak ve boyun texel'lerinden
+    neck_seen = covered & (y < -0.055) & (y > -0.145) & (np.abs(x) < 0.065)
+    if neck_seen.sum() < 30:
+        neck_seen = covered & (np.abs(x) > 0.020) & (np.abs(x) < 0.055) & (y > -0.030) & (y < 0.010)
+    skin_base = (
+        np.median(texel_color[neck_seen], axis=0).astype(np.float32)
+        if neck_seen.sum() >= 10
+        else np.median(texel_color[covered], axis=0).astype(np.float32)
+    )
+
+    # 3. Görülen texel'lere en az 14 mm uzaktaki arka/tepe/ense boş texel'leri seç (push_pull geçiş kuşağı kalsın)
+    unseen_idx = np.flatnonzero(~covered)
+    if len(unseen_idx) == 0:
+        return texel_color, covered
+
+    from scipy.spatial import cKDTree
+
+    seen_pts = points[covered]
+    # Hız için görülen noktaları en çok ~4000 örnekle seyrelt (14 mm mesafe eşiği için fazlasıyla yeterli)
+    step = max(1, len(seen_pts) // 4000)
+    tree = cKDTree(seen_pts[::step])
+    dists, _ = tree.query(points[unseen_idx], k=1)
+    deep_unseen = unseen_idx[(dists > 0.014) & ((z[unseen_idx] < -0.025) | (y[unseen_idx] > 0.080))]
+    if len(deep_unseen) == 0:
+        return texel_color, covered
+
+    zu, yu, xu = z[deep_unseen], y[deep_unseen], x[deep_unseen]
+    nu_y = normals[deep_unseen, 1]
+    # Ense saç çizgisi: kulak arkasında y≈-52 mm, ensenin tam arkasında y≈-82 mm
+    hairline_y = -0.052 + 0.28 * np.clip(zu + 0.035, -0.12, 0.0)
+    hair_alpha = np.clip((yu - (hairline_y - 0.010)) / 0.020, 0.0, 1.0)[:, None].astype(np.float32)
+
+    # Doğal dikey saç teli dokusu + tepe-ense yumuşak gölgelenmesi (düz plastik boya gibi durmasın)
+    strand_wave = (
+        0.55 * np.sin(xu * 420.0 + yu * 95.0)
+        + 0.45 * np.cos((xu - zu) * 610.0 + yu * 140.0)
+    )[:, None].astype(np.float32)
+    shade = (0.86 + 0.14 * np.clip(0.5 + 0.5 * nu_y, 0.0, 1.0))[:, None].astype(np.float32)
+    hair_synth = np.clip((hair_base[None, :] + strand_wave * hair_std[None, :] * 0.55) * shade, 0.0, 255.0)
+    skin_synth = np.clip(skin_base[None, :] * (0.88 + 0.10 * np.clip(0.5 + 0.5 * nu_y, 0.0, 1.0))[:, None], 0.0, 255.0)
+
+    out_color = texel_color.copy()
+    out_cov = covered.copy()
+    out_color[deep_unseen] = hair_alpha * hair_synth + (1.0 - hair_alpha) * skin_synth
+    out_cov[deep_unseen] = True
+    return out_color, out_cov
+
+
 def to_jpeg(texture: np.ndarray, quality: int = 90) -> bytes:
     import cv2
 

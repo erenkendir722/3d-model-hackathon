@@ -231,7 +231,7 @@ def _check_geometry(vertices: np.ndarray, faces: np.ndarray) -> None:
 def _observed_cameras(ctx: Context, cameras: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Yalnız yüz noktaları bulunan fotoğrafların kameraları.
 
-    MediaPipe bir profilde yüz bulamazsa oturtma o kamerayı varsayımla kurar (uzaklık, ortalama, tam 90°);
+    MediaPipe ve YOLO-pose ikisi de yüz bulamazsa oturtma o kamerayı varsayımla kurar (uzaklık, ortalama, tam 90°);
     izdüşüm onlarca piksel kayar ve n·v ağırlığı yüzünden burnun yan duvarında dokuya baskın çıkar.
     Bu kameralar doku ve bindirmeden çıkarılır. Hiç gözlem yoksa (beklenmez) liste olduğu gibi kalır.
     """
@@ -282,10 +282,35 @@ def _stage_texture(ctx: Context) -> None:
 def _bake(ctx: Context) -> None:
     assert ctx.vertices is not None and ctx.faces is not None
     atlas = ctx.atlas if _atlas_fits(ctx.atlas, ctx) else _atlas_for(ctx.vertices, ctx.faces)
-    views = [
-        (Camera.from_dict(c), img) for c in ctx.cameras if (img := _view_image(ctx, c["view"])) is not None
+    has_oblique = any(c["view"] in ("right45", "left45") for c in ctx.cameras)
+    # YOLO-pose yedek profillerinde kulak/yanak noktası yoktur: 45° kameralar varken dokuya girerse
+    # burun sırtında dikiş ve kulakta çift görüntü yapar. metadata.cameras (bindirme) için ctx.cameras korunur.
+    bake_cams = [
+        c
+        for c in ctx.cameras
+        if not (has_oblique and getattr(ctx.observations.get(c["view"]), "source", "mediapipe") == "yolo_pose")
     ]
-    result = bake_texture(ctx.vertices, ctx.faces, atlas, views, get_settings().texture_size)
+    if not bake_cams:
+        bake_cams = ctx.cameras
+    views = [
+        (Camera.from_dict(c), img) for c in bake_cams if (img := _view_image(ctx, c["view"])) is not None
+    ]
+    masks_by_view: dict[str, Any] | None = None
+    try:
+        from app.pipeline.segmentation import segment
+
+        masks_by_view = {cam.view: segment(img, use_yolo=False) for cam, img in views}
+    except Exception:
+        log.exception("doku için kişi maskesi çıkarılamadı, maskesiz devam ediliyor")
+    result = bake_texture(
+        ctx.vertices,
+        ctx.faces,
+        atlas,
+        views,
+        get_settings().texture_size,
+        masks=masks_by_view,
+        eye_masks=_eye_aperture_masks(ctx, views),
+    )
     normals = export.vertex_normals(ctx.vertices, ctx.faces)  # kaynak topolojide → dikişte gölge kırığı yok
     ctx.mesh = export.MeshData(
         vertices=ctx.vertices[atlas.vmapping],
@@ -295,6 +320,25 @@ def _bake(ctx: Context) -> None:
         normals=normals[atlas.vmapping],
     )
     ctx.texture_jpeg = result.jpeg
+
+
+def _eye_aperture_masks(ctx: Context, views: list[tuple[Camera, np.ndarray]]) -> dict[str, np.ndarray] | None:
+    """MediaPipe gözlemli görünümlerde kapak konturundan göz açıklığı maskesi (doku bölge kuralı için)."""
+    try:
+        from app.pipeline.texture.projection import eye_aperture_mask
+
+        out: dict[str, np.ndarray] = {}
+        for cam, _ in views:
+            ob = ctx.observations.get(cam.view)
+            if ob is None or getattr(ob, "source", "mediapipe") != "mediapipe":
+                continue
+            mask = eye_aperture_mask(ob.landmarks_px, ob.valid, cam.width, cam.height)
+            if mask is not None:
+                out[cam.view] = mask
+        return out or None
+    except Exception:
+        log.exception("göz açıklığı maskesi çıkarılamadı, göz bölge kuralı atlanıyor")
+        return None
 
 
 def _view_image(ctx: Context, view: str) -> np.ndarray | None:

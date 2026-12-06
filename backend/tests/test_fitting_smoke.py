@@ -321,3 +321,64 @@ def test_capraz_gomme_kolumellada_onde_sirtta_ayni():
     # Burun sırtı (6, 197, 195) ön ve çaprazda aynı kalır
     for m in (6, 197, 195):
         assert np.allclose(pts_o[row_of[m]], pts_f[row_of[m]], atol=1e-6)
+
+
+def test_gozlem_izdusum_hatasi_yalniz_gecerli_noktalar():
+    """YOLO-pose silüet hizası bekçisi: NaN ve geçersiz noktalar sayılmaz; kayan kamera hatayı büyütür."""
+    from app.pipeline.fitting import nose_refine as nr
+    from app.pipeline.landmarks import FaceObservation
+
+    pts = np.array([[0.0, 0.0, 1.0], [0.1, 0.0, 1.0], [0.0, 0.1, 1.0], [5.0, 5.0, 1.0]])
+    cam = {"K": [[100.0, 0, 50], [0, 100.0, 50], [0, 0, 1]], "R": np.eye(3).tolist(), "t": [0.0, 0.0, 0.0]}
+    lm_px = np.full((478, 2), np.nan, dtype=np.float32)
+    lm_px[[0, 1, 2]] = [[50, 50], [60, 50], [50, 60]]
+    lm_px[3] = [0, 0]  # geçersiz işaretli: sayılmamalı
+    valid = np.zeros(478, dtype=bool)
+    valid[[0, 1, 2]] = True
+    ob = FaceObservation(landmarks_px=lm_px, landmarks_3d=np.zeros((478, 3), np.float32), valid=valid)
+    idx = np.array([0, 1, 2, 3])
+    assert nr._obs_reproj_median_px(pts, idx, ob, cam) == pytest.approx(0.0, abs=1e-6)
+    shifted = {**cam, "K": [[100.0, 0, 70], [0, 100.0, 50], [0, 0, 1]]}
+    assert nr._obs_reproj_median_px(pts, idx, ob, shifted) == pytest.approx(20.0)
+
+
+def test_capraz_orta_hat_secimi_kanat_olugunu_haric_tutar():
+    """Çapraz MP gözleminde kanat/delik noktaları çıkıntıyı ezmesin diye yalnız orta hat sırt/uç/kolumella seçilir."""
+    from app.pipeline.fitting import nose_refine as nr
+
+    assert nr._NOSE_MIDLINE_MP.issubset(embedding.NOSE_MP_SET)
+    for mid_pt in (6, 197, 195, 4, 1, 19, 94, 2, 98, 327):
+        assert mid_pt in nr._NOSE_MIDLINE_MP
+    for lat_pt in (129, 358, 49, 279, 79, 309):
+        assert lat_pt not in nr._NOSE_MIDLINE_MP
+
+
+def test_ters_ucgen_onarimi_katlanmayi_acar_kenari_korur():
+    """İnce ayar sonrası katlanan (ters dönen) üçgenler yerel yumuşatmayla açılır; zarf dışı ve uzak vertex'ler sabit."""
+    pytest.importorskip("scipy")
+    from app.pipeline.fitting import nose_refine as nr
+
+    n = 9
+    xs, ys = np.meshgrid(np.arange(n, dtype=np.float32), np.arange(n, dtype=np.float32))
+    v = np.stack([xs.ravel(), ys.ravel(), np.zeros(n * n, np.float32)], axis=1) * 0.002
+    faces = []
+    for r in range(n - 1):
+        for c in range(n - 1):
+            a, b, d, e = r * n + c, r * n + c + 1, (r + 1) * n + c, (r + 1) * n + c + 1
+            faces += [(a, b, e), (a, e, d)]
+    faces = np.asarray(faces, np.int64)
+    env = np.zeros(n * n, np.float32)
+    env[[r * n + c for r in range(1, n - 1) for c in range(1, n - 1)]] = 1.0
+    moved = v.copy()
+    center = 4 * n + 4
+    moved[center, :2] += 0.0035  # komşularının ötesine: çevresindeki üçgenler ters döner
+    assert nr.flipped_face_count(v, moved, faces) > 0
+    fixed, left, it = nr._unfold_flipped(v, moved, faces, env, max_iter=60)
+    assert left == 0 and it > 0
+    assert nr.flipped_face_count(v, fixed, faces) == 0
+    assert np.allclose(fixed[env == 0], v[env == 0])  # zarf dışı kıpırdamaz
+    far = 1 * n + 1  # katlanmadan uzak köşe vertex'i
+    assert np.allclose(fixed[far], moved[far])
+    # Katlanma yoksa dokunmaz
+    same, _, it0 = nr._unfold_flipped(v, v + 0.0001, faces, env, max_iter=60)
+    assert it0 == 0 and np.allclose(same, v + 0.0001)
