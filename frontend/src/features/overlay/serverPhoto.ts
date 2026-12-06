@@ -4,15 +4,15 @@
 // diye model.glb gibi api.fetchJobFile ile Blob olarak çekilir ve blob: adresine çevrilir. İş başına bir kez çekilir;
 // iş değişince ya da oturum kapanınca adresler bırakılır (yüz fotoğrafı tarayıcı belleğinde kalmasın).
 
-import type { Api, JobFile } from '../../api/client';
+import type { Api } from '../../api/client';
 import type { PhotoSlot } from '../../api/types';
 
 export const OVERLAY_PHOTO_SLOTS: readonly PhotoSlot[] = ['front', 'right45', 'left45', 'right90', 'left90'];
 
 type Fetcher = Pick<Api, 'fetchJobFile'>;
 
-/** Sunucudaki dosya adı (docs/api.md). */
-export function overlayPhotoFile(slot: PhotoSlot): string {
+/** Sunucudaki dosya adı (docs/api.md); client.ts JobFile tipinin bir üyesi. */
+export function overlayPhotoFile(slot: PhotoSlot): `photos/${PhotoSlot}.jpg` {
   return `photos/${slot}.jpg`;
 }
 
@@ -41,9 +41,8 @@ export function serverPhotoUrl(client: Fetcher, jobId: string, slot: PhotoSlot):
   if (existing) return existing;
   // Yanıt gelmeden önbellek bırakıldıysa adres hiç oluşturulmaz (bırakılmayan adres kalmasın).
   const current = () => cachedJob === jobId && pending.get(slot) === request;
-  // `photos/{slot}.jpg` api.md'ye eklenince JobFile tipine de girer (client.ts, Arda); o zamana kadar tip dönüşümü.
   const request: Promise<string | null> = client
-    .fetchJobFile(jobId, overlayPhotoFile(slot) as JobFile)
+    .fetchJobFile(jobId, overlayPhotoFile(slot))
     .then((blob) => {
       if (!current()) return null;
       // Tünel bazen fotoğraf yerine HTML uyarı sayfası döndürür: görüntü olmayan yanıt fotoğraf sayılmaz.
