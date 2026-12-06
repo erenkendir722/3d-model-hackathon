@@ -1,0 +1,65 @@
+// Bindirme fotoğrafı sunucudan (Sahip: Anıl): oturtmada kullanılan görüntünün kendisi, GET /api/jobs/{id}/photos/{slot}.jpg.
+// EXIF yönü uygulanmış ve küçültülmüştür, boyutu metadata.cameras'takiyle aynıdır: K'nin dayandığı görüntü olduğu için
+// oturma kesindir ve HEIC dahil her biçimde, her tarayıcıda açılır (Chrome HEIC açamıyor). Colab tünelinde de çalışsın
+// diye model.glb gibi api.fetchJobFile ile Blob olarak çekilir ve blob: adresine çevrilir. İş başına bir kez çekilir;
+// iş değişince ya da oturum kapanınca adresler bırakılır (yüz fotoğrafı tarayıcı belleğinde kalmasın).
+
+import type { Api, JobFile } from '../../api/client';
+import type { PhotoSlot } from '../../api/types';
+
+export const OVERLAY_PHOTO_SLOTS: readonly PhotoSlot[] = ['front', 'right45', 'left45', 'right90', 'left90'];
+
+type Fetcher = Pick<Api, 'fetchJobFile'>;
+
+/** Sunucudaki dosya adı (docs/api.md). */
+export function overlayPhotoFile(slot: PhotoSlot): string {
+  return `photos/${slot}.jpg`;
+}
+
+let cachedJob: string | null = null;
+const pending = new Map<PhotoSlot, Promise<string | null>>();
+const resolved = new Map<PhotoSlot, string | null>();
+
+/** Önbellekteki bütün adresleri bırakır (iş değişti, oturum kapandı ya da sunucudan silindi). */
+export function releaseServerPhotos(): void {
+  for (const url of resolved.values()) if (url) URL.revokeObjectURL(url);
+  pending.clear();
+  resolved.clear();
+  cachedJob = null;
+}
+
+/**
+ * Sunucudaki fotoğrafın blob: adresi. Yoksa (404, eski sunucu, ağ hatası, tünelin uyarı sayfası) null: çağıran
+ * yükleme önizlemesine döner. Aynı iş ve açı için tek istek; eşzamanlı çağrılar aynı sözü paylaşır.
+ */
+export function serverPhotoUrl(client: Fetcher, jobId: string, slot: PhotoSlot): Promise<string | null> {
+  if (cachedJob !== jobId) {
+    releaseServerPhotos();
+    cachedJob = jobId;
+  }
+  const existing = pending.get(slot);
+  if (existing) return existing;
+  // Yanıt gelmeden önbellek bırakıldıysa adres hiç oluşturulmaz (bırakılmayan adres kalmasın).
+  const current = () => cachedJob === jobId && pending.get(slot) === request;
+  // `photos/{slot}.jpg` api.md'ye eklenince JobFile tipine de girer (client.ts, Arda); o zamana kadar tip dönüşümü.
+  const request: Promise<string | null> = client
+    .fetchJobFile(jobId, overlayPhotoFile(slot) as JobFile)
+    .then((blob) => {
+      if (!current()) return null;
+      // Tünel bazen fotoğraf yerine HTML uyarı sayfası döndürür: görüntü olmayan yanıt fotoğraf sayılmaz.
+      const url = blob.size > 0 && (blob.type === '' || blob.type.startsWith('image/')) ? URL.createObjectURL(blob) : null;
+      resolved.set(slot, url);
+      return url;
+    })
+    .catch(() => {
+      if (current()) resolved.set(slot, null);
+      return null;
+    });
+  pending.set(slot, request);
+  return request;
+}
+
+/** Sonuç biliniyorsa adres ya da null (sunucuda yok); henüz yükleniyorsa ya da istenmediyse undefined. */
+export function peekServerPhoto(jobId: string, slot: PhotoSlot): string | null | undefined {
+  return cachedJob === jobId ? resolved.get(slot) : undefined;
+}
