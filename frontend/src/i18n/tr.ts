@@ -5,6 +5,10 @@ import type { IssueCode, JobStage, PhotoSlot } from '../api/types';
 import type { MeasurementId } from '../features/measure/measurements';
 import type { ViewId } from '../three/cameraPresets';
 
+/** Süre metni: tam dakikaysa "15 dakika", değilse "90 saniye". */
+const duration = (seconds: number) =>
+  seconds >= 60 && seconds % 60 === 0 ? `${seconds / 60} dakika` : `${seconds} saniye`;
+
 export const tr = {
   app: {
     title: 'Burun 3D Simülasyonu',
@@ -64,9 +68,9 @@ export const tr = {
     uploading: 'Fotoğraflar gönderiliyor…',
     generateFailed: 'Model oluşturulamadı. Sunucu bağlantısını kontrol edip tekrar deneyin.',
     generateTimeout: (seconds: number) =>
-      `Model ${seconds} saniye içinde hazır olmadı. Sunucu hâlâ çalışıyor olabilir: beklemeye devam edebilir ya da yeniden oluşturabilirsiniz.`,
+      `Model ${duration(seconds)} içinde hazır olmadı. Sunucu hâlâ çalışıyor olabilir: beklemeye devam edebilir ya da yeniden oluşturabilirsiniz.`,
     uploadTimeout: (seconds: number) =>
-      `Fotoğraflar ${seconds} saniye içinde gönderilemedi. Bağlantıyı kontrol edip tekrar deneyin.`,
+      `Fotoğraflar ${duration(seconds)} içinde gönderilemedi. Bağlantıyı kontrol edip tekrar deneyin.`,
     keepWaiting: 'Beklemeye devam et',
   },
   issues: {

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '../../api/client';
 import { ApiError } from '../../api/errors';
 import type { JobStatus } from '../../api/types';
+import { tr } from '../../i18n/tr';
 import { useSessionStore } from '../../state/session';
 import { hasUnreadableFile, MAX_GENERATE_MS, missingRequired, useUploadStore } from './uploadStore';
 
@@ -341,5 +342,17 @@ describe('toplu bırakma', () => {
     await upload().moveFile('front', 'left45');
     expect(upload().slots.front!.original.name).toBe('ters_SWAPPED_SIDES.jpg');
     expect(upload().slots.left45!.original.name).toBe('a.jpg');
+  });
+});
+
+describe('üretim süre sınırı', () => {
+  it('yarışmanın 10 dakikalık sınırından önce vazgeçmez', () => {
+    expect(MAX_GENERATE_MS).toBeGreaterThan(10 * 60_000);
+  });
+
+  it('zaman aşımı metni süreyi dakikayla, tam dakika değilse saniyeyle söyler', () => {
+    expect(tr.upload.generateTimeout(MAX_GENERATE_MS / 1000)).toContain('15 dakika içinde');
+    expect(tr.upload.uploadTimeout(MAX_GENERATE_MS / 1000)).toContain('15 dakika içinde');
+    expect(tr.upload.generateTimeout(90)).toContain('90 saniye içinde');
   });
 });
