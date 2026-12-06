@@ -11,7 +11,7 @@
 - **MediaPipe Face Landmarker:** her fotoğrafta 478 yüz noktası, baş pozu ve ifade (blendshape) çıkarır. Uygunluk kontrolü ve oturtma bunu kullanır.
 - **MediaPipe Image Segmenter:** kişi, saç ve ten maskesi verir. Profil silüeti ve doku ağırlıkları bunu kullanır.
 - **FLAME 2023 Open:** sabit topolojili parametrik kafa şablonudur; oturtma bu modelin uzayında yapılır.
-- **YOLO26s-seg (7 sınıf: ten, burun, kaş, göz, dudak, saç/şapka, gözlük):** Ultralytics platformunda, CelebAMask-HQ'nun 2.412 görüntüsüyle **biz eğittik**. Gözlük, alın kapalı ve burun kapalı uyarılarını üretir; dokuya giren ten maskesini verir.
+- **YOLO26s-seg (7 sınıf: ten, burun, kaş, göz, dudak, saç/şapka, gözlük):** Ultralytics platformunda, CelebAMask-HQ'nun 2.412 görüntüsüyle **biz eğittik**. Gözlük, alın kapalı ve burun kapalı uyarılarını üretir; ön fotoğrafta burun maskesinden kanat genişliğini ölçer (burun ince ayarı hedefi).
 - **YOLO26s-pose (18 burun/yüz noktası):** AFLW2000-3D, FEI ve AxonData karelerinden 2.667 görüntüyle, MediaPipe noktalarını damıtarak **biz eğittik**. Yalnız MediaPipe'ın yüz bulamadığı görünümde (çoğunlukla profil) yedek olarak çalışır.
 - **Bizim kodumuz:** MediaPipe→FLAME nokta gömmesi ve kalibrasyonu, çok açılı oturtma, burun ince ayarı, doku izdüşümü ve harmanlama, 12 deformasyon aracı, ölçümler, karşılaştırma ve pafta.
 
