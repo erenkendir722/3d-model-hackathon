@@ -29,7 +29,7 @@
 
 - Çok açılı ortak oturtma: tüm görünümler aynı şekli paylaşır, her görünümün kendi kamerası olur. Metrik ölçek iris çapından gelir; ardından kanonik hizalama yapılır.
 - Profil silüetiyle vertex düzeyinde burun ince ayarı.
-- Görünürlüğe ve açıya göre ağırlıklı çok görünümlü doku: görünümler arası renk eşitleme (L\*a\*b\*), push-pull dolgu.
+- Görünürlüğe ve açıya göre ağırlıklı çok görünümlü doku: görünümler arası renk eşitleme (L\*a\*b\*), UV uzayında çok bantlı (Laplacian piramidi) harmanlama, push-pull dolgu. Göz, kaş ve dudakta ince ayrıntı yalnız ön fotoğraftan gelir.
 - 12 anatomik deformasyon aracı (mm ve derece), ölçüm çizgileri, mm fark haritası, pafta, fotoğraf–model bindirme.
 - Kendi eğittiğimiz iki model: YOLO26s-seg (gözlük, alın ve burun kapalı uyarıları, ten maskesi) ve YOLO26s-pose (profilde yedek burun noktaları).
 - MediaPipe→FLAME nokta gömmesi: hazır dosya yerine kendimiz ürettik ve 89 kişilik kalibrasyon setinde gerçek yüzlere göre düzelttik.
