@@ -261,6 +261,7 @@ def test_yuz_hic_bulunamazsa_uyari(monkeypatch):
 )
 def test_yuz_kucuk_orana_ve_piksele_bakar(monkeypatch, img_h, bbox_h, small):
     """Takım telefon fotoğrafı (%27) uyarmaz; %21 ya da 150 px altı yüz uyarır."""
+    pytest.importorskip("cv2")  # evaluate bulanıklık/ışık denetiminde cv2 kullanır
     monkeypatch.setattr(quality, "get_settings", lambda: SimpleNamespace(enable_classifiers=False))
     ob = _obs()
     ob.face_bbox = (10.0, 10.0, 10.0 + 0.8 * bbox_h, 10.0 + bbox_h)
