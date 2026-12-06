@@ -3,7 +3,7 @@
 ## Akış
 
 ```
-[Tarayıcı: React + three.js]                         [Backend: FastAPI + PyTorch (yerel; Colab yedek)]
+[Tarayıcı: React + three.js]                         [Backend: FastAPI + PyTorch (yerel)]
 Yükleme: 3 zorunlu + 2 profil + video ──POST──►  io: EXIF döndürme, HEIC, yeniden boyut, video kare seçimi
   ↑ uygunluk uyarıları   ◄──/validate──           quality: MediaPipe + bulanıklık/ışık/poz/ifade/kadraj + YOLO-seg
 İlerleme + kronometre    ◄──/jobs/{id}──          fitting: çok açılı FLAME oturtma → burun ince ayarı (silüet)
@@ -54,6 +54,4 @@ Aşama süreleri her merge'den sonra yine ölçülür (`scripts/benchmark_pipeli
 - **Docker (kurum içi kurulum):**
   - Tek imaj, tek port (`docker compose up -d --build`). `make demo` düzeninin aynısıdır: derlenmiş arayüz + API.
   - İnternetsiz makineye imaj dosyasıyla taşınır. İş verileri `burun-veri` volume'unda durur. Ayrıntı: [docker.md](docker.md).
-- **Colab (yedek):**
-  - `notebooks/colab_backend.ipynb` ve cloudflared tüneli kullanılır; frontend yerelde çalışır.
-  - Gizli test seti burada **yalnız organizasyon izin verirse** işlenir.
+- **Colab:** yedek backend 6 Aralık 04:50'de kesildi. Test yerelde koşar (`PLAN.md` §15).

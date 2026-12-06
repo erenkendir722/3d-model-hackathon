@@ -3,7 +3,7 @@
 - **Sahip:** Eren. Kickoff'ta dondurulur.
 - **Değişiklik kuralı:** önce gruba duyurulur. `backend/app/api/schemas.py`, `frontend/src/api/types.ts` ve bu dosya **aynı PR'da** güncellenir.
 - **Taban adres:** geliştirmede `http://localhost:8000`. Frontend, Vite proxy ile `/api` isteklerini buraya yönlendirir.
-- **Colab yedeği:** `.env` içinde `VITE_API_BASE=<tünel URL'si>`.
+- **Uzak backend** (ör. başka makinedeki Docker): `.env` içinde `VITE_API_BASE=<adres>`.
 
 ## Uçlar
 

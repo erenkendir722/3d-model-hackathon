@@ -31,7 +31,7 @@
 ### TL;DR
 1. **Kalite öncelikli, süre bütçesi yok** (6 Aralık 02:00 kararı; önceki hedef ≤30 sn idi). Akış: MediaPipe → FLAME'e çok açılı oturtma → burun ince ayarı → doku izdüşümü. Süre ölçülür ama yalnız bilgi içindir; tek kesin sınır Kişi 1 için 10 dk.
 2. **Burun kişinin kendi burnu olacak.** 3–5 fotoğraf ve video karelerindeki yoğun burun noktaları ile ±90° profil silüeti kullanılacak.
-3. **Önce yerel, Colab yedek.** Sebebi kişisel veri kuralı ve ağ riski. Aynı kod her iki ortamda da çalışacak.
+3. **Yalnız yerel.** Sebebi kişisel veri kuralı ve ağ riski. Colab yedeği 6 Aralık 04:50'de kesildi (§15).
 4. **Önce tüm Must'lar (01:00), ardından tüm nice-to-have'ler (10:30 özellik dondurma).** Bonus hedefi 35/35.
 5. **Görev dağılımı.**
 
@@ -84,6 +84,8 @@
    - Fotoğraf yükleme süresi hız bonusunu yer.
 
    Aynı kod Colab'da da çalışır. Test günü nerede koşacağımıza 01:00'de karar veririz; bu karar organizasyonun cevabına ve ölçülen sürelere dayanır.
+
+   **6 Aralık 04:50 kararı:** test yerel makinede koşar, Colab yedeği kesildi. Akış FLAME'li makinede kişi başına ~10 sn sürüyor; 10 dk sınırı için uzak GPU gerekmiyor.
 4. **Ultralytics kritik yolda değil.** İki model eğitiliyor (ayrıntı §8). Ağırlık yoksa ya da bayrak kapalıysa akış MediaPipe ile aynen çalışır.
    - **YOLO26s-seg (7 sınıf):** gözlük ve alın kapalı uyarıları (F2) ile dokuya giren saf ten maskesi.
    - **YOLO26s-pose (18 burun noktası):** MediaPipe'ın yüz bulamadığı açılarda (çoğunlukla profil) yedek burun noktaları.
@@ -181,7 +183,7 @@ Dışa aktarma: orijinal GLB (+OBJ) + değişiklik JSON + pafta PNG/PDF
 **Çalıştırma**
 - Geliştirme: `make dev` → backend :8000 + Vite :5173 (proxy ile).
 - Demo: `make demo` → tek port; derlenmiş frontend'i FastAPI sunar.
-- Colab: `notebooks/colab_backend.ipynb` + cloudflared tüneli. Frontend yerelde çalışır ve `VITE_API_BASE` ile bağlanır.
+- Uzak backend (ör. başka makinedeki Docker): frontend `VITE_API_BASE` ile bağlanır. Colab yedeği 6 Aralık 04:50'de kesildi.
 
 ### Modül şartnameleri
 
@@ -495,7 +497,7 @@ Köşeli parantez içindeki isim, o klasörün sahibidir.
 ├── shared/flame_regions.json  # burun alt bölgeleri, ölçüm landmark'ları, ayna eşlemesi [Anıl]
 ├── ml/                        # Ultralytics: README, seg/pose veri hazırlama betikleri, configs/ [Ayhan]
 ├── assets/                    # flame/ (gitignored), mediapipe/, weights/ (gitignored), precomputed/
-├── notebooks/                 # colab_backend.ipynb, experiments/ (çıktısız)     [Eren]
+├── notebooks/                 # experiments/ (çıktısız; Colab yedeği kesildi)     [Eren]
 ├── scripts/                   # git_guard.sh, git_sync.sh, hooks/pre-commit, download_models.sh,
 │                              # benchmark_pipeline.py [Ayhan], run_demo.sh, purge_data.sh [Eren]
 ├── docs/                      # architecture, api, conventions, change_json_schema, jury_qa,
@@ -510,7 +512,7 @@ Köşeli parantez içindeki isim, o klasörün sahibidir.
 
 | Kişi | Rol | Puan payı |
 |---|---|---|
-| **Eren** | Kaptan · backend & entegrasyon · doku · dışa aktarma · Colab yedeği · teslim · sunum lideri | A2, D, hız |
+| **Eren** | Kaptan · backend & entegrasyon · doku · dışa aktarma · teslim · sunum lideri | A2, D, hız |
 | **Ayhan** | ML & 3D rekonstrüksiyon: Ultralytics, MediaPipe, FLAME oturtma, burun ince ayarı, fotoğraf kontrolü, benchmark | A, video, hız |
 | **Arda** | Frontend uygulama kabuğu: yükleme, düzenleme paneli, karşılaştırma, dışa aktarma, pafta, responsive, metinler | F1/F2 UI, C |
 | **Anıl** | Frontend 3D motoru: görüntüleyici, kamera/görünümler, burun araçları, ölçümler, fark haritası, bindirme | B, C |
@@ -534,7 +536,7 @@ Böylece backend'de ve frontend'de her an bir kişi uyanık kalır.
 | 19:00–22:00 | Doku v1: UV raster, çok görünümlü izdüşüm, görünürlük, ağırlıklı harmanlama, dolgu. |
 | 22:00–00:00 | Export v1 (vertex_map, metadata, OBJ zip). Orkestratörde yedek yollar. Ayhan'ın oturtmasını entegre et. |
 | 00:00–01:00 | **CP3 MVP** entegrasyonu. Demo makinesinde ilk süre ölçümü. `v0.5-mvp` etiketi. Nerede koşacağımıza karar. |
-| 01:00–05:00 | Doku v2: renk eşitleme, çok bantlı harmanlama, saç/kafa derisi, segmentasyon maskesi. Isınma. Colab notebook (yedek). |
+| 01:00–05:00 | Doku v2: renk eşitleme, çok bantlı harmanlama, saç/kafa derisi, segmentasyon maskesi. Isınma. ~~Colab notebook (yedek)~~ kesildi (04:50). |
 | 05:00–07:30 | Uyku |
 | 07:30–10:30 | README, THIRD_PARTY_LICENSES, proje raporu. Provaları yönet. Performans. |
 | 10:30–12:30 | Sunum (Arda ile), `docs/jury_qa.md`, 12:00 RC, 12:25 `v1.0.0` etiketi. |
@@ -715,7 +717,7 @@ git switch main && git pull --rebase origin main
 
 - **Rolü:**
   1. Takımın **kendi** fotoğraflarıyla GPU denemeleri yapmak (Ayhan'ın RTX 4060'ı yetmezse).
-  2. Yedek backend olmak. Gizli test seti Colab'da yalnız organizasyon izin verirse işlenir.
+  2. ~~Yedek backend olmak.~~ 6 Aralık 04:50'de kesildi; test yerelde koşar.
 
   Veri hazırlığı için Colab'a gerek kalmadı; veri Ayhan'ın makinesinde hazırlandı.
 - **GPU seçimi:**
@@ -845,7 +847,7 @@ git switch main && git pull --rebase origin main
 | MediaPipe profilde başarısız olur | Profilde landmark yerine silüet; video karelerinden ara açılar. | Ayhan |
 | HEIC / EXIF / HEVC video / büyük dosya | `io.py` dönüştürür. Takımın telefonlarıyla (iPhone + Android) test edilir. | Eren |
 | Git çakışmaları | Klasör sahipliği + ritüel + kancalar + küçük PR'lar. | Herkes |
-| Colab / tünel kopması | Önce yerel; Colab yalnız yedek. | Eren |
+| Colab / tünel kopması | Colab kullanılmıyor (04:50'de kesildi); test yerelde. | Eren |
 | Kişisel veri ihlali | `data/` gitignored + pre-commit kancası + bulut yok + asistana yüz gösterme yok + silme scripti. | Herkes |
 | Yükleme paneli / ağ | Kayıt ≤600 MB, hotspot, erken yükleme. | Eren |
 | Yorgunluk | Uyku rotasyonu, 10:30 özellik dondurma. | Eren |
@@ -902,6 +904,12 @@ git switch main && git pull --rebase origin main
 - [ ] Kapsam: F1–F19, tüm teslimler, 3 bonus ve 8 jüri sorusunun (`docs/jury_qa.md`) her birinin §2/§5'te bir sahibi ve hedef saati var.
 
 ## 15. Değişiklik günlüğü
+
+### 6 Aralık 04:50 (Eren): Colab yedeği kesildi
+
+- Test günü akış yalnız yerel makinede koşar. `notebooks/colab_backend.ipynb` yazılmayacak.
+- **Neden:** kişisel veri kuralı ve ağ riski. FLAME'li makinede kişi başına süre ~10 sn; 10 dk sınırı için uzak GPU gerekmiyor.
+- **Kalan:** `VITE_API_BASE` her uzak backend için çalışmaya devam eder (ör. başka makinedeki Docker, `docs/docker.md`).
 
 ### 5 Aralık 17:00 (Ayhan): ML ve veri hazırlığı plana işlendi
 
