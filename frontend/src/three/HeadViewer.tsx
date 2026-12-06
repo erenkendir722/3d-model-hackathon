@@ -25,7 +25,7 @@ import {
   type ShadingMode,
 } from './headModel';
 import { createDeformer, type Deformer, type DeformerOptions, type ToolValueInput } from '../features/deform/deformer';
-import { createHeatmap, type Heatmap } from '../features/heatmap/heatmap';
+import { changeReporter, createHeatmap, type Heatmap } from '../features/heatmap/heatmap';
 import { MeasureLayer, MeasureProjector } from '../features/measure/MeasureOverlay';
 import { findLandmarks, type Landmarks } from '../features/measure/landmarks';
 import {
@@ -240,6 +240,8 @@ function HeadMesh({
   useEffect(() => () => material?.dispose(), [material]);
   useEffect(() => () => heat?.dispose(), [heat]);
   useEffect(() => () => heatMaterial?.dispose(), [heatMaterial]);
+  // En büyük sapma yalnız değişince bildirilir; geri çağrı değişirse yenisine ilk değer yeniden gider.
+  const reportHeatMax = useMemo(() => changeReporter(onHeatmapMax), [onHeatmapMax]);
   useEffect(() => {
     let heatMax: number | null = null;
     try {
@@ -249,7 +251,7 @@ function HeadMesh({
     } catch (error) {
       console.error('Deformasyon uygulanamadı', error);
     }
-    onHeatmapMax?.(heatMax);
+    reportHeatMax(heatMax);
     if (!onMeasured) return;
     try {
       if (landmarks && before && deformer) {
@@ -262,9 +264,9 @@ function HeadMesh({
       console.error('Ölçüm yapılamadı', error);
       onMeasured(null);
     }
-  }, [deformer, values, heat, onHeatmapMax, landmarks, before, onMeasured]);
+  }, [deformer, values, heat, reportHeatMax, landmarks, before, onMeasured]);
   useEffect(() => () => onMeasured?.(null), [onMeasured]);
-  useEffect(() => () => onHeatmapMax?.(null), [onHeatmapMax]);
+  useEffect(() => () => reportHeatMax(null), [reportHeatMax]);
   useEffect(() => {
     onDeformer?.(deformer);
     return () => onDeformer?.(null);
@@ -345,9 +347,12 @@ export interface HeadViewerProps {
    */
   heatmap?: boolean;
   /**
-   * Fark haritası açıkken her değer değişiminde en büyük sapma (mm, mutlak; +/− ayırmaz); kapalıysa, harita
-   * kurulamadıysa ya da model kalkınca null. Lejant: `<HeatmapLegend maxMm={...} />`. Sabit referans olmalı
-   * (useState'in set fonksiyonu ya da useCallback).
+   * Fark haritasındaki en büyük sapma, mm, işaretsiz: içe ya da dışa, mutlak değeri en büyük olan. Yalnız bu değer
+   * değişince çağrılır (her karede ya da sapmayı değiştirmeyen her kaydırıcı hareketinde değil).
+   * - Harita açık, düzenleme yok: 0 (null değil; lejant 'En büyük: 0,0 mm').
+   * - Harita kapalı, kurulamadı ya da deformasyon hata verdi: null.
+   * - Model yeniden yüklenirken ya da kalkınca null; yeni model yüklenince değeri.
+   * Lejant: `<HeatmapLegend maxMm={...} />`. Sabit referans olmalı (useState'in set fonksiyonu ya da useCallback).
    */
   onHeatmapMax?: (maxAbsMm: number | null) => void;
   /**

@@ -123,3 +123,17 @@ export function createHeatmap(geometry: BufferGeometry, deformer: DisplacementSo
   heatmap.update();
   return heatmap;
 }
+
+/**
+ * Geri çağrıyı yalnız değer değişince çağıran sarmalayıcı (HeadViewer `onHeatmapMax`): aynı değer art arda
+ * bildirilmez (kaydırıcı en büyük sapmayı değiştirmeyen bir aracı oynatınca çağrı yok). İlk değer her zaman
+ * bildirilir. Karşılaştırma Object.is ile: null → null bildirilmez, sayı → null bildirilir.
+ */
+export function changeReporter<T>(report: ((value: T) => void) | undefined): (value: T) => void {
+  let last: { value: T } | null = null;
+  return (value) => {
+    if (!report || (last !== null && Object.is(last.value, value))) return;
+    last = { value };
+    report(value);
+  };
+}

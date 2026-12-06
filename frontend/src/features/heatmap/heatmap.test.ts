@@ -3,7 +3,7 @@ import { BufferAttribute, type BufferGeometry } from 'three';
 import { createSyntheticFace, type SyntheticFaceOptions } from '../../dev/syntheticFace';
 import { createDeformer, type Deformer } from '../deform/deformer';
 import { HEATMAP_LIMIT_MM, HEATMAP_STOPS, heatmapCss, legendGradient, writeHeatmapColor } from './colorScale';
-import { createHeatmap, signedDifference } from './heatmap';
+import { changeReporter, createHeatmap, signedDifference } from './heatmap';
 
 const DEG = Math.PI / 180;
 
@@ -264,5 +264,18 @@ describe('fark haritası (sentetik yüz, kişisel veri yok)', () => {
     const perUpdate = (performance.now() - start) / runs;
     console.log(`fark haritası güncellemesi: ${perUpdate.toFixed(3)} ms (${s.deformer.sourceOf.length} vertex)`);
     expect(perUpdate).toBeLessThan(2);
+  });
+});
+
+describe('en büyük sapma bildirimi (onHeatmapMax)', () => {
+  it('yalnız değer değişince çağrılır; ilk değer ve null geçişleri bildirilir', () => {
+    const calls: (number | null)[] = [];
+    const report = changeReporter<number | null>((value) => calls.push(value));
+    for (const value of [null, null, 0, 0, 2.5, 2.5, 2.5, 4, null, null, 4]) report(value);
+    expect(calls).toEqual([null, 0, 2.5, 4, null, 4]);
+  });
+
+  it('geri çağrı yoksa sessiz', () => {
+    expect(() => changeReporter<number>(undefined)(1)).not.toThrow();
   });
 });
