@@ -1,7 +1,8 @@
 # Jüri soruları: hazır cevaplar
 
 - **Kaynak:** Yarışma Raporu, "Jüri Bunları Sorabilir" listesi. Jüri farklı sorular da sorabilir.
-- **Sahip:** Eren. Ayhan teknik cevapları (S2, S4), Anıl S5'i kontrol eder.
+- **Sahip:** Eren. Ayhan teknik cevapları (S2, S4), Anıl S5 ve S9'u kontrol eder.
+- **Ek sorular (S9 ve sonrası):** raporun listesinde yok; demodan çıkabilecek sorular için kendi hazırlığımız.
 - **Hedef:** her cevap en fazla 20–30 saniye sürsün.
 - **Sayılar:** `_X_` ile işaretli yerler ölçülünce doldurulacak. Yalnız gerçekten yaptığımızı söylüyoruz.
 
@@ -90,3 +91,12 @@
   - Kodlama asistanlarına yüz gösterilmedi.
   - Uygulamada "Verilerimi sil" düğmesi var.
   - Etkinlik sonunda `make purge` çalıştırılır.
+
+## 9. (Ek) Kanat tabanını daraltınca kanat genişliği (al–al) neden değişmiyor?
+
+- **Bilerek böyle:** her araç tek bir ölçümü değiştirir. FLAME modelinde ölçtük:
+  - Kanat tabanı genişliği aracı −3 mm → kanat tabanı genişliği −3,00 mm; kanat genişliği (al–al) yalnız −0,03 mm.
+  - Kanat açıklığı aracı ±2 mm → kanat genişliği (al–al) ±1,99 mm.
+- **Neden:** ölçüm araca bire bir bağlı olunca kaydırıcıdaki mm değeri doğrudan doğrulanabilir (S5). İki ölçümü tek araçta bağlamak, klinik veriye dayanmayan bir oran uydurmayı gerektirirdi.
+- **Klinikteki karşılığı:** taban daraltma genellikle al–al'ı da biraz küçültür. Bunu iki aracı birlikte kullanarak gösteriyoruz: önce kanat tabanı genişliği, sonra kanat açıklığı. Her biri kendi ölçümünü tam değer kadar değiştirir.
+- **Daha fazla süreyle:** cerrahi tekniğe göre iki aracı birlikte süren hazır ayarlar.
