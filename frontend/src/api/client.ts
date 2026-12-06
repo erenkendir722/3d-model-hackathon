@@ -15,7 +15,11 @@ export interface ReconstructInput {
   video?: File | null;
 }
 
-export type JobFile = 'model.glb' | 'metadata.json' | 'export.zip';
+/**
+ * İş dosyaları (docs/api.md). `photos/<alan>.jpg`: sunucunun işlediği fotoğraf (EXIF yönü uygulanmış, küçültülmüş);
+ * metadata.cameras'taki K bu görüntüye göredir. Bindirme bunu kullanır: HEIC'i açamayan tarayıcıda da çalışır.
+ */
+export type JobFile = 'model.glb' | 'metadata.json' | 'export.zip' | `photos/${PhotoSlot}.jpg`;
 
 /**
  * metadata.json (docs/api.md). Yalnız arayüzün okuduğu alanlar tipli; geri kalanı (cameras…)
