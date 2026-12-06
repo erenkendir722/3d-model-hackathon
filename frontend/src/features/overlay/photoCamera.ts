@@ -161,7 +161,7 @@ export function applyPhotoCamera(
 export interface PhotoOverlay {
   /** Fotoğrafın kamerası: `photoCameraFor(photoCamerasOf(metadata), view)`. */
   camera: PhotoCamera;
-  /** Fotoğrafın adresi (yükleme ekranındaki önizleme, `useOverlayPhotoUrl(view)`). */
+  /** Fotoğrafın adresi: `useOverlayPhotoUrl(view)` (sunucudaki işlenmiş fotoğraf; yoksa yükleme önizlemesi). */
   url: string;
   /** Fotoğrafın görünürlüğü: 0 yalnız model, 1 yalnız fotoğraf. Varsayılan 0,5. */
   opacity?: number;
