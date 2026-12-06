@@ -59,7 +59,7 @@ Test günü ölçülecek.
 ```
 Tarayıcı (React + three.js)                      Backend (FastAPI + PyTorch, yerelde)
   Yükleme: 3 foto + isteğe bağlı profil + video ─► io: EXIF, HEIC, yeniden boyut, video kare seçimi
-  Uygunluk uyarıları                     ◄────── quality: MediaPipe + bulanıklık/ışık/poz/ifade + YOLO-cls
+  Uygunluk uyarıları                     ◄────── quality: MediaPipe + bulanıklık/ışık/poz/ifade + YOLO26s-seg
   İlerleme + süre                        ◄────── fitting: çok açılı FLAME oturtma → burun ince ayarı (profil silüeti)
                                                   texture: UV izdüşümü + görünürlük + ağırlıklı harmanlama + renk eşitleme
   12 burun aracı (TS deformasyon motoru) ◄────── export: dokulu GLB + vertex_map + kameralar + süreler
@@ -105,9 +105,9 @@ YOLO modelleri `BURUN_ENABLE_CLASSIFIERS=false` ile kapatılabilir; akış Media
 backend/    FastAPI + 3D akış (Python 3.11, uv)
 frontend/   Vite + React + TypeScript + three.js (R3F) + Mantine
 shared/     backend ve frontend'in ortak kullandığı veriler (burun bölgeleri)
-ml/         Ultralytics sınıflandırıcı eğitimi
+ml/         YOLO26s-seg/pose eğitimi, MediaPipe→FLAME gömme kalibrasyonu
 assets/     model dosyaları (lisanslı olanlar gitignored; README'lerde indirme adımları)
-notebooks/  Colab yedek backend'i
+notebooks/  deney notebook'ları (çıktısız)
 scripts/    git kancaları, senkron, model indirme, veri silme
 docs/       mimari, API, kurallar, jüri soruları, rapor, sunum
 Dockerfile, docker-compose*.yml   kurum içi kurulum imajı (docs/docker.md)

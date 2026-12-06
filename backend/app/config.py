@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     assets_dir: Path = REPO_ROOT / "assets"
     frontend_dist: Path = REPO_ROOT / "frontend" / "dist"
     serve_frontend: bool = False  # make demo: derlenmiş frontend'i aynı porttan sun
-    enable_classifiers: bool = True  # gözlük / alın kapalı YOLO-cls sınıflandırıcıları
+    enable_classifiers: bool = True  # YOLO26s-seg (gözlük, alın, burun kapalı, ten maskesi) ve YOLO26s-pose
     # FLAME oturtma. Kapalıysa yer tutucu kafa çıkar: arayüz geliştirme ya da test günü acil durum anahtarı.
     enable_fitting: bool = True
     enable_nose_refine: bool = True  # profil silüetiyle burun ince ayarı (oturtma açıkken)

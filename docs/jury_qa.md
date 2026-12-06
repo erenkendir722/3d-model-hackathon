@@ -9,14 +9,15 @@
 ## 1. Hangi modeli hangi adımda kullandınız?
 
 - **MediaPipe Face Landmarker:** her fotoğrafta 478 yüz noktası, baş pozu ve ifade (blendshape) çıkarır. Uygunluk kontrolü ve oturtma bunu kullanır.
-- **MediaPipe Image Segmenter:** kişi ve saç maskesi verir. Profil silüeti ve doku ağırlıkları bunu kullanır.
+- **MediaPipe Image Segmenter:** kişi, saç ve ten maskesi verir. Profil silüeti ve doku ağırlıkları bunu kullanır.
 - **FLAME 2023 Open:** sabit topolojili parametrik kafa şablonudur; oturtma bu modelin uzayında yapılır.
-- **YOLO-cls (gözlük, alın kapalı):** Ultralytics platformunda, CelebA etiketleriyle **biz eğittik**. Çekim koşulu uyarılarını üretir.
-- **Bizim kodumuz:** çok açılı oturtma, burun ince ayarı, doku izdüşümü ve harmanlama, 12 deformasyon aracı, ölçümler, karşılaştırma ve pafta.
+- **YOLO26s-seg (7 sınıf: ten, burun, kaş, göz, dudak, saç/şapka, gözlük):** Ultralytics platformunda, CelebAMask-HQ'nun 2.412 görüntüsüyle **biz eğittik**. Gözlük, alın kapalı ve burun kapalı uyarılarını üretir; dokuya giren ten maskesini verir.
+- **YOLO26s-pose (18 burun/yüz noktası):** AFLW2000-3D, FEI ve AxonData karelerinden 2.667 görüntüyle, MediaPipe noktalarını damıtarak **biz eğittik**. Yalnız MediaPipe'ın yüz bulamadığı görünümde (çoğunlukla profil) yedek olarak çalışır.
+- **Bizim kodumuz:** MediaPipe→FLAME nokta gömmesi ve kalibrasyonu, çok açılı oturtma, burun ince ayarı, doku izdüşümü ve harmanlama, 12 deformasyon aracı, ölçümler, karşılaştırma ve pafta.
 
 ## 2. Bu modeli neden seçtiniz? Başka hangi yolu denediniz?
 
-- **Hız:** <1 dk bonusu için FLAME (≈5k vertex) birkaç saniyede oturtulur. Difüzyon, NeRF ve Gaussian splatting dakikalar sürer ve düzenlenebilir mesh vermez.
+- **Düzenlenebilir mesh ve süre:** FLAME (≈5k vertex) saniyeler içinde oturtulur ve doğrudan düzenlenebilir bir mesh verir (toplam süre: S7). Difüzyon, NeRF ve Gaussian splatting dakikalar sürer ve düzenlenebilir mesh vermez.
 - **Sabit topoloji:** burun bölgeleri bir kez tanımlanır ve araçlar her kişide aynı çalışır. Bu sayede mm doğruluğu test edilebilir.
 - **Lisans:** FLAME 2023 Open CC-BY-4.0, MediaPipe Apache-2.0.
 - **Değerlendirdiğimiz alternatifler:**
@@ -30,12 +31,13 @@
 - Profil silüetiyle vertex düzeyinde burun ince ayarı.
 - Görünürlüğe ve açıya göre ağırlıklı çok görünümlü doku: görünümler arası renk eşitleme (L\*a\*b\*), push-pull dolgu.
 - 12 anatomik deformasyon aracı (mm ve derece), ölçüm çizgileri, mm fark haritası, pafta, fotoğraf–model bindirme.
-- Kendi eğittiğimiz gözlük ve alın sınıflandırıcıları.
+- Kendi eğittiğimiz iki model: YOLO26s-seg (gözlük, alın ve burun kapalı uyarıları, ten maskesi) ve YOLO26s-pose (profilde yedek burun noktaları).
+- MediaPipe→FLAME nokta gömmesi: hazır dosya yerine kendimiz ürettik ve 89 kişilik kalibrasyon setinde gerçek yüzlere göre düzelttik.
 
 ## 4. Burnun ortalama değil, kişinin kendi burnu olmasını nasıl sağladınız?
 
 - **Noktalar:** burun noktalarının ağırlığı ×3'tür ve tüm görünümlerde birlikte kullanılır.
-- **Silüet:** ±90° profil silüeti ile mesh'in dış hattı arasında chamfer kaybı hesaplanır. Burun bölgesindeki vertex ofsetleri bu kayıpla optimize edilir; Laplace düzenlileştirmesi yüzeyi pürüzsüz tutar.
+- **Silüet:** ±90° profil fotoğrafında kişinin alından çeneye ön konturu çıkarılır. Mesh'in izdüşen burun hattı her 1,5 mm'lik satır bandında en öndeki noktayla temsil edilir; bu noktalar silüetin aynı banttaki konumuna Huber kaybıyla çekilir. Yalnız burun bölgesindeki vertex ofsetleri (≤ 12 mm) optimize edilir; Laplace düzenlileştirmesi yüzeyi pürüzsüz tutar.
 - **Video:** video kareleri ara açılar ekler.
 - **Kanıt:**
   - Bindirme görünümü: model, fotoğrafın kamerasından üst üste gösterilir.
@@ -87,7 +89,8 @@
 ## 8. Kullandığınız modellerin lisansları neler? Yüz fotoğraflarını nasıl korudunuz?
 
 - **Lisanslar:** tablo README'de ve `THIRD_PARTY_LICENSES.md` içinde.
-  - Ticari kullanıma kapalı olanlar işaretlidir: Ultralytics (AGPL-3.0) ve CelebA. Bu sınıflandırıcılar config ile kapatılabilir; çekirdek akış onlara bağlı değildir.
+  - Ticari kullanıma kapalı olanlar ✖ ile işaretlidir: Ultralytics YOLO26 (AGPL-3.0), eğitim ve kalibrasyon verileri (CelebAMask-HQ, AFLW2000-3D, FEI, AxonData) ve bu verilerle kalibre edilen MediaPipe→FLAME gömmesi.
+  - YOLO modelleri `BURUN_ENABLE_CLASSIFIERS=false` ile kapatılabilir; çekirdek akış onlara bağlı değildir.
   - FLAME'in hazır doku verisi kullanılmadı.
 - **Veri koruma:**
   - Fotoğraflar yerelde işlendi; bulut kullanılmadı.

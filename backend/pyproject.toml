@@ -27,7 +27,7 @@ pipeline = [
     "xatlas>=0.0.9",
     "onnxruntime>=1.18",
 ]
-# Ultralytics YOLO-cls eğitimi/çıkarımı (AGPL-3.0, README'de "ticari değil" işaretli): make setup-ml
+# Ultralytics YOLO26s-seg/pose eğitimi/çıkarımı (AGPL-3.0, README'de "ticari değil" işaretli): make setup-ml
 ml = [
     "ultralytics>=8.3",
 ]
