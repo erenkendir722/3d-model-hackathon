@@ -1,12 +1,16 @@
 // Bindirilecek fotoğrafın adresi (Sahip: Anıl). Önce sunucudaki işlenmiş fotoğraf (serverPhoto.ts: HEIC dahil her
 // tarayıcıda açılır, kameranın görüntüsünün kendisi); sunucuda yoksa yükleme ekranındaki önizleme (uploadStore, Arda'nın;
-// yalnız okunur). İş başlayınca beş açının fotoğrafı birden çekilir: görünüm değişince bindirme beklemeden gelir.
-import { useEffect, useReducer } from 'react';
+// yalnız okunur). Yalnız metadata.cameras'ta kamerası olan açılar çekilir (docs/api.md): sunucu her fotoğrafı istek
+// gelince yeniden işler; kamerası olmayan açıda bindirme zaten yok. Bu açılar birden çekilir: görünüm değişince
+// bindirme beklemeden gelir.
+import { useEffect, useMemo, useReducer } from 'react';
+import type { PhotoSlot } from '../../api/types';
 import { api } from '../../api/client';
 import { useSessionStore } from '../../state/session';
 import type { ViewId } from '../../three/cameraPresets';
 import { useUploadStore } from '../upload/uploadStore';
-import { OVERLAY_PHOTO_SLOTS, peekServerPhoto, releaseServerPhotos, serverPhotoUrl } from './serverPhoto';
+import { photoCamerasOf } from './photoCamera';
+import { chooseOverlayPhoto, prefetchServerPhotos, releaseServerPhotos } from './serverPhoto';
 
 let watching = false;
 
@@ -20,28 +24,27 @@ function watchSession(): void {
 }
 
 /**
- * Görünümün fotoğrafının adresi; o açıdan fotoğraf yoksa (alt görünüm, yüklenmemiş profil) null. Sunucu fotoğrafı
- * yüklenirken kısa bir süre null döner.
+ * Görünümün fotoğrafının adresi. İşte o açının kamerası yoksa (alt görünüm, yüz bulunamayan ya da yüklenmemiş açı,
+ * metadata henüz gelmedi) null. Sunucu fotoğrafı yüklenirken kısa bir süre null döner. İş yoksa (geliştirme) önizleme.
  */
 export function useOverlayPhotoUrl(view: ViewId): string | null {
   const jobId = useSessionStore((state) => state.jobId);
-  const slot = view === 'bottom' ? null : view;
+  const metadata = useSessionStore((state) => state.metadata);
+  const slot: PhotoSlot | null = view === 'bottom' ? null : view;
   const preview = useUploadStore((state) => (slot ? (state.slots[slot]?.previewUrl ?? null) : null));
+  // Kamerası olan açılar; dizi metadata değişmedikçe aynı kalır.
+  const cameraSlots = useMemo(() => photoCamerasOf(metadata).map((camera) => camera.view), [metadata]);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
 
   useEffect(() => {
     watchSession();
-    if (!jobId) return;
+    if (!jobId || cameraSlots.length === 0) return;
     let active = true;
-    for (const each of OVERLAY_PHOTO_SLOTS) void serverPhotoUrl(api, jobId, each).then(() => active && refresh());
+    void prefetchServerPhotos(api, jobId, cameraSlots, () => active && refresh());
     return () => {
       active = false;
     };
-  }, [jobId]);
+  }, [jobId, cameraSlots]);
 
-  if (!slot) return null;
-  if (!jobId) return preview;
-  const server = peekServerPhoto(jobId, slot);
-  if (server === undefined) return null; // yükleniyor
-  return server ?? preview;
+  return chooseOverlayPhoto({ slot, jobId, cameraSlots, preview });
 }
