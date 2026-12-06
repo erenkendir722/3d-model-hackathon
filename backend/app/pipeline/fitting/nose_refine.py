@@ -53,6 +53,12 @@ OBLIQUE_MIDLINE_ONLY = True
 PROF_WEIGHT = 4.2
 PROF_INFRA_FRAC = 0.35  # 90° silüet alt sınırını pronasale'den columella_point'e doğru uzatma oranı
 _NOSE_MIDLINE_MP = {9, 168, 6, 197, 195, 5, 4, 1, 19, 94, 2, 98, 327}
+# Ters üçgen onarımı: profil silüeti yalnız dar orta hat zincirini (|x| ≤ 4,5 mm) öne çekince yanlar geride kalıp
+# üçgenler katlanıyordu (14 kişide 5 foto 519, 3 foto 144 ters üçgen; tarayıcı ters yüzü çizmez → burunda delik).
+# İnce ayardan sonra ters üçgen çevresinde yer değiştirme komşu ortalamasına yumuşatılır: ters üçgen 0/0, 5 foto
+# kendi profiline kontur 2,51 -> 2,29 mm, silüet kemeri fotoğrafla r +0,08 -> +0,49; 3 foto kont/sıra değişmedi.
+# Optimizasyona normal menteşe cezası eklemek Adam ile salındı (kont 3,74 -> 4,86), elendi.
+UNFOLD_MAX_ITER = 60
 
 
 @dataclass
@@ -285,6 +291,69 @@ def _project_np(pts: np.ndarray, cam_dict: dict[str, Any]) -> tuple[np.ndarray, 
     z = np.maximum(cam_pts[:, 2], 1e-6)
     uvw = cam_pts @ k_mat.T
     return (uvw[:, :2] / z[:, None]).astype(np.float64), z
+
+
+def _unfold_flipped(
+    v_base: np.ndarray,
+    v_ref: np.ndarray,
+    faces: np.ndarray,
+    envelope: np.ndarray,
+    max_iter: int = UNFOLD_MAX_ITER,
+) -> tuple[np.ndarray, int, int]:
+    """Ters dönen üçgenlerin vertex'lerinde (ve 1 halkasında) yer değiştirmeyi komşu ortalamasına yumuşatır.
+
+    Yalnız zarf içi (envelope > 0) vertex'ler değişir; ters üçgen kalmayınca durur. (vertex'ler, kalan ters üçgen,
+    yineleme) döner. Yer değiştirme alanı yerelde düzleşince üçgen yönü oturtmanınkine döner.
+    """
+    delta = (v_ref - v_base).astype(np.float64)
+    n_v = len(v_base)
+    e = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    e = np.concatenate([e, e[:, ::-1]])
+    from scipy.sparse import coo_matrix
+
+    adj = coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n_v, n_v)).tocsr()
+    adj.data[:] = 1.0
+    deg = np.asarray(adj.sum(axis=1)).ravel()
+    movable = envelope > 0
+    f_env = faces[movable[faces].any(axis=1)]
+    vb = v_base.astype(np.float64)
+    n0 = np.cross(vb[f_env[:, 1]] - vb[f_env[:, 0]], vb[f_env[:, 2]] - vb[f_env[:, 0]])
+
+    def flipped() -> np.ndarray:
+        v = vb + delta
+        n1 = np.cross(v[f_env[:, 1]] - v[f_env[:, 0]], v[f_env[:, 2]] - v[f_env[:, 0]])
+        return f_env[(n0 * n1).sum(axis=1) < 0]
+
+    bad = flipped()
+    it, rings, prev = 0, 1, len(bad)
+    while len(bad) and it < max_iter:
+        sel = np.zeros(n_v, bool)
+        sel[bad.ravel()] = True
+        for _ in range(rings):  # takılırsa komşuluk genişler
+            sel |= np.asarray(adj[sel].sum(axis=0)).ravel() > 0
+        sel &= movable
+        avg = (adj @ delta) / np.maximum(deg, 1.0)[:, None]
+        delta[sel] = avg[sel]
+        bad = flipped()
+        it += 1
+        if len(bad) >= prev:
+            rings = min(rings + 1, 6)
+        prev = len(bad)
+    return (vb + delta).astype(np.float32), len(bad), it
+
+
+def flipped_face_count(v_before: np.ndarray, v_after: np.ndarray, faces: np.ndarray) -> int:
+    """Normali ters dönen (n_önce · n_sonra < 0) üçgen sayısı; yalnız yeri değişen üçgenler sayılır."""
+    moved = (np.abs(v_after - v_before) > 1e-7).any(axis=1)[faces].any(axis=1)
+    if not moved.any():
+        return 0
+    f = faces[moved]
+
+    def nrm(v: np.ndarray) -> np.ndarray:
+        v = v.astype(np.float64)
+        return np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+
+    return int(((nrm(v_before) * nrm(v_after)).sum(axis=1) < 0).sum())
 
 
 def _dorsum_profile_chain_indices(vertices: np.ndarray, nose_ids: list[int], lms_idx: dict[str, int]) -> np.ndarray:
@@ -595,6 +664,12 @@ def refine_nose(
     with torch.no_grad():
         delta_final = MAX_OFFSET_M * torch.tanh(raw_delta / MAX_OFFSET_M) * env_t
         v_refined = (v_base_t + delta_final).detach().cpu().numpy().astype(np.float32)
+    if UNFOLD_MAX_ITER > 0:
+        v_refined, n_left, n_iter = _unfold_flipped(
+            v_base_np, v_refined, faces, envelope_np, max_iter=UNFOLD_MAX_ITER
+        )
+        if n_iter:
+            log.info("ters üçgen onarımı: %d yineleme, kalan %d", n_iter, n_left)
 
     err_after_list = [
         e

@@ -351,3 +351,34 @@ def test_capraz_orta_hat_secimi_kanat_olugunu_haric_tutar():
         assert mid_pt in nr._NOSE_MIDLINE_MP
     for lat_pt in (129, 358, 49, 279, 79, 309):
         assert lat_pt not in nr._NOSE_MIDLINE_MP
+
+
+def test_ters_ucgen_onarimi_katlanmayi_acar_kenari_korur():
+    """İnce ayar sonrası katlanan (ters dönen) üçgenler yerel yumuşatmayla açılır; zarf dışı ve uzak vertex'ler sabit."""
+    pytest.importorskip("scipy")
+    from app.pipeline.fitting import nose_refine as nr
+
+    n = 9
+    xs, ys = np.meshgrid(np.arange(n, dtype=np.float32), np.arange(n, dtype=np.float32))
+    v = np.stack([xs.ravel(), ys.ravel(), np.zeros(n * n, np.float32)], axis=1) * 0.002
+    faces = []
+    for r in range(n - 1):
+        for c in range(n - 1):
+            a, b, d, e = r * n + c, r * n + c + 1, (r + 1) * n + c, (r + 1) * n + c + 1
+            faces += [(a, b, e), (a, e, d)]
+    faces = np.asarray(faces, np.int64)
+    env = np.zeros(n * n, np.float32)
+    env[[r * n + c for r in range(1, n - 1) for c in range(1, n - 1)]] = 1.0
+    moved = v.copy()
+    center = 4 * n + 4
+    moved[center, :2] += 0.0035  # komşularının ötesine: çevresindeki üçgenler ters döner
+    assert nr.flipped_face_count(v, moved, faces) > 0
+    fixed, left, it = nr._unfold_flipped(v, moved, faces, env, max_iter=60)
+    assert left == 0 and it > 0
+    assert nr.flipped_face_count(v, fixed, faces) == 0
+    assert np.allclose(fixed[env == 0], v[env == 0])  # zarf dışı kıpırdamaz
+    far = 1 * n + 1  # katlanmadan uzak köşe vertex'i
+    assert np.allclose(fixed[far], moved[far])
+    # Katlanma yoksa dokunmaz
+    same, _, it0 = nr._unfold_flipped(v, v + 0.0001, faces, env, max_iter=60)
+    assert it0 == 0 and np.allclose(same, v + 0.0001)
