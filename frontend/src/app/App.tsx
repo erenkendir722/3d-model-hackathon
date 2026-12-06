@@ -38,13 +38,14 @@ function HealthBadge() {
   return <Badge color="green">{tr.status.healthOk(health.device)}</Badge>;
 }
 
-function ScreenNav() {
+function ScreenNav({ fullWidth = false }: { fullWidth?: boolean }) {
   const screen = useSessionStore((s) => s.screen);
   const goTo = useSessionStore((s) => s.goTo);
   const ready = useSessionStore(isModelReady);
   return (
     <Tooltip label={tr.nav.needsModel} disabled={ready}>
       <SegmentedControl
+        fullWidth={fullWidth}
         aria-label={tr.nav.label}
         value={screen}
         onChange={(value) => goTo(value as Screen)}
@@ -119,26 +120,39 @@ const SCREENS: Record<Screen, ComponentType> = {
 };
 
 // Uygulama kabuğu (Arda). Akış: Yükleme → Düzenleme ↔ Karşılaştırma.
+// Başlık genişliği: her şey tek satırda ~920 px ister. md (992 px) altında başlık gizlenir; sm (768 px) altında
+// ekran seçimi ikinci satıra tam genişlikte iner ve canlı saat gizlenir (saat masaüstü ekran kaydı içindir, F18).
 export function App() {
   const screen = useSessionStore((s) => s.screen);
   const ScreenView = SCREENS[screen];
   return (
-    <AppShell header={{ height: 56 }} padding="md">
+    <AppShell header={{ height: { base: 100, sm: 56 } }} padding="md">
       <AppShell.Header>
-        <Group h="100%" px="md" justify="space-between" wrap="nowrap">
-          <Title order={3} visibleFrom="sm">
+        <Group h={56} px="md" justify="space-between" wrap="nowrap">
+          <Title order={3} visibleFrom="md" style={{ whiteSpace: 'nowrap' }}>
             {tr.app.title}
           </Title>
-          <ScreenNav />
-          <Group gap="md" wrap="nowrap">
+          <Box visibleFrom="sm">
+            <ScreenNav />
+          </Box>
+          {/* Telefonda bu satırda yalnız bu grup var: sağa yaslanır. Geniş ekranda eski yerleşim (space-between). */}
+          <Group gap="md" wrap="nowrap" ml={{ base: 'auto', sm: 0 }}>
             <ExportButton />
             <HealthBadge />
-            <LiveClock />
+            <Box visibleFrom="sm">
+              <LiveClock />
+            </Box>
           </Group>
         </Group>
+        <Box hiddenFrom="sm" px="md">
+          <ScreenNav fullWidth />
+        </Box>
       </AppShell.Header>
       <AppShell.Main>
+        {/* key: ekran değişince kaydırma başa döner (telefonda yükleme ekranının sonunda basılan düğme, düzenleme
+            ekranını araç listesinin ortasında açıyordu). */}
         <Box
+          key={screen}
           h="calc(100dvh - var(--app-shell-header-height, 56px) - 2 * var(--mantine-spacing-md))"
           style={{ overflowY: 'auto' }}
         >

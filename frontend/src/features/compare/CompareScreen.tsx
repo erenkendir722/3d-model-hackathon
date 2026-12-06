@@ -297,7 +297,8 @@ export function CompareScreen() {
           ]}
         />
         <ViewButtons active={view.id} onSelect={goToView} />
-        <Group gap="md" wrap="nowrap">
+        {/* wrap: telefonda anahtarlar ve doku/kil seçimi alt satıra iner (nowrap'te "Kil" ekran dışında kalıyordu). */}
+        <Group gap="md" wrap="wrap">
           <Tooltip label={tr.measure.unavailable} disabled={measurable}>
             <div>
               <Switch
@@ -328,7 +329,7 @@ export function CompareScreen() {
             ]}
           />
         </Group>
-        <Group gap="sm" wrap="nowrap">
+        <Group gap="sm" wrap="wrap">
           {canOverlay && (
             <Switch
               size="sm"
@@ -368,7 +369,10 @@ export function CompareScreen() {
           pos="relative"
           gap={curtain ? 0 : 'md'}
           direction={{ base: 'column', sm: 'row' }}
-          style={{ flex: 1, minHeight: 360 }}
+          // Telefonda paneller alt alta: araç çubuğu satırlara bölünür, 360 px'te her panel ~170 px kalıyordu.
+          // 520 px ile her panel ~250 px; sığmazsa ekran kayar.
+          mih={{ base: 520, sm: 360 }}
+          style={{ flex: 1 }}
         >
           <ViewerPane
             url={url}
