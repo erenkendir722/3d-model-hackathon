@@ -37,7 +37,32 @@
   - [ ] Bildirimler kapalı; kayıtta kişisel bildirim görünmemeli.
   - [ ] Gereksiz uygulamalar kapalı.
 
-## 2. Test öncesi (12:00–12:25)
+## 2. Prova R1 (08:30): 3 dev kişisiyle tam protokol ve süreler
+
+- **Nerede:** demo makinesinde (aday: Ayhan'ın RTX 4060'lı laptop'u). FLAME dosyası ve dev seti yalnız orada; Eren'in Mac'inde `assets/flame/` ve `data/dev/` boş.
+- **Amaç:** 10 dk sınırını gerçek akışla doğrulamak, rapor §5.1–§5.2 ve sunum slayt 2 için sayıları almak, doku bayraklarının varsayılanına karar vermek.
+
+- [ ] **Hazırlık:**
+  - [ ] `git switch main && git pull --rebase origin main`; bağımlılık değiştiyse `make setup-pipeline`.
+  - [ ] `make check` geçti. FLAME'li makinede `test_full_flow` da geçmeli (#54).
+  - [ ] `.env`'de doku ayarları varsayılanda: `BURUN_TEXTURE_SIZE=2048`, `BURUN_TEXTURE_EQUALIZE` ve `BURUN_TEXTURE_MULTIBAND` silinmiş ya da `false`.
+- [ ] **Süre ölçümü (her dev kişisi için; yalnız sayı yazar, dosya adı ya da görüntü yazmaz):**
+  ```bash
+  cd backend
+  mkdir -p ../docs/report/olcum
+  uv run python ../scripts/demo_timing.py ../data/dev/<kisi1> --runs 3 --json ../docs/report/olcum/r1_k1.json
+  uv run python ../scripts/demo_timing.py ../data/dev/<kisi2> --runs 3 --json ../docs/report/olcum/r1_k2.json
+  uv run python ../scripts/demo_timing.py ../data/dev/<kisi3> --runs 3 --json ../docs/report/olcum/r1_k3.json
+  uv run python ../scripts/timing_to_report.py ../docs/report/olcum/r1_k{1,2,3}.json   # rapor tabloları
+  ```
+  - Kişi 1 için bir kez de uçtan uca (yükleme ve indirme dahil, F18): `make demo` açıkken `--server http://127.0.0.1:8000` ekleyip `r1_k1_sunucu.json`.
+  - JSON'lar yalnız sayı ve kod taşır; commit edilebilir. Çıktıyı gruba olduğu gibi yapıştırın.
+- [ ] **Doku bayrakları (A/B, Kişi 1):** aynı komut, önce `BURUN_TEXTURE_EQUALIZE=true`, sonra buna ek olarak `BURUN_TEXTURE_MULTIBAND=true` ile (`--runs 1`). `texture` aşamasının süresi not edilir. Görsele yalnız Eren bakar; varsayılanlara o karar verir.
+- [ ] **Tam protokol (arayüzle, §4'teki adımlar):** OBS kaydı 1 dk denenir (saniyeli saat görünüyor mu?). Kişi 1–3 için toplu bırak → Oluştur → 2–3 araç → dışa aktar (GLB, OBJ zip, JSON, pafta). Dosyalar açılıyor mu? Ardından deneme çıktıları ve kaydı silinir.
+- [ ] **Karar:** en kötü toplam 300 sn'yi geçerse §1'deki sıra uygulanır (1024 doku, video 12 kare, iterasyon). Hiçbir tur başarısız olmamalı; olursa hata kodu gruba yazılır.
+- [ ] **Kayıt:** sayılar rapor §1, §5.1, §5.2'ye (`_X_`) ve sunum slayt 2/6'ya işlenir; bu listede §1 "Süre ölçümü" kutusu işaretlenir.
+
+## 3. Test öncesi (12:00–12:25)
 
 - [ ] **Sürüm:**
   - [ ] `v1.0.0` etiketi push edildi.
@@ -59,7 +84,7 @@
   - [ ] Uygulama başlığındaki canlı saat de kayıtta görünüyor.
 - [ ] **Ağ:** telefondan hotspot hazır.
 
-## 3. Test üretimi (12:25–12:50)
+## 4. Test üretimi (12:25–12:50)
 
 - [ ] 12:25'te kayıt başladı.
 - [ ] 12:30'da gelen veriler `data/test/kisi1..3` klasörlerine kopyalandı. Başka bir yere (Masaüstü, İndirilenler) kopyalanmaz.
@@ -76,7 +101,7 @@
   - Bir deneme 2 dakikayı geçerse sunucu yeniden başlatılır ve tekrar denenir.
   - Olmazsa aynı veriyle yedek makineye geçilir. Kayıt açık kalır.
 
-## 4. Teslim (13:00, panel kapanmadan)
+## 5. Teslim (13:00, panel kapanmadan)
 
 Panel: hackathon.prosicht.com. Takım kodu 7QNBK (PDF "6 karakter" diyor; organizasyona teyit ettirilecek).
 
@@ -93,7 +118,7 @@ Panel: hackathon.prosicht.com. Takım kodu 7QNBK (PDF "6 karakter" diyor; organi
 - [ ] Proje raporu (PDF). Format organizasyondan bekleniyor.
 - [ ] Yükleme onayının ekran görüntüsü alındı.
 
-## 5. Etkinlik sonu
+## 6. Etkinlik sonu
 
 - [ ] `make purge` çalıştırıldı: demo makinesinde, yedek makinede ve herkesin laptop'unda.
 - [ ] Elle silinenler:
