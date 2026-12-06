@@ -16,6 +16,7 @@
 | GET | `/api/jobs/{id}/model.glb` | Dokulu, düzenlenmemiş model |
 | GET | `/api/jobs/{id}/metadata.json` | vertex_map, kameralar, süreler |
 | GET | `/api/jobs/{id}/export.zip` | GLB + OBJ/MTL/PNG |
+| GET | `/api/jobs/{id}/photos/{slot}.jpg` | Oturtmada kullanılan fotoğraf (bindirme görünümü) |
 | DELETE | `/api/jobs/{id}` | İşe ait tüm kişisel veriyi (girdiler + çıktılar) siler |
 
 ### `GET /api/health`
@@ -84,6 +85,18 @@ HTTP 400 yalnız iki durumda döner: zorunlu bir alan eksikse (`MISSING_PHOTO`) 
 - `status`: `queued | running | done | error`
 - `stage`: `queued | io | landmarks | fitting | nose_refine | texture | export | done`
 - `error` yalnız `status = "error"` iken doludur ve bir `Issue` taşır (`UNSUPPORTED_FILE` ya da `PIPELINE_FAILED`). Akış yedek yollarla devam ettiyse bu durum `warnings` içinde görünür (ör. ön fotoğrafta yüz yoksa `FACE_NOT_FOUND`).
+
+### `GET /api/jobs/{id}/photos/{slot}.jpg`
+
+Bindirme görünümünün arka planı. Yüklenen dosya yerine bunu kullanın: Chrome HEIC açamıyor.
+
+- `slot`: `front | right45 | left45 | right90 | left90`. Bilinmeyen alan 422 döner.
+- **200 `image/jpeg`:** oturtmada kullanılan görüntünün kendisi (`io.load_image` çıktısı): EXIF yönü uygulanmış, uzun kenarı 1600 px'e küçültülmüş. Boyutu `metadata.json → cameras` içindeki aynı `view`'in `width × height` değeriyle birebir aynıdır, K matrisi doğrudan bu görüntüye uyar.
+- **404:** iş yok, iş silinmiş ya da o alana fotoğraf yüklenmemiş.
+- `Cache-Control: no-store`: "Verilerimi sil"den sonra tarayıcı önbelleğinde yüz fotoğrafı kalmaz.
+- Fotoğraf yüklenmiş ama o açıda yüz bulunamamışsa kamerası `cameras`'ta yer almaz; uç yine 200 döner. Arayüz yalnız kamerası olan alanları ister.
+- Akışa dokunmaz: dosya istek gelince yeniden işlenir. 12 MP JPEG'de ~0,2 sn sürer, yanıt ~330 KB'tır (M serisi Mac).
+- Uç yeni dosya ya da günlük kaydı yazmaz. Kaynak, iş klasöründeki yüklenen fotoğraftır (`data/runtime/<iş>/inputs/`). `DELETE /api/jobs/{id}` ve `make purge` onu da siler.
 
 ## `metadata.json`
 

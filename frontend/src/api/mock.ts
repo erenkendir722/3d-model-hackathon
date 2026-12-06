@@ -46,6 +46,8 @@ interface MockJob {
   /** Yedek yola geçildiyse (ör. ön fotoğrafta yüz yok) iş boyunca dönen uyarılar. */
   warnings: Issue[];
   failed: boolean;
+  /** Yüklenen fotoğraflar: `photos/<alan>.jpg` bunları döndürür (sunucudaki işlenmiş kopyanın yerine). */
+  photos: Partial<Record<PhotoSlot, File>>;
 }
 
 /** Aşamalar ve toplam sürenin hangi payını aldıkları (≈ PLAN.md §3 süre bütçesi). */
@@ -159,6 +161,7 @@ export function createMockApi({ latencyMs = 250, durationS = 8, now = Date.now }
         videoFrames: video ? 9 : 0,
         warnings: named('FACE_NOT_FOUND', photos.front) ? [issue('FACE_NOT_FOUND')] : [],
         failed: Object.values(photos).some((file) => named('PIPELINE_FAILED', file)),
+        photos: { ...photos },
       });
       return { job_id: jobId };
     },
@@ -192,12 +195,16 @@ export function createMockApi({ latencyMs = 250, durationS = 8, now = Date.now }
       jobs.delete(jobId);
     },
 
-    // Sahte modda dosya yok: görüntüleyici yer tutucu kafayı gösterir, indirme düğmeleri kapalı kalır.
+    // Sahte modda model dosyası yok: görüntüleyici yer tutucu kafayı gösterir, indirme düğmeleri kapalı kalır.
+    // Fotoğraflar (`photos/<alan>.jpg`) yüklenen dosyanın kendisidir; o alan yüklenmediyse 404.
     jobFileUrl: () => null,
 
     async fetchJobFile(jobId, file) {
       await wait();
-      throw new ApiError(404, `/api/jobs/${jobId}/${file}`);
+      const slot = /^photos\/(\w+)\.jpg$/.exec(file)?.[1] as PhotoSlot | undefined;
+      const photo = slot === undefined ? undefined : jobs.get(jobId)?.photos[slot];
+      if (photo === undefined) throw new ApiError(404, `/api/jobs/${jobId}/${file}`);
+      return photo;
     },
   };
 }

@@ -74,6 +74,17 @@ describe('sahte sunucu', () => {
     expect(done.timings.total).toBe(10);
   });
 
+  it('photos/<alan>.jpg yüklenen fotoğrafı döndürür; yüklenmeyen alan ve silinen iş 404', async () => {
+    const { api } = clockApi();
+    const front = photo('a.jpg');
+    const { job_id } = await api.reconstruct({ photos: { front, right45: photo('b.jpg'), left45: photo('c.jpg') } });
+    expect(await api.fetchJobFile(job_id, 'photos/front.jpg')).toBe(front);
+    await expect(api.fetchJobFile(job_id, 'photos/left90.jpg')).rejects.toMatchObject({ status: 404 });
+    await expect(api.fetchJobFile(job_id, 'model.glb')).rejects.toMatchObject({ status: 404 });
+    await api.deleteJob(job_id);
+    await expect(api.fetchJobFile(job_id, 'photos/front.jpg')).rejects.toMatchObject({ status: 404 });
+  });
+
   it('silinen iş 404 döner', async () => {
     const { api } = clockApi();
     const { job_id } = await api.reconstruct({
