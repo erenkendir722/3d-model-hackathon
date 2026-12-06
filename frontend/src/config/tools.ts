@@ -70,7 +70,9 @@ export const TOOLS: Record<ToolId, ToolDef> = {
   alar_base_width: {
     id: 'alar_base_width',
     label: 'Kanat tabanı genişliği',
-    description: 'Burun kanatlarının tabanını daraltır (−) ya da genişletir (+).',
+    description:
+      'Burun kanatlarının tabanını daraltır (−) ya da genişletir (+). Kanatların en geniş yeri (al–al) değişmez; onu ' +
+      '"Kanat açıklığı" ayarlar.',
     unit: 'mm', min: -4, max: 2, step: 0.1, level: 'basic',
     referenceViews: ['front', 'bottom'], symmetric: true,
   },
