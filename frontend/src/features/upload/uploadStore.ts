@@ -21,10 +21,10 @@ export const POLL_MS = 250;
 /** Art arda bu kadar yoklama hatasından sonra (≈10 sn) vazgeçilir. */
 const MAX_POLL_FAILURES = 40;
 /**
- * "Oluştur"dan bu yana üst süre sınırı (hız bütçesi ≤30 sn, sınır 60 sn; üstüne pay). Aşılırsa yoklama bırakılır.
- * Asılı kalan istek de bu anda kesilir (fetch'in kendi zaman aşımı yok).
+ * "Oluştur"dan bu yana üst süre sınırı: 15 dk. Yarışma sınırı 10 dk; arayüz sınırdan önce vazgeçmesin.
+ * Aşılırsa yoklama bırakılır. Asılı kalan istek de bu anda kesilir (fetch'in kendi zaman aşımı yok).
  */
-export const MAX_GENERATE_MS = 90_000;
+export const MAX_GENERATE_MS = 900_000;
 
 class GenerateTimeout extends Error {}
 
