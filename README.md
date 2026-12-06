@@ -61,7 +61,7 @@ Tarayıcı (React + three.js)                      Backend (FastAPI + PyTorch, y
   Yükleme: 3 foto + isteğe bağlı profil + video ─► io: EXIF, HEIC, yeniden boyut, video kare seçimi
   Uygunluk uyarıları                     ◄────── quality: MediaPipe + bulanıklık/ışık/poz/ifade + YOLO26s-seg
   İlerleme + süre                        ◄────── fitting: çok açılı FLAME oturtma → burun ince ayarı (profil silüeti)
-                                                  texture: UV izdüşümü + görünürlük + ağırlıklı harmanlama + renk eşitleme
+                                                  texture: UV izdüşümü + görünürlük + harmanlama (ağırlıklı / çok bantlı) + renk eşitleme
   12 burun aracı (TS deformasyon motoru) ◄────── export: dokulu GLB + vertex_map + kameralar + süreler
   Karşılaştırma: yan yana · perde · ölçüm çizgileri · fark haritası · fotoğraf bindirme · pafta
   Dışa aktarma: orijinal GLB (+OBJ) · değişiklik JSON'u · pafta PNG/PDF
