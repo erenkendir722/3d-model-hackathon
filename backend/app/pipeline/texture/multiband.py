@@ -216,36 +216,74 @@ def texel_map(texel_index: np.ndarray, size: int, values: np.ndarray, fill: floa
     return out.reshape(size, size, *values.shape[1:])
 
 
-def seam_jump(texture: np.ndarray, label: np.ndarray) -> dict[str, float]:
+def weight_change(
+    texel_index: np.ndarray, size: int, weights: Sequence[np.ndarray]
+) -> tuple[np.ndarray, np.ndarray]:
+    """Komşu texel'ler arasında normalize ağırlık vektörünün değişimi (L1, 0–2).
+
+    Döner: yatay (S, S−1) ve dikey (S−1, S) değişim. 1'e yakın değer, ağırlığın bir görünümden ötekine birden
+    geçtiğini gösterir (örtülme kenarı, maske ya da kilit sınırı): v1'de dikişin asıl görüldüğü yerler.
+    Bellek görünüm sayısından bağımsızdır.
+    """
+    m = len(texel_index)
+    wsum = np.zeros(m, np.float32)
+    for w in weights:
+        wsum += w
+    covered = wsum > WSUM_EPS
+    inv = np.zeros(m, np.float32)
+    inv[covered] = 1.0 / wsum[covered]
+    h = np.zeros((size, size - 1), np.float32)
+    v = np.zeros((size - 1, size), np.float32)
+    for w in weights:
+        norm = np.zeros(size * size, np.float32)
+        norm[texel_index] = w * inv
+        norm = norm.reshape(size, size)
+        h += np.abs(np.diff(norm, axis=1))
+        v += np.abs(np.diff(norm, axis=0))
+    return h, v
+
+
+def seam_jump(
+    texture: np.ndarray,
+    label: np.ndarray,
+    change: tuple[np.ndarray, np.ndarray] | None = None,
+    abrupt: float = 0.5,
+) -> dict[str, float]:
     """Komşu texel çiftlerinde ortalama renk sıçraması (RGB uzaklığı, 0–255 ölçeğinde).
 
-    texture (S, S, 3); label (S, S) baskın görünüm, −1 = görülmeyen.
-    seam: baskın görünümün değiştiği çiftler. interior: aynı görünüme ait çiftler (dokunun doğal gradyanı).
-    seam / interior oranı 1'e ne kadar yakınsa dikiş o kadar görünmezdir.
+    texture (S, S, 3); label (S, S) baskın görünüm, −1 = görülmeyen; change: weight_change çıktısı.
+    seam: baskın görünümün değiştiği çiftler. abrupt: bunlardan ağırlığın birden değiştiği (L1 > abrupt) çiftler.
+    interior: aynı görünüme ait çiftler (dokunun doğal gradyanı). Oran 1'e ne kadar yakınsa dikiş o kadar
+    görünmezdir.
     """
-    seam_sum = interior_sum = 0.0
-    seam_n = interior_n = 0
+    sums = {"seam": 0.0, "abrupt": 0.0, "interior": 0.0}
+    counts = {"seam": 0, "abrupt": 0, "interior": 0}
     pairs = (
-        (texture[:, :-1], texture[:, 1:], label[:, :-1], label[:, 1:]),
-        (texture[:-1], texture[1:], label[:-1], label[1:]),
+        (texture[:, :-1], texture[:, 1:], label[:, :-1], label[:, 1:], change[0] if change else None),
+        (texture[:-1], texture[1:], label[:-1], label[1:], change[1] if change else None),
     )
-    for a, b, la, lb in pairs:
+    for a, b, la, lb, ch in pairs:
         valid = (la >= 0) & (lb >= 0)
         jump = np.linalg.norm(a.astype(np.float32) - b.astype(np.float32), axis=-1)
-        seam = valid & (la != lb)
-        same = valid & (la == lb)
-        seam_sum += float(jump[seam].sum())
-        seam_n += int(seam.sum())
-        interior_sum += float(jump[same].sum())
-        interior_n += int(same.sum())
-    seam_mean = seam_sum / seam_n if seam_n else 0.0
-    interior_mean = interior_sum / interior_n if interior_n else 0.0
-    return {
-        "seam": round(seam_mean, 3),
-        "interior": round(interior_mean, 3),
-        "ratio": round(seam_mean / interior_mean, 3) if interior_mean > 0 else 0.0,
-        "seam_pairs": seam_n,
+        groups = {"seam": valid & (la != lb), "interior": valid & (la == lb)}
+        if ch is not None:
+            groups["abrupt"] = groups["seam"] & (ch > abrupt)
+        for key, sel in groups.items():
+            sums[key] += float(jump[sel].sum())
+            counts[key] += int(sel.sum())
+    mean = {k: (sums[k] / counts[k] if counts[k] else 0.0) for k in sums}
+    interior = mean["interior"]
+    out = {
+        "seam": round(mean["seam"], 3),
+        "interior": round(interior, 3),
+        "ratio": round(mean["seam"] / interior, 3) if interior > 0 else 0.0,
+        "seam_pairs": counts["seam"],
     }
+    if change is not None:
+        out["abrupt"] = round(mean["abrupt"], 3)
+        out["abrupt_ratio"] = round(mean["abrupt"] / interior, 3) if interior > 0 else 0.0
+        out["abrupt_pairs"] = counts["abrupt"]
+    return out
 
 
 # ---------------------------------------------------------------- yardımcı

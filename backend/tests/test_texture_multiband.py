@@ -19,6 +19,7 @@ from app.pipeline.texture.multiband import (
     multiband_blend,
     seam_jump,
     texel_map,
+    weight_change,
 )
 
 
@@ -116,8 +117,14 @@ def test_brightness_seam_gradient_lower_than_v1(ramp_px):
     mb, _ = multiband_blend(ti, size, weights, _colors_of([dark, bright], ti))
     v1 = _v1(ti, weights, [dark, bright])
     label = texel_map(ti, size, dominant_view(weights), -1)
-    j_mb = seam_jump(texel_map(ti, size, mb), label)
-    j_v1 = seam_jump(texel_map(ti, size, v1), label)
+    change = weight_change(ti, size, weights)
+    j_mb = seam_jump(texel_map(ti, size, mb), label, change)
+    j_v1 = seam_jump(texel_map(ti, size, v1), label, change)
+    if ramp_px == 0:  # sert geçiş: ağırlık tek texel'de bir görünümden ötekine geçer (L1 = 2)
+        assert j_v1["abrupt_pairs"] == size and float(change[0].max()) == pytest.approx(2.0)
+        assert j_mb["abrupt"] < 0.5 * j_v1["abrupt"], (j_mb, j_v1)
+    else:  # 8 texel'lik rampada adım başına L1 = 0,25: ani geçiş sayılmaz
+        assert j_v1["abrupt_pairs"] == 0
     assert j_mb["seam_pairs"] > 0
     # Dikişin dokunun kendi gradyanını aşan kısmı (ortak ayrıntı gürültüsü iki tarafta da var)
     excess_mb = j_mb["seam"] - j_mb["interior"]
