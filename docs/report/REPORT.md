@@ -90,6 +90,7 @@ FLAME'in şekil uzayı burnu ortalamaya çekme eğilimindedir. Bu yüzden oturtm
 - **İzdüşüm:** her texel'in 3D noktası her kameraya izdüşürülür. Görünürlük Open3D ışın izlemeyle sınanır. Ağırlık = görünürlük × max(0, n·v)⁴ × kenar sönümü (görüntü kenarına 24 px'ten yakın izdüşümler sönümlenir). Yüzeye dik bakan görünüm baskın olur.
 - **Harmanlama:** ağırlıklı ortalama. Hiçbir fotoğrafın görmediği bölgeler ve UV adalarının çevresi push-pull dolgusuyla komşu renklerden doldurulur. Bu sayede gri ya da boş bölge kalmaz.
 - **Renk eşitleme (isteğe bağlı):** görünümler arası ışık farkı, örtüşen UV bölgesinde L\*a\*b\* uzayında kazanç (L için 0,7–1,4) ve kaydırma (a, b için ≤ 12) ile eşitlenir. Örtüşme 500 texel'den azsa o görünümde atlanır. Varsayılanı _X_ (dev setinde gözle kontrolden sonra karar verilecek).
+- **Çok bantlı harmanlama (isteğe bağlı):** her görünümün renk haritası UV uzayında Laplacian piramidine, normalize ağırlıkları Gauss piramidine ayrılır ve seviye seviye toplanır (Burt ve Adelson, 1983). Renk ve ışık farkı geniş bir bantta (2048 px'te ~64 texel), gözenek ve kirpik gibi ince ayrıntı dar bantta karışır. Böylece görünümün değiştiği yerde dikiş kalmaz ve ayrıntı bulanıklaşmaz. Göz, kaş, dudak ve burun deliğinde ince ayrıntı yalnız ön görünümden gelir. Görünüm haritaları tek tek işlenip birikimli toplandığından bellek görünüm sayısından bağımsızdır (2048 px'te ~240 MB). Adım hata verirse ağırlıklı ortalama kalır. Ek süre 2048 px'te 3 görünümle ~1,5 sn, video dahil 17 görünümle ~7 sn. Varsayılanı _X_.
 
 ### 3.6 Deformasyon araçları
 
@@ -225,14 +226,14 @@ Ekran görüntüleri: _X_ (yalnız izinli görseller).
 **Sınırlar**
 - FLAME'in kafa derisi saç hacmini taşımaz; saç dokuda düz bir yüzey olarak görünür.
 - Işık ve gölge dokuya gömülüdür; ışık ayrıştırma (albedo) yapılmadı.
-- Görünümler arası dikişler için çok bantlı (Laplacian piramidi) harmanlama yapılmadı; dikişleri ağırlıklı ortalama ve renk eşitleme yumuşatıyor.
+- Görünümler arası dikişleri renk eşitleme ve çok bantlı harmanlama yumuşatır, ama fotoğraflar arasındaki ışık farkının kendisi dokuda kalır.
 - Mutlak ölçek iris varsayımına bağlıdır (±%5).
 - Kulak ve boyun ayrıntısı sınırlıdır.
 - Ticari kullanım için YOLO modellerinin ve kalibrasyon verisinin lisanslanması ya da değiştirilmesi gerekir.
 
 **Daha fazla süreyle**
 - Diferansiyel render ile fotometrik ince ayar.
-- Işık ayrıştırma ve çok bantlı harmanlama.
+- Işık ayrıştırma.
 - Saç modeli.
 - Burun için daha yoğun nokta modeli.
 - Cerrahi tekniğe göre birkaç aracı birlikte süren hazır ayarlar (ör. taban daraltma ile kanat genişliği).
@@ -251,6 +252,7 @@ Ekran görüntüleri: _X_ (yalnız izinli görseller).
 ## Kaynakça
 
 - Li, T., Bolkart, T., Black, M. J., Li, H., Romero, J. (2017). Learning a model of facial shape and expression from 4D scans. *ACM Transactions on Graphics*, 36(6).
+- Burt, P. J., Adelson, E. H. (1983). A Multiresolution Spline with Application to Image Mosaics. *ACM Transactions on Graphics*, 2(4).
 - Lugaresi, C. vd. (2019). MediaPipe: A Framework for Building Perception Pipelines. arXiv:1906.08172.
 - Ablavatski, A. vd. (2020). Real-time Pupil Tracking from Monocular Video for Digital Puppetry. arXiv:2006.11341. (İris çapı 11,7 mm varsayımı.)
 - Lee, C.-H., Liu, Z., Wu, L., Luo, P. (2020). MaskGAN: Towards Diverse and Interactive Facial Image Manipulation. *CVPR*. (CelebAMask-HQ)
