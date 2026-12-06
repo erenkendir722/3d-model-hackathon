@@ -50,7 +50,11 @@
   - Ayna çiftleri simetrik.
   - Bölge dışında hareket yok.
   - Komşu vertex'ler arasında basamak yok.
-- **Uygulama içinde:** ölçüm aracındaki Δ kaydırıcı değeriyle örtüşür; fark haritasının tepe değeri de aynıdır. Demoda gösterilir.
+- **Uygulama içinde:**
+  - Ölçüm panelindeki Δ kaydırıcı değeriyle örtüşür.
+  - Öne/arkaya iten araçlarda (uç çıkıklığı, burun uzunluğu, kemer, kolumella, supratip, kök) fark haritasının tepe değeri de kaydırıcı değeriyle aynıdır.
+  - Genişlik araçlarında her taraf değerin yarısı kadar hareket eder ve harita yüzeye dik bileşeni gösterir (uç genişliği −3 mm → haritada ~1,3 mm). Bunlarda doğrulama ölçüm panelindeki Δ ile yapılır.
+  - Demoda uç çıkıklığıyla gösterilir.
 
 ## 6. Çözümünüz nerede yetersiz kaldı? Daha fazla süreniz olsa neyi geliştirirdiniz?
 
