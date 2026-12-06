@@ -90,17 +90,27 @@ def test_full_flow(client: TestClient) -> None:
     gltf, binary = _parse_glb(glb.content)
     n_vertices = gltf["accessors"][0]["count"]
 
-    # yüzler dışa bakmalı (glTF ön yüz = CCW)
+    meta = client.get(f"/api/jobs/{job_id}/metadata.json").json()
+
+    # Yüzler dışa bakmalı (glTF ön yüz = CCW). Ölçüt işaretli hacim: sarım ters dönerse negatif olur.
+    # "normal · merkez > 0" oranı yalnız dışbükey yer tutucu elipsoitte ~1'dir. FLAME kafası dışbükey değildir
+    # (göz küresinin arkası, burun delikleri, kulak kıvrımları); orada çoğunluk yeter (FLAME'li makinede ~0,8).
     view = gltf["bufferViews"]
     pos = np.frombuffer(binary, np.float32, n_vertices * 3, view[0]["byteOffset"]).reshape(-1, 3)
     idx = np.frombuffer(binary, np.uint32, gltf["accessors"][3]["count"], view[3]["byteOffset"]).reshape(
         -1, 3
     )
-    tri = pos[idx]
+    tri = pos[idx].astype(np.float64)
     face_n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
-    assert (np.einsum("ij,ij->i", face_n, tri.mean(axis=1)) > 0).mean() > 0.99
+    volume_cm3 = float(np.einsum("ij,ij->i", tri[:, 0], np.cross(tri[:, 1], tri[:, 2])).sum()) / 6 * 1e6
+    outward = float((np.einsum("ij,ij->i", face_n, tri.mean(axis=1)) > 0).mean())
+    detail = (
+        f"topoloji {meta['topology']}, işaretli hacim {volume_cm3:.0f} cm³, dışa bakan oran {outward:.3f}"
+    )
+    print(detail)
+    assert volume_cm3 > 0, detail
+    assert outward > (0.99 if meta["topology"] == "PLACEHOLDER" else 0.5), detail
 
-    meta = client.get(f"/api/jobs/{job_id}/metadata.json").json()
     assert meta["units"] == "m" and meta["frame"] == {"up": "+Y", "forward": "+Z", "left": "+X"}
     assert len(meta["vertex_map"]) == n_vertices
     if _HAS_PIPELINE:
