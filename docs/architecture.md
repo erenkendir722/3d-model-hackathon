@@ -26,23 +26,13 @@ Dışa aktarma: orijinal GLB (+OBJ) + değişiklik JSON + pafta PNG/PDF
 | `frontend/src/app, features/{upload,editor,compare,export,pafta}` | Arda | Ekran akışı, paneller, karşılaştırma, dışa aktarma, pafta |
 | `frontend/src/three, features/{deform,measure,heatmap,overlay}` | Anıl | Görüntüleyici, kameralar, deformasyon motoru, ölçümler, fark haritası, bindirme |
 
-## Süre bütçesi
+## Süre
 
-Demo makinesinde hedef ≤30 sn, kesin sınır 60 sn.
-
-| Aşama | Bütçe |
-|---|---|
-| Yükleme + EXIF + yeniden boyut | ≤2 sn |
-| MediaPipe (5 foto + ~12 video karesi) | ≤3 sn |
-| FLAME oturtma | ≤6 sn |
-| Burun ince ayarı | ≤4 sn |
-| Doku | ≤6 sn |
-| GLB yazma + indirme + ilk kare | ≤3 sn |
-| **Toplam** | **≈24 sn** |
+Süre bütçesi yok (6 Aralık 02:00 kararı), kalite önceliklidir. Tek kesin sınır yarışma kuralıdır: her kişinin modeli 10 dk içinde çıkmalı; Kişi 1'inki çıkmazsa takım puan alamaz.
 
 Süreye dahil olmayan ön hazırlık sunucu açılırken yapılır: MediaPipe ve torch ısınması, FLAME şablonu ve MediaPipe gömmesi, FLAME UV atlası (xatlas) ve raster.
 
-01:00'den itibaren her merge'den sonra süre ölçülür (`scripts/benchmark_pipeline.py`).
+Aşama süreleri her merge'den sonra yine ölçülür (`scripts/benchmark_pipeline.py`); ölçüm yalnız bilgi içindir.
 
 ## Yedek yollar ("Kişi 1'in modeli MUTLAKA çıkar" kuralı)
 

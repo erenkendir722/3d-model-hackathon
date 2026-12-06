@@ -52,7 +52,7 @@ Test günü ölçülecek.
 | Demo laptop | _TBD_ | _TBD_ | _TBD_ sn |
 | Yedek | _TBD_ | _TBD_ | _TBD_ sn |
 
-Hedef uçtan uca ≤30 sn, kesin sınır 60 sn. Aşama süreleri uygulamada ve `metadata.json` içinde görünür.
+Öncelik hızdan çok kalitedir; süre ölçülür ve bu tabloda raporlanır. Aşama süreleri uygulamada ve `metadata.json` içinde görünür.
 
 ## Mimari (özet)
 

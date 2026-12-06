@@ -29,7 +29,7 @@
 - **Not:** `deck.prosicht.com/v/12gii1pd2r` JavaScript ile çalışan bir slayt görüntüleyicisi olduğu için içeriği okunamadı. İçinde PDF'te olmayan bir bilgi varsa (program saati, jüri formu vb.) metnini yapıştırın, plana işlerim.
 
 ### TL;DR
-1. **Hız bonusu (+20) mimariyi belirliyor.** Akış hafif olacak: MediaPipe → FLAME'e çok açılı oturtma → burun ince ayarı → doku izdüşümü. Hedef uçtan uca **≤30 sn**.
+1. **Kalite öncelikli, süre bütçesi yok** (6 Aralık 02:00 kararı; önceki hedef ≤30 sn idi). Akış: MediaPipe → FLAME'e çok açılı oturtma → burun ince ayarı → doku izdüşümü. Süre ölçülür ama yalnız bilgi içindir; tek kesin sınır Kişi 1 için 10 dk.
 2. **Burun kişinin kendi burnu olacak.** 3–5 fotoğraf ve video karelerindeki yoğun burun noktaları ile ±90° profil silüeti kullanılacak.
 3. **Önce yerel, Colab yedek.** Sebebi kişisel veri kuralı ve ağ riski. Aynı kod her iki ortamda da çalışacak.
 4. **Önce tüm Must'lar (01:00), ardından tüm nice-to-have'ler (10:30 özellik dondurma).** Bonus hedefi 35/35.
@@ -56,7 +56,7 @@
 | B. Burun araçları | 30 | 6 temel araç (24 puan): çalışıyor mu, birim tutarlı mı, geçiş yumuşak mı, sonuç simetrik ve anatomik mi. Ek araçlar (6 puan). | 12 aracın hepsi. Birim testleriyle kanıtlanmış mm/derece doğruluğu. |
 | C. Öncesi/sonrası | 20 | 6 görünüm, yan yana + perde, araca göre görünüm, ölçüm çizgileri, fark haritası, pafta | Hepsi + **fotoğraf–model bindirme** (jüri modeli fotoğrafla aynı açıdan üst üste görür) |
 | D. Sunum & derinlik | 10 | Anlatım, gerekçe, lisans beyanı, sınırlar, demo akıcılığı | 7 slayt, 2 prova, hazır jüri cevapları |
-| Bonus hız | +5 / +10 / **+20** | Kişi 1 için yüklemeden düzenlenebilir modele süre: <5 / <3 / <1 dk. Ekran kaydından ölçülür. | Hedef ≤30 sn, ekranda kronometre |
+| Bonus hız | +5 / +10 / **+20** | Kişi 1 için yüklemeden düzenlenebilir modele süre: <5 / <3 / <1 dk. Ekran kaydından ölçülür. | Süre hedefi yok (02:00 kararı, kalite öncelikli); kademe ölçülen süreden çıkar, ekranda kronometre |
 | Bonus video | +5 | Video fotoğraflarla birlikte kullanılıyor mu | Video kareleri hem oturtmaya hem dokuya girer; arayüzde "Video: N kare" rozeti |
 | Bonus ek kişi | +5 × 2 | Kişi 2 ve 3: model 10 dk içinde çıkıyor, benzerlik ≥ "kabul edilebilir" | 3 kişi ~15 dk'da biter |
 
@@ -78,7 +78,7 @@
    - Tüm görünümlerdeki yoğun burun noktaları,
    - Profil silüeti,
    - Burun bölgesinde vertex düzeyinde ince ayar.
-3. **Önce yerel, Colab yedek.** Akış CPU'da da 60 sn'nin altında çalışacak şekilde tasarlanır (FLAME ≈5k vertex, ağır model yok). Gerekçeler:
+3. **Önce yerel, Colab yedek.** Akış CPU'da da çalışacak şekilde tasarlanır (FLAME ≈5k vertex, ağır model yok). Gerekçeler:
    - Test fotoğraflarını Colab'a göndermek "internete yükleme" sayılabilir.
    - Hackathon Wi-Fi'ı ve tünel kopabilir.
    - Fotoğraf yükleme süresi hız bonusunu yer.
@@ -100,7 +100,7 @@
    8. Sunumda kendi bilgisayarımızı mı bağlayacağız (HDMI/USB-C)?
 6. **VGGT yalnız deney; kritik yolda değil.** Çok görüntülü derinlik, burun ince ayarına ek bir terim olabilir. Ama sabit topoloji vermez, Mac'te ve CPU'da pratik değildir ve süresi henüz ölçülmedi.
    - CP3'ten (01:00) sonra, yalnız CUDA varsa ve `BURUN_ENABLE_VGGT=true` ise denenir: bf16, en fazla 5–7 kare.
-   - Akışa ancak süre bütçesini aşmıyorsa ve profil kontur hatasını ölçülebilir biçimde düşürüyorsa girer.
+   - Akışa ancak profil kontur hatasını ölçülebilir biçimde düşürüyorsa girer. Süresi ölçülür (bilgi için).
    - Lisans: kod ticari kullanıma açık (askerî kullanım hariç). Ağırlıklardan yalnız **VGGT-1B-Commercial** (başvuru formuyla) ticari kullanıma açık; orijinal VGGT-1B ✖.
 
 ---
@@ -142,7 +142,7 @@
 | Kod | Gereksinim | Sahip | Hedef saat |
 |---|---|---|---|
 | Teslim | README (kurulum, donanım, modeller + lisanslar, mimari), THIRD_PARTY_LICENSES, proje raporu (PDF), sunum (5–7 slayt), demo videosu (2–3 dk), üretim kaydı, modeller + JSON'lar | Eren (+ herkes) | 12:00–13:25 |
-| Hız | Uçtan uca ≤30 sn, kesin üst sınır 60 sn | Eren + Ayhan | Ölçüm 01:00'den itibaren |
+| Hız | Süre bütçesi yok (6 Aralık 02:00 kararı); süre ölçülür, yalnız bilgi için. Kesin sınır: kişi başına 10 dk (yarışma kuralı) | Eren + Ayhan | Ölçüm her merge'de |
 
 ---
 
@@ -366,9 +366,11 @@ Diğer hatalarda akış kendi yedeğini uygular ve durumu `warnings`'e yazar:
   - Izgara yanına başlık, tarih, değişiklik tablosu ve ölçümler eklenir.
   - PNG olarak; jsPDF ile A4 yatay PDF olarak indirilir.
 
-### Süre bütçesi (demo makinesi; hedef ≤30 sn, sınır 60 sn)
+### Süre (demo makinesi)
 
-| Aşama | Bütçe |
+6 Aralık 02:00: bütçe kaldırıldı, kalite önceliklidir. Tek kesin sınır yarışmanın kişi başına 10 dk kuralıdır. Aşağıdaki tablo ilk tasarımın bütçesidir; artık yalnız ölçümlerle karşılaştırmak için referanstır.
+
+| Aşama | İlk bütçe (referans) |
 |---|---|
 | Yükleme + EXIF + yeniden boyut | ≤2 sn |
 | MediaPipe + YOLO-seg (5 foto + ~12 video karesi) | ≤3 sn |
@@ -702,7 +704,7 @@ git switch main && git pull --rebase origin main
   - Yedek: aynı eğitim Ayhan'ın RTX 4060'ında yerelde de çalışır (seg 35 epoch, pose 50 epoch, batch 16).
 - **Çıktı:**
   - `.pt` ya da ONNX → `assets/weights/` (gitignored, takıma elden paylaşılır).
-  - CPU ve GPU süreleri entegrasyonda ölçülür; süre bütçesindeki MediaPipe satırına dahildir.
+  - CPU ve GPU süreleri entegrasyonda ölçülür; MediaPipe aşamasının süresine dahildir.
 - **Lisans:**
   - Ultralytics AGPL-3.0'dır; ticari kullanım için Enterprise lisansı gerekir.
   - CelebAMask-HQ, AFLW2000-3D ve FEI yalnız ticari olmayan araştırma içindir. AxonData örnek setinin lisansı doğrulanacak.
@@ -837,7 +839,7 @@ git switch main && git pull --rebase origin main
 | Fotoğraf kontrolü yanlış alarm verir ve Kişi 1'in üretimini durdurur | Uyarılar üretimi kilitlemez. Üretimi yalnız zorunlu dosyanın eksik/okunamaz olması ya da ön fotoğrafta yüz olmaması durdurur. Eşikler FEI dev setindeki yanlış alarm oranıyla ayarlanır. | Ayhan + Eren |
 | Yarışmadan önce yazılmış kod çekirdek akışa girer | Hazırlık klasöründeki video/renk modülü (14:40) kopyalanmaz; fikirleri (açı kutuları, renk eşitleme) `io.py` ve `texture/` içinde yeniden yazılır. Bu modül mediapipe 1.x'te olmayan `mp.solutions` API'sini kullanıyor; kurulu ortamda yaw hep 0 çıkar. | Ayhan + Eren |
 | **Kişi 1 modeli çıkmaz (sıfır puan)** | Her aşamada try/except ve yedek yol (profil/video atlanır, yalnız landmark ile oturtulur). Akış asla çökmez. 3 prova yapılır. İkinci makine aynı etiketle hazır. | Eren |
-| Süre >60 sn | Aşama bütçesi, ısınma, doku 1024'e düşürme, iterasyon azaltma. 01:00'den itibaren her merge'de ölçüm. | Eren + Ayhan |
+| Süre 10 dk sınırına yaklaşır | Isınma, doku 1024'e düşürme, iterasyon azaltma. Her merge'de ölçüm (bilgi için). | Eren + Ayhan |
 | Doku dikişleri / hayalet görüntü | İyi oturtma, segmentasyon maskesi, renk eşitleme, çok bantlı harmanlama. | Eren |
 | MediaPipe profilde başarısız olur | Profilde landmark yerine silüet; video karelerinden ara açılar. | Ayhan |
 | HEIC / EXIF / HEVC video / büyük dosya | `io.py` dönüştürür. Takımın telefonlarıyla (iPhone + Android) test edilir. | Eren |
