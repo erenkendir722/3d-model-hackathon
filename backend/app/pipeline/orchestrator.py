@@ -108,8 +108,13 @@ def _stage_io(ctx: Context) -> None:
                 raise JobFailed(issue("UNSUPPORTED_FILE")) from None
             log.warning("isteğe bağlı fotoğraf okunamadı, atlanıyor: %s", slot)
     if ctx.inputs.video is not None:  # +5 video bonusu; başarısızsa akış videosuz sürer
+        settings = get_settings()
         try:
-            ctx.video_frames = extract_video_frames(ctx.inputs.video)
+            ctx.video_frames = extract_video_frames(
+                ctx.inputs.video,
+                max_frames=max(1, settings.video_max_frames),
+                deadline_s=max(1.0, settings.video_deadline_s),
+            )
             log.info("video: %d kare seçildi", len(ctx.video_frames))
         except Exception:
             log.exception("video okunamadı, videosuz devam ediliyor")

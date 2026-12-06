@@ -382,7 +382,8 @@ Diğer hatalarda akış kendi yedeğini uygular ve durumu `warnings`'e yazar:
 
 Ölçüme dahil olmayan ön hazırlık:
 - MediaPipe/torch ısınması, YOLO ağırlıklarının yüklenmesi ve UV raster yüklemesi sunucu açılışında yapılır.
-- Video ~720p'de çözülür. Yaw açı kutularının her birinden en net kare seçilir; toplam 7–12 kare.
+- Video ~720p'de çözülür. Zaman ekseni 24 dilime bölünür, her dilimden en net kare aday olur (`BURUN_VIDEO_MAX_FRAMES`). Adaylardan yaw açı kutusu başına en net olanı seçilir; oturtmaya en çok 7 kare girer.
+  - Çözme üst sınırı 60 sn (`BURUN_VIDEO_DEADLINE_S`). 6 Aralık'a kadar 12 kare ve 6 sn idi; 6 sn'de 4K60 videonun yalnız ~%58'i çözülüyordu.
   - Kutular: 0°, ±25°, ±45°, ±75°. Yer kalırsa ±15° ve ±60° eklenir.
   - ±25° kareleri ön ile çapraz arasındaki doku boşluğunu (yanak–burun kanadı dikişi) kapatır.
 
