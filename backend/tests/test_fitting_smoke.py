@@ -340,3 +340,14 @@ def test_gozlem_izdusum_hatasi_yalniz_gecerli_noktalar():
     assert nr._obs_reproj_median_px(pts, idx, ob, cam) == pytest.approx(0.0, abs=1e-6)
     shifted = {**cam, "K": [[100.0, 0, 70], [0, 100.0, 50], [0, 0, 1]]}
     assert nr._obs_reproj_median_px(pts, idx, ob, shifted) == pytest.approx(20.0)
+
+
+def test_capraz_orta_hat_secimi_kanat_olugunu_haric_tutar():
+    """Çapraz MP gözleminde kanat/delik noktaları çıkıntıyı ezmesin diye yalnız orta hat sırt/uç/kolumella seçilir."""
+    from app.pipeline.fitting import nose_refine as nr
+
+    assert nr._NOSE_MIDLINE_MP.issubset(embedding.NOSE_MP_SET)
+    for mid_pt in (6, 197, 195, 4, 1, 19, 94, 2, 98, 327):
+        assert mid_pt in nr._NOSE_MIDLINE_MP
+    for lat_pt in (129, 358, 49, 279, 79, 309):
+        assert lat_pt not in nr._NOSE_MIDLINE_MP

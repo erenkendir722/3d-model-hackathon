@@ -47,6 +47,12 @@ YOLO_ALIGN_MAX_WORSENING_PX = 3.0
 UPPER_LIP_FADE_M = 0.003
 UPPER_LIP_HALF_WIDTH_M = (0.010, 0.020)  # |x| bu aralıkta 1 → 0
 UPPER_LIP_FOLLOW = 6e-3  # izleme terimi ağırlığı, mm² başına
+# Çapraz (45°) MP görünümlerinde yan kanat/delik noktaları (79/309, 49/279, 129/358) kanat oluğunu +2,5 mm öne çekip
+# burun çıkıntısını 3,4 mm bastırıyordu; kanat genişliği önden alınır, çaprazda yalnız orta hat sırt/uç/kolumella kullanılır.
+OBLIQUE_MIDLINE_ONLY = True
+PROF_WEIGHT = 4.2
+PROF_INFRA_FRAC = 0.35  # 90° silüet alt sınırını pronasale'den columella_point'e doğru uzatma oranı
+_NOSE_MIDLINE_MP = {9, 168, 6, 197, 195, 5, 4, 1, 19, 94, 2, 98, 327}
 
 
 @dataclass
@@ -479,8 +485,10 @@ def refine_nose(
         if vname not in cam_by_view:
             continue
         kt, rt, tt, diag = cam_tensors(cam_by_view[vname])
-        # YOLO-pose gözleminde yalnız ölçülen noktalar (valid) hedeftir; diğerleri NaN
-        ok = ob.valid[nose_mp_idx] if ob.valid is not None else np.ones(len(nose_mp_idx), dtype=bool)
+        # YOLO-pose gözleminde yalnız ölçülen noktalar (valid) hedeftir; çapraz MP'de yalnız orta hat kullanılır
+        ok = ob.valid[nose_mp_idx].copy() if ob.valid is not None else np.ones(len(nose_mp_idx), dtype=bool)
+        if OBLIQUE_MIDLINE_ONLY and is_oblique_observation(ob):
+            ok &= np.array([int(m) in _NOSE_MIDLINE_MP for m in nose_mp_idx], dtype=bool)
         if not ok.any():
             continue
         sel_t = torch.as_tensor(np.flatnonzero(ok), dtype=torch.long, device=device)
@@ -533,11 +541,14 @@ def refine_nose(
                 lm_w_sum += obs_w
             loss = loss + 1.4 * (lm_loss / max(lm_w_sum, 1e-6))
 
-        # Terim 2: ±90° profil silüeti (burun kökü/sırtı + uç tepe çıkıklığı).
+        # Terim 2: ±90° profil silüeti (burun kökü/sırtı + uç/infratip yuvarlaklığı + tepe çıkıklığı).
         if prof_cache:
             p_loss = torch.zeros((), dtype=torch.float32, device=device)
             chain_3d = v_cur[chain_t]
-            dorsum_ends = v_cur[[lms_idx["nasion"], lms_idx["pronasale"]]].detach()
+            infra_pt = (1.0 - PROF_INFRA_FRAC) * v_cur[lms_idx["pronasale"]] + PROF_INFRA_FRAC * v_cur[
+                lms_idx["columella_point"]
+            ]
+            dorsum_ends = torch.stack([v_cur[lms_idx["nasion"]], infra_pt], dim=0).detach()
             prn_3d = v_cur[lms_idx["pronasale"]].view(1, 3)
             for is_right, kt, rt, tt, diag, cx_map, band_px, tip_xy_t in prof_cache:
                 c_pts = chain_3d @ rt.T + tt
@@ -554,9 +565,9 @@ def refine_nose(
                 if tip_xy_t is not None:
                     c_prn = prn_3d @ rt.T + tt
                     px_prn = (c_prn @ kt.T)[0, :2] / c_prn[0, 2].clamp(min=1e-4)
-                    # Uç yatay çıkıklığını silüet tepesine tam, dikey satırını hafifçe oturt
-                    p_loss = p_loss + 0.5 * f_nn.huber_loss(px_prn[0] / diag, tip_xy_t[0] / diag, delta=0.012)
-            loss = loss + 3.2 * (p_loss / float(len(prof_cache)))
+                    # Uç yatay çıkıklığını silüet tepesine tam oturt
+                    p_loss = p_loss + 0.65 * f_nn.huber_loss(px_prn[0] / diag, tip_xy_t[0] / diag, delta=0.012)
+            loss = loss + PROF_WEIGHT * (p_loss / float(len(prof_cache)))
 
         # Terim 3: Önden YOLO-seg burun kanadı genişliği (A4)
         if front_alar_span_px is not None and "front" in cam_by_view:
