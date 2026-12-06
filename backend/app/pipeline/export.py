@@ -158,4 +158,4 @@ def write_zip(path: Path, mesh: MeshData, texture_jpeg: bytes, glb: bytes) -> No
 
 
 def write_metadata(path: Path, metadata: dict[str, Any]) -> None:
-    path.write_text(json.dumps(metadata, ensure_ascii=False, separators=(",", ":")))
+    path.write_text(json.dumps(metadata, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
