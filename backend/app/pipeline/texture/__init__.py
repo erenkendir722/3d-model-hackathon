@@ -27,11 +27,15 @@ from app.pipeline.texture.blending import (
     to_jpeg,
 )
 from app.pipeline.texture.projection import (
+    EYE_MASK_MARGIN_PX,
+    FLAME_HEAD_VERTEX_COUNT,
     FLAME_VERTEX_COUNT,
     Camera,
     Visibility,
     flame_ear_region,
+    flame_eye_region,
     flame_front_lock,
+    flame_nostril_cavity,
     foreground_mask_weight,
     texel_surface,
     view_weights,
@@ -68,10 +72,13 @@ def bake_texture(
     size: int,
     equalize: bool | None = None,
     masks: dict[str, Any] | None = None,
+    eye_masks: dict[str, np.ndarray] | None = None,
 ) -> BakeResult:
     """equalize: görünümler önden yana sırayla işlenir; her biri, önceki görünümlerle örtüşen texel'lerde
     birikmiş renge L*a*b* ile uydurulur (ön görünüm referanstır). None → ayar (BURUN_TEXTURE_EQUALIZE).
-    masks: görünüm → Masks; kişi maskesi kenar sönümü ve saç örnekleri (kafa arkası dolgusu) için."""
+    masks: görünüm → Masks; kişi maskesi kenar sönümü ve saç örnekleri (kafa arkası dolgusu) için.
+    eye_masks: görünüm → (H, W) göz açıklığı maskesi (MediaPipe kapak konturu); FLAME'de göz küresi yalnız
+    açıklık içinden, kapak yalnız açıklık dışından örnekler."""
     if equalize is None:
         from app.config import get_settings
 
@@ -93,6 +100,7 @@ def bake_texture(
     has_front = any(cam.view == "front" for cam, _ in views)
     front_lock = flame_front_lock(points) if (is_flame and has_front) else None
     ear_mask = flame_ear_region(points) if is_flame else None
+    regions = _flame_texel_regions(vertices, faces, normals, raster, points, vis) if is_flame else None
     lap("setup")
 
     coverage: dict[str, float] = {}
@@ -112,6 +120,8 @@ def bake_texture(
                     hair_samples.append(h_pts[:: max(1, len(h_pts) // 2000)].astype(np.float32))
             fg_w = foreground_mask_weight(fg_bool)
         w, px = view_weights(points, texel_n, cam, vis, fg_weight=fg_w, front_lock=front_lock, ear_mask=ear_mask)
+        if regions is not None:
+            w = _apply_region_validity(w, px, cam, regions, eye_masks.get(cam.view) if eye_masks else None)
         per_view_w.append(w)
         per_view_px.append(px)
         coverage[cam.view] = round(float((w > 0).mean()), 3)
@@ -151,6 +161,9 @@ def bake_texture(
     texel_color = np.zeros((len(points), 3), np.float32)
     texel_color[covered] = acc[covered] / wsum[covered, None]
     unseen = round(float(1 - covered.mean()), 3)
+    if regions is not None:
+        covered = _fill_flame_regions(texel_color, covered, points, regions, ear_mask)
+        lap("regions")
 
     if is_flame and masks is not None:
         texel_color, fill_covered = seed_flame_back_of_head(texel_color, covered, points, texel_n, hair_samples)
@@ -172,3 +185,132 @@ def bake_texture(
             {k: (c.l_gain, c.a_shift, c.b_shift) for k, c in corrections.items()},
         )
     return BakeResult(jpeg=jpeg, coverage=coverage, unseen=unseen, timings=timings, corrections=corrections)
+
+
+# ---------------------------------------------------------------- FLAME bölge kuralları (blending öncesi)
+
+NOSTRIL_RING_AO_MAX = 0.3  # cep gölgesinin taban rengi: burun deliği çevresinde açık (AO < 0,3) görülen cilt
+NOSTRIL_MIN_SHADE = 0.06
+FILL_FAR_M = 0.005  # en yakın görülen texel'e bundan uzak boşluklar bölgenin medyan rengine yaklaşır
+
+
+@dataclass
+class _TexelRegions:
+    cavity: np.ndarray  # (M,) [0, 1] burun deliği iç cebi ağırlığı
+    ao: np.ndarray  # (M,) ortam örtmesi (yalnız burun altı adaylarında hesaplı, diğerleri 0)
+    eyeball: np.ndarray  # (M,) bool: göz küresi bileşenleri
+    eye_skin: np.ndarray  # (M,) bool: göz kutusundaki baş texel'leri (kapak, kapak kıvrımı)
+
+
+def _flame_texel_regions(
+    vertices: np.ndarray, faces: np.ndarray, normals: np.ndarray, raster: Any, points: np.ndarray, vis: Visibility
+) -> _TexelRegions:
+    corners = faces[raster.tri_id]
+    bary = raster.bary.astype(np.float32)
+    cav_v, ao_v = flame_nostril_cavity(vertices, normals, vis)
+    eyeball = (corners >= FLAME_HEAD_VERTEX_COUNT).all(axis=1)
+    return _TexelRegions(
+        cavity=np.einsum("mk,mk->m", bary, cav_v[corners]).astype(np.float32),
+        ao=np.einsum("mk,mk->m", bary, ao_v[corners]).astype(np.float32),
+        eyeball=eyeball,
+        eye_skin=(flame_eye_region(points) > 0.5) & ~eyeball,
+    )
+
+
+def _apply_region_validity(
+    w: np.ndarray, px: np.ndarray, cam: Camera, regions: _TexelRegions, aperture: np.ndarray | None
+) -> np.ndarray:
+    """Geçersiz örnekleri blending'den önce ayıklar (ağırlık 0).
+
+    - Burun deliği iç cebi hiçbir görünümden örneklenmez: fotoğraf cebin içini göstermez, 1-2 mm kayan izdüşüm
+      kanat kenarının cildini cebe taşır (pembe halka). Cep rengi `_fill_flame_regions`'ta örtmeden gelir.
+    - Göz açıklığı maskesi varsa göz küresi yalnız açıklığın içinden, göz kutusundaki kapak cildi yalnız dışından
+      örnekler: küreye cilt/kirpik, kapağa sklera taşmaz (üst kapakta çift çizgi).
+    """
+    w = (w * (1.0 - regions.cavity)).astype(np.float32)
+    if aperture is None or aperture.shape != (cam.height, cam.width):
+        return w
+    import cv2
+
+    k = np.ones((2 * EYE_MASK_MARGIN_PX + 1, 2 * EYE_MASK_MARGIN_PX + 1), np.uint8)
+    inner, outer = cv2.erode(aperture, k), cv2.dilate(aperture, k)
+    sel = np.flatnonzero((regions.eyeball | regions.eye_skin) & (w > 0))
+    if len(sel):
+        xi = np.clip(np.round(px[sel, 0]).astype(np.int64), 0, cam.width - 1)
+        yi = np.clip(np.round(px[sel, 1]).astype(np.int64), 0, cam.height - 1)
+        keep = np.where(regions.eyeball[sel], inner[yi, xi], 1 - outer[yi, xi]).astype(np.float32)
+        w[sel] *= keep
+    return w
+
+
+def _nearest_fill(
+    texel_color: np.ndarray,
+    covered: np.ndarray,
+    points: np.ndarray,
+    target: np.ndarray,
+    source: np.ndarray,
+    far_m: float = FILL_FAR_M,
+    bright_far: bool = False,
+) -> None:
+    """Hedef bölgenin görülmeyen texel'lerini aynı bölgenin görülen texel'lerinden (3B en yakın 8) doldurur;
+    far_m'den uzak boşluklar bölgenin medyan rengine yaklaşır (UV komşusu başka bölge rengi taşımaz).
+    bright_far: uzak renk, görülenlerin parlak üst %30'unun medyanı (göz küresinde sklera)."""
+    tgt = np.flatnonzero(target & ~covered)
+    src = np.flatnonzero(source & covered)
+    if len(tgt) == 0 or len(src) < 30:
+        return
+    from scipy.spatial import cKDTree
+
+    src = src[:: max(1, len(src) // 50_000)]
+    d, nn = cKDTree(points[src]).query(points[tgt], k=min(8, len(src)), workers=-1)
+    inv = 1.0 / np.maximum(d, 1e-5)
+    near = (texel_color[src[nn]] * inv[..., None]).sum(axis=1) / inv.sum(axis=1, keepdims=True)
+    src_col = texel_color[src]
+    if bright_far:
+        lum = src_col.mean(axis=1)
+        src_col = src_col[lum >= np.percentile(lum, 70)]
+    far = np.clip(d[:, 0] / far_m, 0.0, 1.0)[:, None]
+    texel_color[tgt] = (1.0 - far) * near + far * np.median(src_col, axis=0)[None, :]
+    covered[tgt] = True
+
+
+def _fill_flame_regions(
+    texel_color: np.ndarray,
+    covered: np.ndarray,
+    points: np.ndarray,
+    regions: _TexelRegions,
+    ear_mask: np.ndarray | None,
+) -> np.ndarray:
+    """Bölge kurallarıyla ayıklanan / hiç görülmeyen FLAME texel'lerini push_pull'dan önce bölge içinden doldurur.
+
+    Burun cebi: burun deliği çevresi cildinin medyanı × (1 - ortam örtmesi). Fotoğraftaki karanlık delik albedo
+    değil örtmedir; görüntüleyici örtme hesaplamadığından cilt renkli cep parlak pembe görünüyordu.
+    """
+    covered = covered.copy()
+    cav = regions.cavity > 0
+    if cav.any():
+        x, y, z = points[:, 0], points[:, 1], points[:, 2]
+        ring = (
+            covered
+            & ~cav
+            & (regions.ao < NOSTRIL_RING_AO_MAX)
+            & (np.abs(x) < 0.020)
+            & (y > -0.026)
+            & (y < -0.004)
+            & (z > 0.040)
+        )
+        if ring.sum() >= 20:
+            base = np.median(texel_color[ring], axis=0)
+            # Örtme doğrusal ışığa uygulanır: sRGB → doğrusal, × (1 - AO), → sRGB
+            shade_lin = np.clip(1.0 - regions.ao[cav], NOSTRIL_MIN_SHADE, 1.0)
+            dark = base[None, :] * (shade_lin ** (1.0 / 2.2))[:, None]
+            cw = regions.cavity[cav][:, None]
+            prev = np.where(covered[cav][:, None], texel_color[cav], dark)
+            texel_color[cav] = cw * dark + (1.0 - cw) * prev
+            covered[cav] = True
+    # Göz küresi: açıklığın dışında kalan (mesh kapağı fotoğraftakinden açık) kısım 1,5 mm'de skleraya döner
+    _nearest_fill(texel_color, covered, points, regions.eyeball, regions.eyeball, far_m=0.0015, bright_far=True)
+    _nearest_fill(texel_color, covered, points, regions.eye_skin, regions.eye_skin)
+    if ear_mask is not None:
+        _nearest_fill(texel_color, covered, points, ear_mask > 0.5, ear_mask > 0.3)
+    return covered

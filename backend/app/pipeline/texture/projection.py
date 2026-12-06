@@ -13,6 +13,18 @@ NDOTV_POWER = 4  # yüzeye dik bakan görünüm baskın olsun
 RAY_OFFSET_M = 2e-4  # kendi yüzeyine çarpmasın diye ışın başlangıcı normal yönünde 0,2 mm kaydırılır
 EDGE_FADE_PX = 24  # görüntü kenarına yaklaşan izdüşümlerin ağırlığı sönümlenir
 FLAME_VERTEX_COUNT = 5023
+FLAME_HEAD_VERTEX_COUNT = 3931  # 0..3930 baş (+ kapak kıvrımları); 3931..4476 ve 4477..5022 göz küreleri
+# Burun deliği iç cebi: ortam örtmesi (yarım kürede AO_MAX_DIST_M içinde mesh'e çarpan ışın oranı) bu aralıkta 0 → 1.
+# FLAME şablonunda cep vertex'leri 0,6-0,95, dış burun/kanat/subnasale < 0,4 (AO ≥ 0,6: 91 vertex, AO ≥ 0,4: 107).
+NOSTRIL_AO_RANGE = (0.45, 0.65)
+AO_MAX_DIST_M = 0.012
+AO_DIRS = 96
+# MediaPipe göz konturu (kapak kenarı) indeksleri: kişinin sağ ve sol gözü
+MP_EYE_CONTOURS = (
+    (33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246),
+    (263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466),
+)
+EYE_MASK_MARGIN_PX = 1  # küre açıklığın 1 px içinden, kapak 1 px dışından örnekler (kirpik çizgisi iki yana da düşmesin)
 
 
 def _smooth_box(val: np.ndarray, lo: float, hi: float, fade: float) -> np.ndarray:
@@ -29,6 +41,61 @@ def flame_front_lock(points: np.ndarray) -> np.ndarray:
     lips = _smooth_box(ax, 0.0, 0.028, 0.008) * _smooth_box(y, -0.056, -0.030, 0.006) * np.clip((z - 0.032) / 0.010, 0.0, 1.0)
     nostrils = _smooth_box(ax, 0.0, 0.014, 0.005) * _smooth_box(y, -0.025, -0.013, 0.004) * np.clip((z - 0.048) / 0.008, 0.0, 1.0)
     return np.maximum.reduce([eyes_brows, lips, nostrils]).astype(np.float32)
+
+
+def flame_eye_region(points: np.ndarray) -> np.ndarray:
+    """Göz/kapak kutusu (ön kilidin göz kısmı, kaşsız): açıklık maskesinin baş texel'lerine uygulandığı yer."""
+    ax = np.abs(points[:, 0])
+    y, z = points[:, 1], points[:, 2]
+    return (_smooth_box(ax, 0.012, 0.048, 0.004) * _smooth_box(y, 0.010, 0.036, 0.004) * (z > 0.005)).astype(np.float32)
+
+
+def _sphere_dirs(n: int) -> np.ndarray:
+    """Fibonacci küresi: n eşit dağılmış birim yön (deterministik)."""
+    i = np.arange(n) + 0.5
+    phi = np.arccos(1 - 2 * i / n)
+    theta = np.pi * (1 + 5**0.5) * i
+    return np.stack([np.cos(theta) * np.sin(phi), np.sin(theta) * np.sin(phi), np.cos(phi)], axis=1)
+
+
+def flame_nostril_cavity(vertices: np.ndarray, normals: np.ndarray, vis: "Visibility") -> tuple[np.ndarray, np.ndarray]:
+    """(V,) burun deliği iç cebi ağırlığı [0, 1] ve (V,) ortam örtmesi.
+
+    Aday: baş bileşeninde burun altı kutusu (kanonik FLAME çerçevesi, metre). Karar normal yönüne değil
+    geometriye dayanır: cep duvarından çıkan ışınların çoğu 12 mm içinde karşı duvara çarpar.
+    """
+    x, y, z = vertices[:, 0], vertices[:, 1], vertices[:, 2]
+    cand = np.flatnonzero(
+        (np.arange(len(vertices)) < FLAME_HEAD_VERTEX_COUNT)
+        & (np.abs(x) < 0.016)
+        & (y > -0.030)
+        & (y < 0.0)
+        & (z > 0.040)
+    )
+    ao = np.zeros(len(vertices), np.float32)
+    ao[cand] = vis.occlusion(vertices[cand].astype(np.float32), normals[cand].astype(np.float32))
+    lo, hi = NOSTRIL_AO_RANGE
+    weight = np.zeros(len(vertices), np.float32)
+    weight[cand] = np.clip((ao[cand] - lo) / (hi - lo), 0.0, 1.0)
+    return weight, ao
+
+
+def eye_aperture_mask(landmarks_px: np.ndarray | None, valid: np.ndarray | None, width: int, height: int) -> np.ndarray | None:
+    """MediaPipe göz konturlarından (H, W) uint8 açıklık maskesi; noktalar eksikse None."""
+    if landmarks_px is None or len(landmarks_px) <= max(max(c) for c in MP_EYE_CONTOURS):
+        return None
+    import cv2
+
+    mask = np.zeros((height, width), np.uint8)
+    drawn = 0
+    for contour in MP_EYE_CONTOURS:
+        idx = np.asarray(contour)
+        pts = np.asarray(landmarks_px, np.float64)[idx]
+        if not np.isfinite(pts).all() or (valid is not None and not np.asarray(valid)[idx].all()):
+            continue
+        cv2.fillPoly(mask, [np.round(pts).astype(np.int32)], 1)
+        drawn += 1
+    return mask if drawn else None
 
 
 def flame_ear_region(points: np.ndarray) -> np.ndarray:
@@ -124,6 +191,21 @@ class Visibility:
         rays = self._o3d.core.Tensor(np.hstack([origins, dirs]).astype(np.float32))
         t_hit = self.scene.cast_rays(rays)["t_hit"].numpy()
         return t_hit >= dist - RAY_OFFSET_M
+
+    def occlusion(
+        self, points: np.ndarray, normals: np.ndarray, max_dist: float = AO_MAX_DIST_M, n_dirs: int = AO_DIRS
+    ) -> np.ndarray:
+        """(N,) ortam örtmesi: normal yarım küresindeki ışınların max_dist içinde mesh'e çarpan oranı."""
+        if len(points) == 0:
+            return np.zeros(0, np.float32)
+        dirs = _sphere_dirs(n_dirs).astype(np.float32)
+        side = np.sign(normals @ dirs.T)  # (N, D): yarım küreye çevir
+        side[side == 0] = 1.0
+        d = dirs[None, :, :] * side[..., None]
+        o = np.repeat((points + normals * RAY_OFFSET_M)[:, None, :], n_dirs, axis=1)
+        rays = self._o3d.core.Tensor(np.concatenate([o, d], axis=2).reshape(-1, 6).astype(np.float32))
+        t_hit = self.scene.cast_rays(rays)["t_hit"].numpy().reshape(len(points), n_dirs)
+        return (t_hit < max_dist).mean(axis=1).astype(np.float32)
 
 
 def view_weights(

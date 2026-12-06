@@ -302,7 +302,15 @@ def _bake(ctx: Context) -> None:
         masks_by_view = {cam.view: segment(img, use_yolo=False) for cam, img in views}
     except Exception:
         log.exception("doku için kişi maskesi çıkarılamadı, maskesiz devam ediliyor")
-    result = bake_texture(ctx.vertices, ctx.faces, atlas, views, get_settings().texture_size, masks=masks_by_view)
+    result = bake_texture(
+        ctx.vertices,
+        ctx.faces,
+        atlas,
+        views,
+        get_settings().texture_size,
+        masks=masks_by_view,
+        eye_masks=_eye_aperture_masks(ctx, views),
+    )
     normals = export.vertex_normals(ctx.vertices, ctx.faces)  # kaynak topolojide → dikişte gölge kırığı yok
     ctx.mesh = export.MeshData(
         vertices=ctx.vertices[atlas.vmapping],
@@ -312,6 +320,25 @@ def _bake(ctx: Context) -> None:
         normals=normals[atlas.vmapping],
     )
     ctx.texture_jpeg = result.jpeg
+
+
+def _eye_aperture_masks(ctx: Context, views: list[tuple[Camera, np.ndarray]]) -> dict[str, np.ndarray] | None:
+    """MediaPipe gözlemli görünümlerde kapak konturundan göz açıklığı maskesi (doku bölge kuralı için)."""
+    try:
+        from app.pipeline.texture.projection import eye_aperture_mask
+
+        out: dict[str, np.ndarray] = {}
+        for cam, _ in views:
+            ob = ctx.observations.get(cam.view)
+            if ob is None or getattr(ob, "source", "mediapipe") != "mediapipe":
+                continue
+            mask = eye_aperture_mask(ob.landmarks_px, ob.valid, cam.width, cam.height)
+            if mask is not None:
+                out[cam.view] = mask
+        return out or None
+    except Exception:
+        log.exception("göz açıklığı maskesi çıkarılamadı, göz bölge kuralı atlanıyor")
+        return None
 
 
 def _view_image(ctx: Context, view: str) -> np.ndarray | None:
