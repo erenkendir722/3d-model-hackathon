@@ -351,3 +351,70 @@ def test_blend_views_failure_falls_back_to_none(caplog):
     with caplog.at_level(logging.WARNING, logger="app.pipeline.texture.multiband"):
         assert blend_views(raster.texel_index, size, views, weights, pixels, {}) is None
     assert any("v1" in rec.message for rec in caplog.records)
+
+
+# ---------------------------------------------------------------- bake_texture entegrasyonu
+
+
+def _bake_views(n: int):
+    scene = _scene(64)  # yalnız kameralar ve görüntüler için
+    return scene[1][:n]
+
+
+def _bake(views, multiband: bool, size: int = 256):
+    from app.pipeline.orchestrator import _ellipsoid_head, _placeholder_atlas
+    from app.pipeline.texture import bake_texture
+
+    verts, faces = _ellipsoid_head()
+    return bake_texture(verts, faces, _placeholder_atlas(), views, size, equalize=False, multiband=multiband)
+
+
+def test_bake_texture_multiband_flag():
+    views = _bake_views(3)
+    off = _bake(views, multiband=False)
+    on = _bake(views, multiband=True)
+    assert "multiband" in on.timings and "multiband" not in off.timings
+    assert on.coverage == off.coverage and on.unseen == off.unseen
+    assert on.jpeg != off.jpeg  # gerçekten farklı harmanlandı
+
+
+def test_bake_texture_single_view_identical():
+    views = _bake_views(1)
+    assert _bake(views, multiband=True).jpeg == _bake(views, multiband=False).jpeg
+
+
+def test_bake_texture_multiband_failure_falls_back_to_v1(monkeypatch, caplog):
+    from app.pipeline.texture import multiband as mb
+
+    views = _bake_views(3)
+    off = _bake(views, multiband=False)
+
+    def boom(*args, **kwargs):
+        raise MemoryError("yetersiz bellek (sahte)")
+
+    monkeypatch.setattr(mb, "multiband_blend", boom)
+    with caplog.at_level(logging.WARNING, logger="app.pipeline.texture.multiband"):
+        on = _bake(views, multiband=True)
+    assert on.jpeg == off.jpeg  # v1 sonucu aynen
+    assert any("v1" in rec.message for rec in caplog.records)
+
+
+def test_bake_texture_region_failure_only_skips_rules(monkeypatch, caplog):
+    """FLAME bölge kuralı hata verirse doku yine çok bantlı çıkar (ön izdüşüme düşmez); ön kilit de çalışır."""
+    import app.pipeline.texture as tex
+    from app.pipeline.orchestrator import _ellipsoid_head, _placeholder_atlas
+
+    views = _bake_views(3)
+    verts, faces = _ellipsoid_head()
+    monkeypatch.setattr(tex, "FLAME_VERTEX_COUNT", len(verts))  # yer tutucuyu FLAME say: kilit + bölge yolu
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("bölge (sahte)")
+
+    monkeypatch.setattr(tex, "_flame_texel_regions", boom)
+    with caplog.at_level(logging.ERROR, logger="app.pipeline.texture"):
+        result = tex.bake_texture(
+            verts, faces, _placeholder_atlas(), views, 256, equalize=True, multiband=True
+        )
+    assert result.jpeg and "multiband" in result.timings and "regions" not in result.timings
+    assert any("bölge" in rec.message for rec in caplog.records)
