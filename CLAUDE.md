@@ -77,7 +77,7 @@ Yüz fotoğrafları kişisel veridir (Yarışma Raporu §10.4).
 - **Akış asla çökmemeli.** Kişi 1'in modeli çıkmazsa takım puan alamaz.
   - Her aşamada try/except ve bir yedek yol olur (`docs/architecture.md`).
   - Hatalar kullanıcıya Türkçe `Issue` olarak döner (`backend/app/core/errors.py`).
-- **Hız bütçesi:** uçtan uca ≤30 sn, sınır 60 sn. Ağır bir model ya da iterasyon eklemeden önce süreyi ölç.
+- **Süre:** hız bütçesi yok (6 Aralık 02:00 kararı), kalite önceliklidir. Tek kesin sınır yarışma kuralıdır: her kişinin modeli 10 dk içinde çıkmalı. Ağır bir model ya da iterasyon eklerken süreyi yine ölç ve PR açıklamasına yaz; bu yalnız bilgi içindir.
 - **Yasak:** ücretli ya da kapalı 3D üretim/rekonstrüksiyon API'si. Bu yarışma kuralıdır.
 - **Lisans:** yeni bir model ya da kütüphane eklenince `THIRD_PARTY_LICENSES.md` ve README'deki lisans tablosu güncellenir. Ticari kullanıma kapalıysa ✖ ile işaretlenir.
 - **Kod stili:**

@@ -24,8 +24,8 @@
   make timing GIRDI=data/dev/<kisi> SUNUCU=http://127.0.0.1:8000 # yükleme dahil uçtan uca
   ```
   - Windows'ta `make` yoksa: `cd backend` ve `uv run python ../scripts/demo_timing.py <klasör> [--server URL]`.
-  - **Karar ölçütü:** en kötü toplam ≤ 30 sn hedef, 60 sn kesin sınır.
-  - Aşılırsa sırayla şunlar denenir:
+  - **Karar ölçütü:** süre hedefi yok, kalite önceliklidir. Tek kesin sınır yarışmanın 10 dk kuralıdır (Kişi 1 çıkmazsa sıfır puan).
+  - En kötü toplam bu sınıra rahat pay bırakmıyorsa sırayla şunlar denenir:
     1. `BURUN_TEXTURE_SIZE=1024`.
     2. Video kare sayısını düşürmek.
     3. İterasyonları azaltmak.

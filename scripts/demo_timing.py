@@ -26,7 +26,9 @@ Gizlilik (CLAUDE.md §3):
 - Klasör yolu ve dosya adları çıktıya yazılmaz; yalnız alan adları yazılır.
 - Her turun girdileri ve çıktıları tur biter bitmez silinir (sunucuda DELETE /api/jobs/{id}).
 
-Çıkış kodu: 0 = tüm turlar bitti ve en kötü süre ≤ 60 sn; 1 = bir tur başarısız ya da sınır aşıldı;
+Süre bütçesi yok (6 Aralık 02:00 kararı); ölçüm yalnız bilgi içindir. Tek kesin sınır yarışmanın 10 dk kuralıdır.
+
+Çıkış kodu: 0 = tüm turlar bitti ve en kötü süre ≤ 10 dk; 1 = bir tur başarısız ya da sınır aşıldı;
 2 = girdi ya da bağlantı hatası.
 """
 
@@ -55,12 +57,12 @@ BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-TARGET_S = 30.0
-LIMIT_S = 60.0
+LIMIT_S = 600.0  # yarışma kuralı: model 10 dk içinde çıkmalı (Kişi 1 çıkmazsa sıfır puan)
 REQUIRED = ("front", "right45", "left45")
 OPTIONAL = ("right90", "left90")
 STAGES = ("io", "landmarks", "fitting", "nose_refine", "texture", "export")
-# docs/architecture.md "Hız bütçesi" (export satırı: GLB yazma + indirme + ilk kare)
+# İlk tasarımın aşama bütçesi; artık sınır değil, yalnız karşılaştırma için (PLAN.md "Süre").
+# export satırı: GLB yazma + indirme + ilk kare.
 BUDGET_S = {"io": 2.0, "landmarks": 3.0, "fitting": 6.0, "nose_refine": 4.0, "texture": 6.0, "export": 3.0}
 BROWSER_MAX_SIDE = 2048  # frontend downscale.ts → MAX_UPLOAD_SIDE
 BROWSER_JPEG_QUALITY = 92
@@ -473,7 +475,6 @@ def summarize(results: list[RunResult]) -> dict[str, Any]:
         "total_median_s": statistics.median(totals) if totals else None,
         "total_max_s": worst,
         "stages": stages,
-        "within_target": worst is not None and worst <= TARGET_S,
         "within_limit": worst is not None and worst <= LIMIT_S and len(done) == len(results),
     }
 
@@ -534,20 +535,18 @@ def print_report(
         if r.error_code:
             p(f"       hata: {r.error_code}")
 
-    p("\n== Özet: medyan / en kötü / bütçe (sn) ==")
+    p("\n== Özet: medyan / en kötü / ilk bütçe (sn) ==")
     for stage, stats in summary["stages"].items():
-        flag = "  ✖ bütçe aşıldı" if stats["max"] > BUDGET_S[stage] else ""
+        flag = "  (ilk bütçe üstü)" if stats["max"] > BUDGET_S[stage] else ""
         p(f"  {stage:<12}{_n(stats['median']):>8}{_n(stats['max']):>8}{_n(BUDGET_S[stage], 0):>6}{flag}")
     worst = summary["total_max_s"]
     if worst is None:
         verdict = "✖ hiçbir tur bitmedi"
     elif not summary["within_limit"]:
-        verdict = "✖ 60 sn sınırı aşıldı ya da bir tur başarısız"
-    elif summary["within_target"]:
-        verdict = "✓ 30 sn hedefinde"
+        verdict = "✖ 10 dk sınırı aşıldı ya da bir tur başarısız"
     else:
-        verdict = "! 30 sn hedefi aşıldı, 60 sn sınırının altında"
-    p(f"  {'TOPLAM':<12}{_n(summary['total_median_s']):>8}{_n(worst):>8}{'30/60':>6}  {verdict}")
+        verdict = "✓ 10 dk sınırının altında"
+    p(f"  {'TOPLAM':<12}{_n(summary['total_median_s']):>8}{_n(worst):>8}{'600':>6}  {verdict}")
 
     last = next((r for r in reversed(results) if r.status == "done"), None)
     if last is not None:
@@ -567,7 +566,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--server", metavar="URL", help="çalışan yerel sunucu, örn. http://127.0.0.1:8000")
     parser.add_argument("--texture-size", type=int, help="süreç içi kipte BURUN_TEXTURE_SIZE (örn. 1024)")
     parser.add_argument("--no-downscale", action="store_true", help="fotoğrafları tarayıcı gibi küçültme")
-    parser.add_argument("--timeout", type=float, default=180.0, help="--server: tur başına üst sınır (sn)")
+    parser.add_argument(
+        "--timeout", type=float, default=660.0, help="--server: tur başına üst sınır (sn, 10 dk + pay)"
+    )
     parser.add_argument("--json", type=Path, help="özeti bu dosyaya yaz (yalnız sayılar ve kodlar)")
     args = parser.parse_args(argv)
 
