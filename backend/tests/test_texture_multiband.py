@@ -286,3 +286,68 @@ def test_memory_independent_of_view_count_and_time_bounded():
     assert peak17 < 120, peak17
     # Süre yalnız bilgi içindir (hız bütçesi yok); kaçak bir döngüyü yakalamak için cömert üst sınır
     assert t17 < 30.0, t17
+
+
+# ---------------------------------------------------------------- bake_texture çağrısı (gerçek izdüşüm)
+
+
+def _scene(size: int = 256):
+    pytest.importorskip("open3d")
+    pytest.importorskip("xatlas")
+    from app.pipeline.export import vertex_normals
+    from app.pipeline.orchestrator import _ellipsoid_head, _placeholder_atlas
+    from app.pipeline.texture.projection import Camera, Visibility, texel_surface, view_weights
+
+    def camera(view: str, az_deg: float, w: int = 300, h: int = 400) -> Camera:
+        az = np.radians(az_deg)
+        center = np.array([-np.sin(az) * 0.5, 0.0, np.cos(az) * 0.5])
+        fwd = -center / np.linalg.norm(center)
+        right = np.cross(fwd, [0.0, 1.0, 0.0])
+        right /= np.linalg.norm(right)
+        R = np.stack([right, np.cross(fwd, right), fwd])
+        K = np.array([[475.0, 0, w / 2], [0, 475.0, h / 2], [0, 0, 1]])
+        return Camera(view, K, R, -R @ center, w, h)
+
+    rng = np.random.default_rng(6)
+    views = [
+        (camera(v, a), np.clip(rng.normal(gray, 6, (400, 300, 3)), 0, 255).astype(np.uint8))
+        for v, a, gray in (("front", 0, 120), ("right45", 45, 90), ("left45", -45, 160))
+    ]
+    verts, faces = _ellipsoid_head()
+    raster = _placeholder_atlas().raster(size)
+    points, normals = texel_surface(verts, faces, vertex_normals(verts, faces), raster.tri_id, raster.bary)
+    vis = Visibility(verts, faces)
+    weights, pixels = zip(*[view_weights(points, normals, cam, vis) for cam, _ in views], strict=True)
+    return raster, views, list(weights), list(pixels)
+
+
+def test_blend_views_with_projection_logs_seam(caplog):
+    from app.pipeline.texture.blending import ColorCorrection
+    from app.pipeline.texture.multiband import blend_views
+
+    size = 256
+    raster, views, weights, pixels = _scene(size)
+    v1 = np.full((len(raster.texel_index), 3), 120.0, np.float32)
+    with caplog.at_level(logging.INFO, logger="app.pipeline.texture.multiband"):
+        plain = blend_views(raster.texel_index, size, views, weights, pixels, {}, v1=v1)
+    assert plain is not None and plain.shape == (len(raster.texel_index), 3)
+    assert any("dikiş" in rec.message for rec in caplog.records)
+
+    # Eşitleme düzeltmesi renklere uygulanır: sağ görünüm aydınlatılınca onun baskın olduğu texel'ler aydınlanır
+    brighter = blend_views(
+        raster.texel_index, size, views, weights, pixels, {"right45": ColorCorrection(l_gain=1.3)}
+    )
+    assert brighter is not None
+    right_dominant = dominant_view(weights) == 1
+    assert brighter[right_dominant].mean() > plain[right_dominant].mean() + 5
+
+
+def test_blend_views_failure_falls_back_to_none(caplog):
+    from app.pipeline.texture.multiband import blend_views
+
+    size = 128
+    raster, views, weights, pixels = _scene(size)
+    pixels[1] = pixels[1][:10]  # bozuk girdi: örnekleme patlar
+    with caplog.at_level(logging.WARNING, logger="app.pipeline.texture.multiband"):
+        assert blend_views(raster.texel_index, size, views, weights, pixels, {}) is None
+    assert any("v1" in rec.message for rec in caplog.records)

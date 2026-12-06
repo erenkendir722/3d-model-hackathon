@@ -24,9 +24,14 @@ from __future__ import annotations
 import logging
 import math
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from app.pipeline.texture.blending import ColorCorrection
+    from app.pipeline.texture.projection import Camera
 
 log = logging.getLogger(__name__)
 
@@ -192,6 +197,72 @@ def blend_or_none(
         time.perf_counter() - t0,
     )
     return texel_color
+
+
+def blend_views(
+    texel_index: np.ndarray,
+    size: int,
+    views: Sequence[tuple[Camera, np.ndarray]],
+    weights: Sequence[np.ndarray],
+    pixels: Sequence[np.ndarray],
+    corrections: Mapping[str, ColorCorrection],
+    front_lock: np.ndarray | None = None,
+    v1: np.ndarray | None = None,
+) -> np.ndarray | None:
+    """bake_texture'ın tek çağrısı. Döner: texel rengi (M, 3) ya da hata durumunda None (v1 kalır).
+
+    views, weights, pixels aynı sıradadır: görünüm başına (kamera, görüntü), (M,) son ağırlık (kişi maskesi,
+    ön kilit, kulak baskınlığı uygulanmış) ve (M, 2) piksel konumu. corrections: renk eşitleme düzeltmeleri
+    (görünüm adına göre; eşitleme kapalıysa boş). front_lock verilirse ön görünüm kilit bölgesinde ince
+    ayrıntının tek kaynağıdır. v1 verilirse dikiş ölçüsü (v1 → çok bantlı) günlüğe yazılır.
+    """
+    from app.pipeline.texture.blending import apply_correction, sample
+
+    front = next((i for i, (cam, _) in enumerate(views) if cam.view == "front"), None)
+
+    def colors_of(i: int, seen: np.ndarray) -> np.ndarray:
+        cam, image = views[i]
+        colors = sample(image, pixels[i][seen])
+        correction = corrections.get(cam.view)
+        return apply_correction(colors, correction) if correction is not None else colors
+
+    blended = blend_or_none(
+        texel_index,
+        size,
+        weights,
+        colors_of,
+        lock=front_lock if front is not None else None,
+        lock_view=front,
+    )
+    if blended is not None and v1 is not None:
+        log_seam(texel_index, size, weights, v1, blended)
+    return blended
+
+
+def log_seam(
+    texel_index: np.ndarray, size: int, weights: Sequence[np.ndarray], v1: np.ndarray, blended: np.ndarray
+) -> dict[str, dict[str, float]] | None:
+    """Dikiş ölçüsünü (v1 → çok bantlı) günlüğe yazar ve döner. Ölçü hatası sonucu asla etkilemez."""
+    try:
+        label = texel_map(texel_index, size, dominant_view(weights), -1)
+        change = weight_change(texel_index, size, weights)
+        before = seam_jump(texel_map(texel_index, size, v1), label, change)
+        after = seam_jump(texel_map(texel_index, size, blended), label, change)
+    except Exception:  # yalnız ölçü; doku zaten hazır
+        log.warning("dikiş ölçülemedi", exc_info=True)
+        return None
+    log.info(
+        "dikiş (komşu texel RGB sıçraması, iç %.1f): baskın değişen %.1f → %.1f (%d çift), "
+        "ani geçiş %.1f → %.1f (%d çift)",
+        before["interior"],
+        before["seam"],
+        after["seam"],
+        before["seam_pairs"],
+        before.get("abrupt", 0.0),
+        after.get("abrupt", 0.0),
+        before.get("abrupt_pairs", 0),
+    )
+    return {"v1": before, "multiband": after}
 
 
 # ---------------------------------------------------------------- dikiş ölçüsü (sayısal; görsele bakılmaz)

@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     enable_nose_refine: bool = True  # profil silüetiyle burun ince ayarı (oturtma açıkken)
     texture_size: int = 2048
     texture_equalize: bool = False  # v2 renk eşitleme (L*a*b*); dev setinde gözle kontrol edilince açılır
+    # v2 çok bantlı harmanlama (UV Laplacian piramidi): dikişleri yumuşatır, hata olursa v1'e düşer.
+    # Varsayılan R1 ölçümünden sonra (docs/teslim_kontrol.md §2).
+    texture_multiband: bool = False
     # Video. Süre 10 dk sınırına yaklaşırsa önce bunlar düşürülür (docs/teslim_kontrol.md).
     video_max_frames: int = 24  # zaman dilimi başına en net kare; her kare MediaPipe'tan geçer
     video_deadline_s: float = 60.0  # çözme üst sınırı; 4K60 20 sn telefon videosu ≈10 sn (CPU, H.264)
