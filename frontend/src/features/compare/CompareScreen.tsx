@@ -1,10 +1,27 @@
-// Karşılaştırma ekranı (F8 yan yana, F9 perde, F10 ortak görünüm, F15 ölçümler, F16 fark haritası). Sahip: Arda.
-// Görüntüleyici (HeadViewer), ortak kamera (cameraLink) ve fark haritası Anıl'ın. Görünüm isteği ve ortak kamera
-// ekranda bir kez tutulur, iki tarafa aynısı gider: hangi taraf fareyle çevrilirse öteki onu izler.
-// İki görüntüleyici iki kipte de aynı sırada kalır: kip değişince yalnız yerleşim değişir, WebGL bağlamları
-// yeniden kurulmaz ve model yeniden yüklenmez.
+// Karşılaştırma ekranı (F8 yan yana, F9 perde, F10 ortak görünüm, F15 ölçümler, F16 fark haritası, fotoğraf
+// bindirme). Sahip: Arda.
+// Görüntüleyici (HeadViewer), ortak kamera (cameraLink), fark haritası ve bindirme (features/overlay) Anıl'ın.
+// Görünüm isteği ve ortak kamera ekranda bir kez tutulur, iki tarafa aynısı gider: hangi taraf fareyle çevrilirse
+// öteki onu izler. İki görüntüleyici iki kipte de aynı sırada kalır: kip değişince yalnız yerleşim değişir, WebGL
+// bağlamları yeniden kurulmaz ve model yeniden yüklenmez.
+// Bindirme açıkken iki taraf da o görünümün fotoğrafının kamerasına kilitlenir (döndürme kapalı); görünüm
+// düğmeleri fotoğrafı değiştirir.
 import { useCallback, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
-import { Alert, Badge, Box, Button, Flex, Group, Paper, SegmentedControl, Stack, Switch, Text, Tooltip } from '@mantine/core';
+import {
+  Alert,
+  Badge,
+  Box,
+  Button,
+  Flex,
+  Group,
+  Paper,
+  SegmentedControl,
+  Slider,
+  Stack,
+  Switch,
+  Text,
+  Tooltip,
+} from '@mantine/core';
 import { api } from '../../api/client';
 import { ViewButtons } from '../../components/ViewButtons';
 import { tr } from '../../i18n/tr';
@@ -18,6 +35,8 @@ import { pivotCenter, type ShadingMode } from '../../three/headModel';
 import { useViewRequest } from '../../three/useViewRequest';
 import { isFlameModel, useJobMetadata, vertexMapOf } from '../editor/useJobMetadata';
 import { HeatmapLegend } from '../heatmap/HeatmapLegend';
+import { photoCameraFor, photoCamerasOf, type PhotoOverlay, type PhotoOverlayError } from '../overlay/photoCamera';
+import { useOverlayPhotoUrl } from '../overlay/useOverlayPhotoUrl';
 import { MeasurePanel } from '../measure/MeasurePanel';
 import type { MeasurementRow } from '../measure/measurements';
 import { CURTAIN_START, curtainClipPath, positionFromKey, positionFromPointer, type CompareMode } from './curtain';
@@ -53,6 +72,11 @@ interface ViewerPaneProps {
   cameraLink: CameraLink;
   /** Fark haritası (F16): yalnız SONRASI'nda anlamlı. */
   heatmap?: boolean;
+  /** SONRASI: haritadaki en büyük sapma (mm, mutlak) lejanta gider; harita kapanınca null. */
+  onHeatmapMax?: (maxAbsMm: number | null) => void;
+  /** Fotoğraf bindirme: iki tarafa da aynısı verilir; null ise normal görüntüleyici. */
+  photoOverlay: PhotoOverlay | null;
+  onPhotoOverlayError: (reason: PhotoOverlayError) => void;
   /**
    * metadata.vertex_map ve metadata.pivot: İKİ tarafa da verilir. Burun noktaları ikisinde de aynı yerden
    * kurulur; yoksa ÖNCESİ noktaları mesh'ten tahmin eder ve ölçümler panelle uyuşmayabilir.
@@ -69,7 +93,8 @@ interface ViewerPaneProps {
 
 function ViewerPane(props: ViewerPaneProps) {
   const { url, target, shading, label, style, onError, view, cameraLink } = props;
-  const { heatmap, vertexMap, pivot, values, measurements, onMeasure } = props;
+  const { heatmap, onHeatmapMax, photoOverlay, onPhotoOverlayError } = props;
+  const { vertexMap, pivot, values, measurements, onMeasure } = props;
   return (
     // Paper'ın zemini opak: perdede üstteki (SONRASI) katmanın boş yerlerinden alttaki model görünmez.
     // Konum yalnız style'dan gelir (yan yana: relative + flex, perde: absolute): Mantine'in pos prop'u style'ı ezer.
@@ -83,6 +108,9 @@ function ViewerPane(props: ViewerPaneProps) {
           view={view}
           cameraLink={cameraLink}
           heatmap={heatmap}
+          onHeatmapMax={onHeatmapMax}
+          photoOverlay={photoOverlay}
+          onPhotoOverlayError={onPhotoOverlayError}
           onError={onError}
           values={values}
           vertexMap={vertexMap}
@@ -202,6 +230,10 @@ export function CompareScreen() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [heatmap, setHeatmap] = useState(false);
+  const [heatMax, setHeatMax] = useState<number | null>(null);
+  const [overlay, setOverlay] = useState(false);
+  const [opacity, setOpacity] = useState(0.5);
+  const [failedPhoto, setFailedPhoto] = useState<{ url: string; reason: PhotoOverlayError } | null>(null);
   const [showMeasurements, setShowMeasurements] = useState(false);
   const [rows, setRows] = useState<MeasurementRow[] | null>(null);
   const [view, goToView] = useViewRequest();
@@ -225,6 +257,24 @@ export function CompareScreen() {
     },
     [setMeasurementRows],
   );
+  // Bindirme: yalnız FLAME modelde (yedek yolda kamera kişiye oturtulmamıştır) ve görünümün hem kamerası hem
+  // fotoğrafı varsa (alt görünümde, yüklenmemiş profilde ya da sayfa yenilenince önizleme yoksa olmaz); yoksa
+  // anahtar gizlenir. Anahtar kullanıcının isteğini tutar: bindirilemeyen görünümden dönünce bindirme geri gelir.
+  const photoCameras = useMemo(() => photoCamerasOf(metadata), [metadata]);
+  const photoCamera = photoCameraFor(photoCameras, view.id);
+  const photoUrl = useOverlayPhotoUrl(view.id);
+  const canOverlay = measurable && photoCamera !== null && photoUrl !== null;
+  const photoOverlay = useMemo<PhotoOverlay | null>(
+    () => (overlay && measurable && photoCamera && photoUrl ? { camera: photoCamera, url: photoUrl, opacity } : null),
+    [overlay, measurable, photoCamera, photoUrl, opacity],
+  );
+  // Uyarı o fotoğrafa aittir: başka görünüme geçince kalkar, aynı fotoğrafa dönünce yine görünür.
+  const overlayFailure = photoOverlay !== null && failedPhoto?.url === photoOverlay.url ? failedPhoto.reason : null;
+  const onPhotoOverlayError = useCallback(
+    (reason: PhotoOverlayError) => setFailedPhoto(photoUrl === null ? null : { url: photoUrl, reason }),
+    [photoUrl],
+  );
+
   const curtain = mode === 'curtain';
   const layer: CSSProperties = { position: 'absolute', inset: 0 };
   const sideBySide: CSSProperties = { position: 'relative', flex: 1 };
@@ -278,6 +328,37 @@ export function CompareScreen() {
             ]}
           />
         </Group>
+        <Group gap="sm" wrap="nowrap">
+          {canOverlay && (
+            <Switch
+              size="sm"
+              label={tr.compare.overlay}
+              checked={overlay}
+              onChange={(event) => setOverlay(event.currentTarget.checked)}
+            />
+          )}
+          {photoOverlay && (
+            <Group gap={6} wrap="nowrap">
+              <Text size="xs">{tr.compare.overlayOpacity}</Text>
+              <Slider
+                thumbLabel={tr.compare.overlayOpacity}
+                w={120}
+                size="sm"
+                min={0}
+                max={1}
+                step={0.05}
+                label={null}
+                value={opacity}
+                onChange={setOpacity}
+              />
+            </Group>
+          )}
+          {overlayFailure && (
+            <Text size="xs" c="red" maw={320}>
+              {tr.compare.overlayFailed[overlayFailure]}
+            </Text>
+          )}
+        </Group>
       </Group>
 
       <Flex gap="md" direction={{ base: 'column', md: 'row' }} style={{ flex: 1, minHeight: 0 }}>
@@ -300,6 +381,8 @@ export function CompareScreen() {
             vertexMap={vertexMap}
             pivot={pivot}
             measurements={measuring}
+            photoOverlay={photoOverlay}
+            onPhotoOverlayError={onPhotoOverlayError}
             onError={() => setLoadFailed(true)}
           />
           <ViewerPane
@@ -316,6 +399,9 @@ export function CompareScreen() {
             view={view}
             cameraLink={cameraLink}
             heatmap={heatmap}
+            onHeatmapMax={setHeatMax}
+            photoOverlay={photoOverlay}
+            onPhotoOverlayError={onPhotoOverlayError}
             onError={() => setLoadFailed(true)}
           />
           {curtain && <SideLabel side="left">{tr.common.before}</SideLabel>}
@@ -324,7 +410,7 @@ export function CompareScreen() {
           {/* SONRASI iki kipte de sağda: lejant onun köşesinde. */}
           {heatmap && (
             <Box pos="absolute" bottom={LABEL_OFFSET} right={LABEL_OFFSET} style={{ zIndex: 3, pointerEvents: 'none' }}>
-              <HeatmapLegend />
+              <HeatmapLegend maxMm={heatMax} />
             </Box>
           )}
 

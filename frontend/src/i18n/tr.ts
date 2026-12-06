@@ -3,6 +3,7 @@
 
 import type { IssueCode, JobStage, PhotoSlot } from '../api/types';
 import type { MeasurementId } from '../features/measure/measurements';
+import type { PhotoOverlayError } from '../features/overlay/photoCamera';
 import type { ViewId } from '../three/cameraPresets';
 
 /** Süre metni: tam dakikaysa "15 dakika", değilse "90 saniye". */
@@ -160,7 +161,13 @@ export const tr = {
     heatmapOutward: 'Dışa',
     heatmapMax: (mm: number) => `En büyük: ${mm.toFixed(1).replace('.', ',')} mm`,
     overlay: 'Fotoğrafla bindir',
-    overlayOpacity: 'Fotoğraf saydamlığı',
+    /** Kaydırıcı sağa gittikçe fotoğraf belirginleşir (0 yalnız model, 1 yalnız fotoğraf). */
+    overlayOpacity: 'Fotoğrafın görünürlüğü',
+    /** HeadViewer onPhotoOverlayError nedenine göre (features/overlay). */
+    overlayFailed: {
+      load: 'Fotoğraf bu tarayıcıda açılamadı. iPhone (HEIC) fotoğrafıysa Safari ile açın ya da JPEG yükleyin.',
+      size: 'Fotoğrafın en-boy oranı bu görünümün kamerasına uymuyor; bindirme gösterilemiyor.',
+    } satisfies Record<PhotoOverlayError, string>,
     mode: 'Karşılaştırma biçimi',
     curtainHandle: 'Perde çizgisi: solda öncesi, sağda sonrası',
     curtainValue: (percent: number) => `%${Math.round(percent)}`,

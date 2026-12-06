@@ -18,8 +18,8 @@ export interface ReconstructInput {
 export type JobFile = 'model.glb' | 'metadata.json' | 'export.zip';
 
 /**
- * metadata.json (docs/api.md). Yalnız arayüzün okuduğu alanlar tipli; geri kalanı (cameras…)
- * olduğu gibi taşınır. Tam tip sözleşmeye eklenince types.ts'ye taşınır.
+ * metadata.json (docs/api.md). Yalnız arayüzün okuduğu alanlar tipli; geri kalanı olduğu gibi taşınır.
+ * Tam tip sözleşmeye eklenince types.ts'ye taşınır.
  */
 export interface JobMetadata {
   /** Burun noktaları, metre (kanonik çerçeve). Görüntüleyicinin dönme merkezi: pivotCenter(pivot). */
@@ -28,6 +28,8 @@ export interface JobMetadata {
   vertex_map?: number[];
   /** "FLAME2023": model FLAME ile oturtuldu. Yedek yolda ("PLACEHOLDER") ölçümler gösterilmez. */
   topology?: string;
+  /** Fotoğraf kameraları (OpenCV, docs/api.md). Bindirme okur; doğrulama photoCamerasOf'ta (features/overlay). */
+  cameras?: unknown;
   inputs_used?: { video_frames?: number } & Record<string, unknown>;
   timings?: Record<string, number>;
   warnings?: Issue[];
