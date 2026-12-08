@@ -68,6 +68,121 @@ def apply_correction(rgb: np.ndarray, correction: ColorCorrection) -> np.ndarray
     return np.clip(_to_rgb(lab), 0.0, 255.0).astype(np.float32)
 
 
+# ---------------------------------------------------------------- video → fotoğraf ton eşleme
+
+# iPhone videosu çoğunlukla HDR'dir (HEVC 10 bit, BT.2020, HLG); OpenCV onu ton eşlemesiz 8 bit'e çözer.
+# Prova ölçümü (yüz derisi L* p10/p50/p90): fotoğraf 39/63/72, video 65/83/86; saç medyanı 14'e karşı 21-24.
+# Tek bir L çarpanı saçı ve deri kontrastını birlikte tutturamaz: düğümleri saç medyanı ve deri p10/p50/p90
+# olan monoton, parçalı doğrusal bir eğri kurulur. Eğim sınırlıdır ki 8 bit bantlanma ve gürültü büyümesin.
+TONE_MIN_SKIN_PX = 2000
+TONE_MIN_HAIR_PX = 2000
+TONE_SAMPLES_PER_VIEW = 60_000
+TONE_SLOPE_RANGE = (0.35, 2.5)
+TONE_CHROMA_RANGE = (0.6, 1.5)
+TONE_CHROMA_MIN = 3.0  # kaynak medyan |a*| ya da |b*| bundan küçükse oran kararsızdır: o kanal ölçeklenmez
+TONE_KNOT_GAP = 0.5  # L* düğümleri arasında en az bu kadar boşluk (dar dağılımda sıfıra bölünme olmasın)
+
+
+@dataclass(frozen=True)
+class ToneCurve:
+    """L* için monoton parçalı doğrusal eğri (düğümler) ve a*/b* çarpanları (L*a*b*)."""
+
+    l_in: tuple[float, ...] = (0.0, 100.0)
+    l_out: tuple[float, ...] = (0.0, 100.0)
+    a_scale: float = 1.0
+    b_scale: float = 1.0
+
+    @property
+    def is_identity(self) -> bool:
+        return self.l_in == self.l_out and self.a_scale == 1.0 and self.b_scale == 1.0
+
+    def map_l(self, lightness: np.ndarray) -> np.ndarray:
+        return np.interp(lightness, self.l_in, self.l_out).astype(np.float32)
+
+
+def mask_samples(image: np.ndarray, mask: np.ndarray, limit: int = TONE_SAMPLES_PER_VIEW) -> np.ndarray:
+    """Maskenin içinden en çok `limit` piksel (düzenli adımla, deterministik) → (N, 3)."""
+    pts = image[mask]
+    return pts[:: max(1, len(pts) // limit)][:limit]
+
+
+def _chroma_scale(src: float, ref: float) -> float:
+    if abs(src) < TONE_CHROMA_MIN or src * ref <= 0:
+        return 1.0
+    return round(float(np.clip(ref / src, *TONE_CHROMA_RANGE)), 4)
+
+
+def fit_tone_curve(
+    src_skin: np.ndarray,
+    ref_skin: np.ndarray,
+    src_hair: np.ndarray | None = None,
+    ref_hair: np.ndarray | None = None,
+) -> ToneCurve:
+    """Kaynak (video) deri/saç piksellerini referansın (fotoğraf) dağılımına götüren eğri. Veri azsa kimlik."""
+    if len(src_skin) < TONE_MIN_SKIN_PX or len(ref_skin) < TONE_MIN_SKIN_PX:
+        return ToneCurve()
+    s_lab, r_lab = _to_lab(src_skin), _to_lab(ref_skin)
+    s10, s50, s90 = (float(v) for v in np.percentile(s_lab[:, 0], [10, 50, 90]))
+    r10, r50, r90 = (float(v) for v in np.percentile(r_lab[:, 0], [10, 50, 90]))
+
+    lower: list[tuple[float, float]] = [(0.0, 0.0)]
+    if (
+        src_hair is not None
+        and ref_hair is not None
+        and len(src_hair) >= TONE_MIN_HAIR_PX
+        and len(ref_hair) >= TONE_MIN_HAIR_PX
+    ):
+        h_s = float(np.median(_to_lab(src_hair)[:, 0]))
+        h_r = float(np.median(_to_lab(ref_hair)[:, 0]))
+        if h_s < s10 - 2.0 and h_r < r10 - 2.0:  # saç deri altında kalmıyorsa düğüm kararsızdır
+            lower.append((h_s, h_r))
+    lower.append((s10, r10))
+    upper = [(s90, r90), (100.0, 100.0)]
+
+    # Deri medyanı çapa: ondan iki yana, sırayı ve boşluğu bozan düğümler atılır
+    knots = [(s50, r50)]
+    for x, y in reversed(lower):
+        if x < knots[0][0] - TONE_KNOT_GAP and y <= knots[0][1]:
+            knots.insert(0, (x, y))
+    for x, y in upper:
+        if x > knots[-1][0] + TONE_KNOT_GAP and y >= knots[-1][1]:
+            knots.append((x, y))
+    xs = np.array([k[0] for k in knots], np.float64)
+    ys = np.array([k[1] for k in knots], np.float64)
+
+    # Eğim kırpma: çapadan dışa doğru yeniden kur (eğri monoton kalır, uçlar 0/100'den biraz sapabilir)
+    anchor = next(i for i, k in enumerate(knots) if k == (s50, r50))
+    lo, hi = TONE_SLOPE_RANGE
+    for i in range(anchor + 1, len(xs)):
+        slope = np.clip((ys[i] - ys[i - 1]) / (xs[i] - xs[i - 1]), lo, hi)
+        ys[i] = ys[i - 1] + slope * (xs[i] - xs[i - 1])
+    for i in range(anchor - 1, -1, -1):
+        slope = np.clip((ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]), lo, hi)
+        ys[i] = ys[i + 1] - slope * (xs[i + 1] - xs[i])
+    ys = np.clip(ys, 0.0, 100.0)
+
+    return ToneCurve(
+        l_in=tuple(round(float(v), 3) for v in xs),
+        l_out=tuple(round(float(v), 3) for v in ys),
+        a_scale=_chroma_scale(float(np.median(s_lab[:, 1])), float(np.median(r_lab[:, 1]))),
+        b_scale=_chroma_scale(float(np.median(s_lab[:, 2])), float(np.median(r_lab[:, 2]))),
+    )
+
+
+def apply_tone(image: np.ndarray, curve: ToneCurve) -> np.ndarray:
+    """(H, W, 3) uint8 RGB görüntüye eğriyi uygular → uint8."""
+    if curve.is_identity:
+        return image
+    import cv2
+
+    lab = cv2.cvtColor(np.asarray(image, np.float32) / 255.0, cv2.COLOR_RGB2Lab)
+    lab[..., 0] = curve.map_l(lab[..., 0])
+    lab[..., 1] *= curve.a_scale
+    lab[..., 2] *= curve.b_scale
+    rgb = cv2.cvtColor(lab, cv2.COLOR_Lab2RGB)
+    return np.clip(rgb * 255.0 + 0.5, 0.0, 255.0).astype(np.uint8)
+
+
 def sample(image: np.ndarray, px: np.ndarray) -> np.ndarray:
     """(M, 2) piksel konumundan bilineer renk örneği → (M, 3) float32."""
     import cv2

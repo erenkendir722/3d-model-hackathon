@@ -109,6 +109,51 @@ def flame_ear_region(points: np.ndarray) -> np.ndarray:
     ).astype(np.float32)
 
 
+TEXTURE_FG_PARTS = ("hair", "face_skin", "mp_face_skin", "body_skin", "nose", "eyebrow", "eye", "lip")
+TEXTURE_FG_MIN_PX = 5000  # saç + deri bundan azsa segmentasyon kararsızdır: tüm kişi maskesi kullanılır
+
+
+def texture_foreground(masks: Any) -> np.ndarray | None:
+    """Dokuya girecek kişi pikselleri (H, W) bool: saç ve yüz/vücut derisi (+ YOLO yüz parçaları).
+
+    Kıyafet (MediaPipe sınıf 4) ve aksesuar (5) dışarıda kalır: yoksa tişört FLAME boynuna boyanır. Saç ve
+    derinin çevrelediği delikler (gözlük, küpe, göz) geri doldurulur; kenara değen kıyafet delik sayılmaz.
+    """
+    person = getattr(masks, "person", None)
+    if person is None:
+        return None
+    keep = np.zeros(person.shape, bool)
+    for name in TEXTURE_FG_PARTS:
+        part = getattr(masks, name, None)
+        if part is not None and part.shape == person.shape:
+            keep |= part
+    if int(keep.sum()) < TEXTURE_FG_MIN_PX:
+        return person
+    from scipy.ndimage import binary_fill_holes
+
+    return binary_fill_holes(keep) & person
+
+
+CLOTHES_NEAR_PX = 8  # kıyafete bu kadar yakın deri pikseli dokuya girmez (yaka gölgesi, maske kenarı)
+CLOTHES_FADE_PX = 24  # sonraki bu kadar pikselde ağırlık 0 → 1
+
+
+def clothes_fade(
+    person: np.ndarray, keep: np.ndarray, near_px: float = CLOTHES_NEAR_PX, fade_px: float = CLOTHES_FADE_PX
+) -> np.ndarray | None:
+    """(H, W) [0, 1] çarpan: kıyafet (kişi ama doku ön planı değil) yakınındaki pikseller sönümlenir.
+
+    Yakanın boyna düşen gölgesi ve 256 px'lik segmentasyonun kaba kenarı, boynun alt kısmına koyu mor şerit
+    boyuyordu. Kıyafet yoksa None (çarpan gerekmez)."""
+    clothes = person & ~keep
+    if not clothes.any():
+        return None
+    import cv2
+
+    dist = cv2.distanceTransform((~clothes).astype(np.uint8), cv2.DIST_L2, 3)
+    return np.clip((dist - near_px) / max(fade_px, 1.0), 0.0, 1.0).astype(np.float32)
+
+
 def foreground_mask_weight(person_mask: np.ndarray | None, erode_px: int = 5, feather_px: int = 12) -> np.ndarray | None:
     """Kişi maskesini kenardan aşındırıp yumuşatarak arka plan duvar sızıntısını sıfırlar."""
     if person_mask is None:
