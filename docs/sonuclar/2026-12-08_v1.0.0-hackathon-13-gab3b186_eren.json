@@ -1,0 +1,406 @@
+{
+  "schema": "burun3d-eval/1",
+  "person": "eren",
+  "version": {
+    "commit": "ab3b186",
+    "describe": "v1.0.0-hackathon-13-gab3b186",
+    "dirty": false
+  },
+  "model": {
+    "source": "akış (Set A)",
+    "topology": "FLAME2023",
+    "warnings": [],
+    "inputs_used": {
+      "front": true,
+      "right45": true,
+      "left45": true,
+      "right90": true,
+      "left90": true,
+      "video_frames": 7
+    }
+  },
+  "views": {
+    "front": {
+      "status": "ok",
+      "landmark_source": "mediapipe",
+      "camera": {
+        "yaw_deg": -1.145,
+        "pitch_deg": -15.505,
+        "method": "pnp",
+        "pnp_points": 31,
+        "pnp_nose_points": false,
+        "pnp_residual_px": 3.474,
+        "focal": "exif"
+      },
+      "landmark_mm": 1.272,
+      "landmark_max_mm": 2.843,
+      "landmarks": 56,
+      "landmark_nose_mm": 1.121,
+      "landmark_eye_mm": 1.48,
+      "landmark_lip_mm": 1.347,
+      "nose_width_mm": 0.07,
+      "nose_width_signed_mm": -0.07,
+      "alar_position_mm": 0.541,
+      "ridge_lateral_mm": 0.18,
+      "ridge_lateral_signed_mm": -0.006,
+      "color_de2000": {
+        "alin": 1.596,
+        "yanak": 2.625,
+        "burun": 2.638,
+        "dudak": 1.968,
+        "goz_cevresi": 2.395,
+        "kulak": 7.786,
+        "boyun": 4.748
+      },
+      "lightness_diff": {
+        "alin": -0.558,
+        "yanak": 1.121,
+        "burun": 0.348,
+        "dudak": 0.239,
+        "goz_cevresi": 0.449,
+        "kulak": -3.807,
+        "boyun": -4.395
+      },
+      "sharpness_ratio": 0.874
+    },
+    "right45": {
+      "status": "ok",
+      "landmark_source": "mediapipe",
+      "camera": {
+        "yaw_deg": 34.635,
+        "pitch_deg": -13.436,
+        "method": "pnp",
+        "pnp_points": 32,
+        "pnp_nose_points": false,
+        "pnp_residual_px": 6.097,
+        "focal": "exif"
+      },
+      "landmark_mm": 2.553,
+      "landmark_max_mm": 5.973,
+      "landmarks": 48,
+      "landmark_nose_mm": 2.944,
+      "landmark_eye_mm": 1.79,
+      "landmark_lip_mm": 2.723,
+      "color_de2000": {
+        "alin": 2.084,
+        "yanak": 1.448,
+        "burun": 4.224,
+        "dudak": 4.816,
+        "goz_cevresi": 5.02,
+        "kulak": 4.836,
+        "boyun": 2.251
+      },
+      "lightness_diff": {
+        "alin": -1.378,
+        "yanak": -0.789,
+        "burun": 5.268,
+        "dudak": 0.087,
+        "goz_cevresi": 0.86,
+        "kulak": 0.012,
+        "boyun": -0.432
+      },
+      "sharpness_ratio": 0.797
+    },
+    "left45": {
+      "status": "ok",
+      "landmark_source": "mediapipe",
+      "camera": {
+        "yaw_deg": -20.598,
+        "pitch_deg": -16.939,
+        "method": "pnp",
+        "pnp_points": 29,
+        "pnp_nose_points": false,
+        "pnp_residual_px": 3.226,
+        "focal": "exif"
+      },
+      "landmark_mm": 1.651,
+      "landmark_max_mm": 4.237,
+      "landmarks": 54,
+      "landmark_nose_mm": 1.934,
+      "landmark_eye_mm": 1.089,
+      "landmark_lip_mm": 1.902,
+      "color_de2000": {
+        "alin": 1.928,
+        "yanak": 2.179,
+        "burun": 4.208,
+        "dudak": 4.109,
+        "goz_cevresi": 4.476,
+        "kulak": 6.236,
+        "boyun": 3.628
+      },
+      "lightness_diff": {
+        "alin": -2.819,
+        "yanak": 0.572,
+        "burun": 1.596,
+        "dudak": -1.736,
+        "goz_cevresi": -2.07,
+        "kulak": 1.056,
+        "boyun": -0.32
+      },
+      "sharpness_ratio": 0.993
+    },
+    "right90": {
+      "status": "ok",
+      "landmark_source": "yolo_pose",
+      "camera": {
+        "yaw_deg": 87.429,
+        "pitch_deg": 6.0,
+        "method": "pnp+contour",
+        "contour_fit_px": 3.355,
+        "contour_scale": 1.081,
+        "contour_rotation_deg": 12.69,
+        "pnp_points": 5,
+        "pnp_nose_points": false,
+        "pnp_residual_px": 10.751,
+        "focal": "exif"
+      },
+      "landmark_mm": 9.277,
+      "landmark_max_mm": 17.433,
+      "landmarks": 9,
+      "landmark_nose_mm": 8.783,
+      "landmark_eye_mm": 13.229,
+      "profile_contour_mm": 4.939,
+      "profile_contour_max_mm": 8.77,
+      "profile_contour_signed_mm": 5.851,
+      "profile_iou": 0.821,
+      "color_de2000": {
+        "alin": 9.592,
+        "yanak": 4.112,
+        "burun": 11.45,
+        "dudak": 11.901,
+        "goz_cevresi": 9.261,
+        "kulak": 3.812,
+        "boyun": 7.382
+      },
+      "lightness_diff": {
+        "alin": -11.447,
+        "yanak": -3.676,
+        "burun": -9.134,
+        "dudak": -14.848,
+        "goz_cevresi": -10.36,
+        "kulak": -1.119,
+        "boyun": -6.997
+      },
+      "sharpness_ratio": 0.93
+    },
+    "left90": {
+      "status": "ok",
+      "landmark_source": "yolo_pose",
+      "camera": {
+        "yaw_deg": -91.659,
+        "pitch_deg": 2.704,
+        "method": "pnp+contour",
+        "contour_fit_px": 3.068,
+        "contour_scale": 1.078,
+        "contour_rotation_deg": -5.792,
+        "pnp_points": 5,
+        "pnp_nose_points": false,
+        "pnp_residual_px": 6.93,
+        "focal": "exif"
+      },
+      "landmark_mm": 4.27,
+      "landmark_max_mm": 9.852,
+      "landmarks": 6,
+      "landmark_nose_mm": 3.784,
+      "landmark_eye_mm": 6.699,
+      "profile_contour_mm": 3.901,
+      "profile_contour_max_mm": 8.009,
+      "profile_contour_signed_mm": 4.363,
+      "profile_iou": 0.887,
+      "color_de2000": {
+        "alin": 7.377,
+        "yanak": 4.595,
+        "burun": 9.419,
+        "dudak": 14.935,
+        "goz_cevresi": 8.592,
+        "kulak": 5.316,
+        "boyun": 4.806
+      },
+      "lightness_diff": {
+        "alin": -8.388,
+        "yanak": -3.882,
+        "burun": -8.39,
+        "dudak": -15.634,
+        "goz_cevresi": -7.159,
+        "kulak": -0.996,
+        "boyun": -2.427
+      },
+      "sharpness_ratio": 0.688
+    },
+    "below": {
+      "status": "ok",
+      "landmark_source": "mediapipe",
+      "camera": {
+        "yaw_deg": 0.832,
+        "pitch_deg": -36.998,
+        "method": "pnp",
+        "pnp_points": 27,
+        "pnp_nose_points": false,
+        "pnp_residual_px": 7.748,
+        "focal": "exif"
+      },
+      "landmark_mm": 1.687,
+      "landmark_max_mm": 4.926,
+      "landmarks": 55,
+      "landmark_nose_mm": 1.584,
+      "landmark_eye_mm": 1.497,
+      "landmark_lip_mm": 2.116,
+      "nose_width_mm": 0.483,
+      "nose_width_signed_mm": 0.483,
+      "alar_position_mm": 0.803,
+      "color_de2000": {
+        "alin": 4.412,
+        "yanak": 4.059,
+        "burun": 6.749,
+        "dudak": 5.007,
+        "goz_cevresi": 4.805,
+        "kulak": 9.123,
+        "boyun": 3.95
+      },
+      "lightness_diff": {
+        "alin": -6.459,
+        "yanak": -3.41,
+        "burun": 3.29,
+        "dudak": -2.04,
+        "goz_cevresi": -0.881,
+        "kulak": -1.751,
+        "boyun": -2.691
+      },
+      "sharpness_ratio": 0.697
+    },
+    "above": {
+      "status": "ok",
+      "landmark_source": "mediapipe",
+      "camera": {
+        "yaw_deg": -2.319,
+        "pitch_deg": 1.052,
+        "method": "pnp",
+        "pnp_points": 31,
+        "pnp_nose_points": false,
+        "pnp_residual_px": 4.312,
+        "focal": "exif"
+      },
+      "landmark_mm": 1.908,
+      "landmark_max_mm": 5.386,
+      "landmarks": 52,
+      "landmark_nose_mm": 2.576,
+      "landmark_eye_mm": 1.377,
+      "landmark_lip_mm": 1.381,
+      "ridge_lateral_mm": 0.227,
+      "ridge_lateral_signed_mm": 0.019,
+      "color_de2000": {
+        "alin": 2.325,
+        "yanak": 3.688,
+        "burun": 3.343,
+        "dudak": 3.1,
+        "goz_cevresi": 3.695,
+        "kulak": 8.774,
+        "boyun": 4.619
+      },
+      "lightness_diff": {
+        "alin": -2.877,
+        "yanak": 2.46,
+        "burun": -0.593,
+        "dudak": 0.395,
+        "goz_cevresi": 0.059,
+        "kulak": -4.888,
+        "boyun": -0.082
+      },
+      "sharpness_ratio": 0.71
+    }
+  },
+  "defects": {
+    "flipped_faces": 0,
+    "holes": 0,
+    "spikes": 28,
+    "degenerate_faces": 0,
+    "non_finite_vertices": 0,
+    "flame_residual_max_mm": 4.95,
+    "spikes_by_region": {
+      "burun": 15,
+      "dudak": 10,
+      "goz_cevresi": 2,
+      "diger": 1
+    }
+  },
+  "summary": {
+    "views_measured": [
+      "above",
+      "below",
+      "front",
+      "left45",
+      "left90",
+      "right45",
+      "right90"
+    ],
+    "profile_contour_mm": 4.42,
+    "profile_contour_signed_mm": 5.107,
+    "profile_contour_max_mm": 8.77,
+    "profile_iou": 0.854,
+    "nose_width_mm": 0.277,
+    "nose_width_signed_mm": 0.207,
+    "alar_position_mm": 0.672,
+    "color_de2000_median": 4.619,
+    "color_de2000_by_region": {
+      "alin": 2.325,
+      "yanak": 3.688,
+      "burun": 4.224,
+      "dudak": 4.816,
+      "goz_cevresi": 4.805,
+      "kulak": 6.236,
+      "boyun": 4.619
+    },
+    "lightness_diff_by_region": {
+      "alin": -4.847,
+      "yanak": -1.086,
+      "burun": -1.088,
+      "dudak": -4.791,
+      "goz_cevresi": -2.729,
+      "kulak": -1.642,
+      "boyun": -2.478
+    },
+    "sharpness_ratio": 0.797,
+    "landmark_mm": 1.814,
+    "landmark_profile_mm": 6.773,
+    "ridge_lateral_mm": 0.227,
+    "defects_total": 28
+  },
+  "targets": {
+    "profile_contour_mm": {
+      "target": "<= 1",
+      "met": false
+    },
+    "profile_iou": {
+      "target": ">= 0.97",
+      "met": false
+    },
+    "nose_width_mm": {
+      "target": "<= 1",
+      "met": true
+    },
+    "alar_position_mm": {
+      "target": "<= 1",
+      "met": true
+    },
+    "color_de2000_median": {
+      "target": "<= 4",
+      "met": false
+    },
+    "sharpness_ratio": {
+      "target": ">= 0.9",
+      "met": false
+    },
+    "landmark_mm": {
+      "target": "<= 1.5",
+      "met": false
+    },
+    "ridge_lateral_mm": {
+      "target": "<= 1",
+      "met": true
+    },
+    "defects_total": {
+      "target": "<= 0",
+      "met": false
+    }
+  }
+}

@@ -21,16 +21,19 @@
 
 ## Durum
 
-- [ ] Faz 0: Toparlama ve ölçüm altyapısı
+- [x] Faz 0: Toparlama ve ölçüm altyapısı (8 Aralık, etiket `faz-0`)
 - [ ] Faz 1: Kalıcı kazançlar ve güvenlik ağı
 - [ ] Faz 2: Videodan tarama ve FLAME kaydı
 - [ ] Faz 3: Fotometrik ince ayar ve ayrıntı
 - [ ] Faz 4: Uygulamaya bağlama
 - [ ] Faz 5: Portföy paketi
 
-**Son ölçüm:** henüz yok; Faz 0'da alınır.
+**Son ölçüm (8 Aralık, `v1.0.0-hackathon-13-gab3b186`, başlangıç):**
+- Sayılar: profil burun konturu 4,42 mm, ±90° IoU 0,854, ΔE2000 4,62, keskinlik 0,80, yüz noktası hatası 1,81 mm, 28 sivri çıkıntı.
+- Puan kartı 9,0 / 20: A1 3,0 · A2 2,5 · A3 1,0 · A4 0,5 · A5 2,0.
+- Ayrıntı: `docs/sonuclar/`.
 
-**Faz 0 ilerleme (8 Aralık):** 0.1–0.5 tamam; puan kartı şablonu yazıldı. Sırada 0.6 (Eren'in Set A/B çekimi) ve 0.7 (başlangıç ölçümü: `make eval KISI=eren KAYDET=1` ve puan kartı). Birleşen `../3d-model-hackathon-doku` worktree'si duruyor; içindeki `data/` yüz verisi içerebilir, silinip silinmeyeceğine Eren karar verir.
+**Sırada:** Faz 1 (Mac). En zayıf yer burun: profil (A3) ve önden/alttan burun delikleri (A4).
 
 **Başlangıçtaki repo durumu (8 Aralık):**
 - `main` = `4f09ab6`, hackathonun dondurma durumu.
@@ -79,18 +82,25 @@ Bu planın üç ilkesi:
 
 Bu ölçüler yalnız Set B'de alınır. Set B hiçbir zaman oturtmaya ya da dokuya girmez.
 
-| Ölçü | Temsil ettiği madde | İlk hedef (Faz 0'dan sonra güncellenir) |
-|---|---|---|
-| Burun bölgesinde profil kontur hatası (mm) | A3 | ≤ 1,0 |
-| ±90° silüet örtüşmesi (IoU) | A3, A1 | ≥ 0,97 |
-| Önden ve alttan burun genişliği ve kanat konumu hatası (mm) | A4 | ≤ 1,0 |
-| Bölge bölge renk farkı ΔE2000 (alın, yanak, burun, dudak, göz çevresi, kulak, boyun) | A2 | medyan ≤ 4 |
-| Keskinlik oranı (model / fotoğraf) | A2 | ≥ 0,9 |
-| Yüz noktası hatası, Set B görünümleri (mm) | A1 | ≤ 1,5 |
-| Burun sırtının yanal sapması, gerçek burna göre (mm) | A4, A5 | ≤ 1,0 |
-| Ters üçgen, delik, sivri çıkıntı sayısı | A5 | 0 |
+| Ölçü | Madde | Başlangıç (8 Aralık) | Hedef |
+|---|---|---|---|
+| Burun bölgesinde profil kontur hatası (mm) | A3 | 4,42 (bantta en büyük 8,77) | ≤ 1,0; Faz 1 çıkışı ≤ 3,0 |
+| ±90° silüet örtüşmesi (IoU) | A3, A1 | 0,854 | ≥ 0,93; saç mesh'iyle (Faz 2) ≥ 0,97 |
+| Önden ve alttan burun genişliği hatası (mm) | A4 | 0,28 | ≤ 0,5 |
+| Önden ve alttan kanat konumu hatası (mm) | A4 | 0,67 | ≤ 0,5 |
+| Alttan burun deliği şekli ve rengi | A4 | ölçülmüyor | Faz 1'de tanımlanır (1.3) |
+| Bölge bölge renk farkı ΔE2000 (alın, yanak, burun, dudak, göz çevresi, kulak, boyun) | A2 | medyan 4,62 (alın 2,3 … kulak 6,2) | medyan ≤ 3; Faz 1 çıkışı ≤ 4 |
+| Keskinlik oranı (model / fotoğraf) | A2 | 0,80 | ≥ 0,9 |
+| Yüz noktası hatası, Set B'nin MediaPipe görünümleri (mm) | A1 | 1,81 | ≤ 1,5 |
+| Burun sırtının yanal sapması, gerçek burna göre (mm) | A4, A5 | 0,23 | ≤ 0,5 |
+| Ters üçgen, delik, sivri çıkıntı sayısı | A5 | 28 sivri (burun 15, dudak 10) | 0 |
 
-- **Hedefler:** başlangıç ölçümünden sonra gerçekçi hâle getirilir.
+- **Hedefler (8 Aralık'ta başlangıç ölçümüne göre güncellendi):**
+  - Profil konturu ve renkte son hedef korundu; Faz 1 için ara hedef kondu.
+  - IoU, saçsız modelde ve yükseklik açısına duyarlı olduğu için 0,93'e çekildi.
+  - Zaten tutan önden ölçüler geriye gitmesin diye 0,5'e sıkılaştırıldı.
+  - Puan kartında A4 0,5 çıktı ("burun delikleri yanlış") ama önden ölçüler hedefin içindeydi. Bu yüzden A4'e burun deliği ölçüsü eklenecek.
+  - Hedefler `backend/app/eval/likeness.py → TARGETS` ile aynı tutulur.
 - **Kural:** bir değişiklik Set B'de bir ölçüyü belirgin biçimde kötüleştiriyorsa, ne kadar doğru görünürse görünsün geri alınır.
 - **İsteğe bağlı referans:** buluta yüklemeden, cihaz üzerinde çalışan bir uygulamayla iPhone'un ön (TrueDepth) kamerasından yüz taraması alınabilirse burun bölgesinin mm hatası (RMS) da ölçülür.
 
@@ -212,8 +222,14 @@ Amaç: hackathondan kalanları toparlamak, her değişikliği ölçebilen altyap
     - Mesh kusurları, modele yeniden oturtulan FLAME'e göre bulunur: şablonla doğrudan kıyas kulak, kapak ve dudak kıvrımlarında sahte kusur sayıyordu.
     - Sentetik Set B (FLAME çizimi) testlerinde aynı model 0 hata verir ve iki çalıştırma aynı JSON'u üretir. 2 mm'lik burun ucu hatası profil konturunda görünür, kamera bundan etkilenmez.
     - Gerçek fotoğrafla henüz denenmedi (Set B yok). İlk gerçek ölçümde kamera açılarına ve `pnp_points` değerine bakılmalı.
-- [ ] 0.6 Çekim: Eren için Set A ve Set B (§3).
-- [ ] 0.7 Başlangıç ölçümü: 0.2'den sonraki main ile `make eval` çalıştır ve puan kartını doldur. Sonuçlar yalnız sayı olarak `docs/sonuclar/` altına yazılır.
+- [x] 0.6 Çekim: Eren için Set A ve Set B (§3).
+  - ✔ 8 Aralık: Set A (5 foto + video), Set B (7 foto).
+  - Ölçülen açılar: Set A'nın 45°'leri ~31°; Set B'de sağ 45° 35°, sol 45° 21°; profiller ~±87–92°.
+  - Ön kamera baş hattının ~16° altında. Sonraki çekimde yere 45° ve 90° bantları konulsun; telefon göz hizasında, çene yere paralel olsun.
+- [x] 0.7 Başlangıç ölçümü: 0.2'den sonraki main ile `make eval` çalıştır ve puan kartını doldur. Sonuçlar yalnız sayı olarak `docs/sonuclar/` altına yazılır.
+  - ✔ 8 Aralık: `make eval KISI=eren KAYDET=1` (`v1.0.0-hackathon-13-gab3b186`) ve iki puanlayıcılı puan kartı (Eren ve tanıyan bir kişi).
+  - İlk çalıştırmada profil kamerası YOLO'nun burun noktalarıyla kuruluyordu ve burun hatası kameraya sızıyordu; düzeltildi (`ab3b186`).
+  - Akış ve ölçüm birlikte belirlenimci: Set A'dan baştan çalıştırma aynı sayıları verdi.
 
 **Çıkış kapısı:**
 - `make doctor` yeşil.
@@ -241,10 +257,12 @@ Amaç: Yol 2'ye de taşınacak iyileştirmeleri yapmak ve Yol 2 başarısız olu
   - FLAME'in ilk 100 şekil bileşeni yerine hepsi, uygun bir öncülle kullanılsın.
   - Çıktı nötr ifadede kalsın, ama kameralar nötr mesh'e göre yeniden çözülsün; bu, doku kaymasını önler.
 - [ ] 1.5 Her maddeyi ölç; Set B'de kötüleştireni geri al.
+- [ ] 1.6 A4 için ölçü: alttan görünüme burun deliği şekli ve rengi ölçüsü (ör. FLAME burun deliği bölgesinde şekil örtüşmesi ve ΔE). Faz 0 puan kartında A4 0,5'ti; not "burun delikleri yanlış, yanlış çizilmiş", oysa genişlik ve kanat ölçüleri hedefin içindeydi.
 
 **Çıkış kapısı:**
 - Set B'de renk farkı, keskinlik, profil kontur hatası ve simetri Faz 0'a göre iyileşmiş.
 - Puan kartında A2 ≥ 3 ve A5 ≥ 3.
+- Ara hedefler (§2.2): profil burun konturu ≤ 3,0 mm, renk farkı medyanı ≤ 4.
 - main'e push ve `v1.1` etiketi.
 
 ### Faz 2: Videodan tarama ve FLAME kaydı [3090, 7–12 gün]

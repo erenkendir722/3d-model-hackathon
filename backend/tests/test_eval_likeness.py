@@ -167,7 +167,7 @@ def test_find_setb_and_targets(tmp_path: Path) -> None:
     for name in ("FRONT.jpg", "right90.png", "below.heic", "notes.txt", "extra.jpg"):
         (tmp_path / name).write_bytes(b"")
     assert sorted(likeness.find_setb(tmp_path)) == ["below", "front", "right90"]
-    targets = likeness.check_targets({"profile_contour_mm": 0.8, "profile_iou": 0.95, "defects_total": 0})
+    targets = likeness.check_targets({"profile_contour_mm": 0.8, "profile_iou": 0.90, "defects_total": 0})
     assert targets["profile_contour_mm"]["met"] is True
     assert targets["profile_iou"]["met"] is False
     assert targets["defects_total"]["met"] is True

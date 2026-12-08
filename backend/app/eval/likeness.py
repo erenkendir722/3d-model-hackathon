@@ -70,16 +70,17 @@ MIN_REGION_PX = 200
 COLOR_BLUR_SIGMA_PX = 1.5  # gözenek ölçeği ve alt piksel hizası renk farkına girmesin
 EDGE_MARGIN_PX = 4  # silüet kenarı (çizimin boş arka planı) ölçüme girmez
 
-# §2.2 ilk hedefleri; Faz 0'ın başlangıç ölçümünden sonra plan ile birlikte güncellenir.
+# §2.2 son hedefleri: docs/benzerlik_plani.md ile aynı tutulur (8 Aralık'ta başlangıç ölçümüne göre güncellendi).
+# Faz ara hedefleri planın çıkış kapılarındadır.
 TARGETS: dict[str, tuple[str, float]] = {
     "profile_contour_mm": ("<=", 1.0),
-    "profile_iou": (">=", 0.97),
-    "nose_width_mm": ("<=", 1.0),
-    "alar_position_mm": ("<=", 1.0),
-    "color_de2000_median": ("<=", 4.0),
+    "profile_iou": (">=", 0.93),
+    "nose_width_mm": ("<=", 0.5),
+    "alar_position_mm": ("<=", 0.5),
+    "color_de2000_median": ("<=", 3.0),
     "sharpness_ratio": (">=", 0.9),
     "landmark_mm": ("<=", 1.5),
-    "ridge_lateral_mm": ("<=", 1.0),
+    "ridge_lateral_mm": ("<=", 0.5),
     "defects_total": ("<=", 0.0),
 }
 

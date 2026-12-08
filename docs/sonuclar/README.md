@@ -40,16 +40,16 @@ Akışın kameraları (`metadata.cameras`) kullanılmaz. Her Set B fotoğrafın�
 
 `olcum.json` içindeki `summary` alanları:
 
-| Alan | Ne ölçer | Hedef (§2.2) |
+| Alan | Ne ölçer | Hedef (§2.2, 8 Aralık) |
 |---|---|---|
 | `profile_contour_mm` | **±90°, burun bandı (nasion → subnasale).** Model silüetinin ön konturu ile fotoğraftaki kişi maskesinin ön konturu arasındaki simetrik ortalama en yakın nokta uzaklığı; iki profilin ortalaması. Ek alanlar: `profile_contour_max_mm` banttaki en büyük uzaklık (ortalamada seyrelen uç hatası burada görünür); `profile_contour_signed_mm` için + = modelin burnu önde. | ≤ 1,0 |
-| `profile_iou` | **±90°, glabellanın biraz üstünden çene altına.** Silüet IoU'su; fotoğraftaki saç pikselleri sayılmaz. | ≥ 0,97 |
-| `nose_width_mm` | **front ve below.** Kanatların en geniş noktaları (MediaPipe 129, 358) arasındaki uzunluk farkı; `nose_width_signed_mm` için + = model geniş. | ≤ 1,0 |
-| `alar_position_mm` | **front ve below.** Kanat noktalarının (98, 327, 129, 358) ortalama konum hatası. | ≤ 1,0 |
-| `color_de2000_median` | **Bölge bölge ΔE2000:** alın, yanak, burun, dudak, göz çevresi, kulak, boyun. Model çizimi ve fotoğraf σ = 1,5 px bulanıklaştırılır, ΔE2000 piksel başına alınır. Her bölgede önce piksellerin, sonra görünümlerin medyanı alınır; sonuç bölgelerin medyanıdır. Yalnız fotoğrafın deri piksellerinde ölçülür. Ek alan: `lightness_diff_by_region` için + = model parlak. | medyan ≤ 4 |
+| `profile_iou` | **±90°, glabellanın biraz üstünden çene altına.** Silüet IoU'su; fotoğraftaki saç pikselleri sayılmaz. | ≥ 0,93 |
+| `nose_width_mm` | **front ve below.** Kanatların en geniş noktaları (MediaPipe 129, 358) arasındaki uzunluk farkı; `nose_width_signed_mm` için + = model geniş. | ≤ 0,5 |
+| `alar_position_mm` | **front ve below.** Kanat noktalarının (98, 327, 129, 358) ortalama konum hatası. | ≤ 0,5 |
+| `color_de2000_median` | **Bölge bölge ΔE2000:** alın, yanak, burun, dudak, göz çevresi, kulak, boyun. Model çizimi ve fotoğraf σ = 1,5 px bulanıklaştırılır, ΔE2000 piksel başına alınır. Her bölgede önce piksellerin, sonra görünümlerin medyanı alınır; sonuç bölgelerin medyanıdır. Yalnız fotoğrafın deri piksellerinde ölçülür. Ek alan: `lightness_diff_by_region` için + = model parlak. | medyan ≤ 3 |
 | `sharpness_ratio` | **Yüz bölgelerinde keskinlik.** \|Laplace(Gauss σ = 0,8)\| enerjisinin model/fotoğraf oranı; görünümlerin medyanı. 6 Aralık ölçümüyle aynı tanımdır. | ≥ 0,9 |
 | `landmark_mm` | **Gömülü yüz noktaları, yalnız MediaPipe görünümleri** (front, 45'ler, below, above). Görünen noktaların fotoğraftaki yerlerine ortalama uzaklığı. Yüz konturu noktaları sayılmaz, çünkü görünüme göre kayarlar. Ek alan: `landmark_profile_mm` profillerdeki YOLO-pose hatasıdır; tanım ve doğruluk farklı olduğu için özete karışmaz, yalnız tanıdır. | ≤ 1,5 |
-| `ridge_lateral_mm` | **front ve above.** Burun sırtı noktalarının (nasion → uç) göz hattı boyunca yanal sapması; en büyüğü. | ≤ 1,0 |
+| `ridge_lateral_mm` | **front ve above.** Burun sırtı noktalarının (nasion → uç) göz hattı boyunca yanal sapması; en büyüğü. | ≤ 0,5 |
 | `defects_total` | **Mesh kusurları:** ters üçgen + delik + sivri çıkıntı. Modele FLAME yeniden oturtulur ve kusur aradaki farkta aranır (`backend/app/eval/defects.py`). `defects.spikes_by_region` sivri çıkıntıların bölgelere dağılımıdır. | 0 |
 
 Görünüm başına ayrıntı `views` altında, kusur sayıları `defects` altındadır. Kişinin yüzünün mutlak ölçüleri yazılmaz; yalnız farklar, oranlar ve sayımlar yazılır.
@@ -67,6 +67,8 @@ Görünüm başına ayrıntı `views` altında, kusur sayıları `defects` altı
 
 ## Kayıtlar
 
+Her JSON, ölçüldüğü andaki hedeflerle değerlendirilir. Başlangıç JSON'u ilk hedeflerle değerlendirildi; güncel hedefler §2.2'de.
+
 | Tarih | Sürüm | Kişi | Ölçüm | Puan kartı | Not |
 |---|---|---|---|---|---|
-| — | — | — | — | — | Başlangıç ölçümü Faz 0.7'de, Set A ve Set B çekiminden sonra alınacak. |
+| 2026-12-08 | `v1.0.0-hackathon-13-gab3b186` | eren | [JSON](2026-12-08_v1.0.0-hackathon-13-gab3b186_eren.json) | [9,0 / 20](2026-12-08_v1.0.0-hackathon-13-gab3b186_eren_puan.md) | Başlangıç (Faz 0.7). Profil burun konturu 4,42 mm, A3 1,0; A4 0,5: burun delikleri sayısal ölçüye girmiyor. |
