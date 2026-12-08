@@ -1,0 +1,554 @@
+"""Set B'de benzerlik ölçümü: kamera fotoğraftan, model akıştan. Sahip: Eren.
+
+docs/benzerlik_plani.md §2.2 ve Faz 0.5. Her Set B fotoğrafı için:
+
+1. Yüz noktaları bulunur: MediaPipe, ±90°'de YOLO-pose yedeği (akışla aynı: landmarks.detect_with_fallback).
+2. Kamera fotoğraftan kurulur. Odak EXIF'ten gelir (akışın varsayımı), poz PnP ile modelin kendi gömülü
+   noktalarına bulunur. PnP burnun şekil noktalarını kullanmaz (göz, dudak, çene ucu, glabella, nasion, subnasale):
+   burun hatası kameraya emilmesin. ±90° profilde YOLO-pose'un yakın taraf noktalarıyla PnP yapılır, ardından
+   kamera burunsuz ön kontura 2B hizalanır (texture/profile_align.register_profile). Ölçülen burun bandı hizaya girmez.
+3. Model bu kameradan çizilir (render.py) ve fotoğrafla karşılaştırılır.
+
+Akışın kameraları (metadata.cameras) kullanılmaz: akış kendi kendini notlamaz. Set B hiçbir zaman girdi olmaz.
+Çıktı yalnız sayıdır: hata, oran, sayım ve kamera açısı. Kişinin yüzünün mutlak ölçüleri yazılmaz.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+from collections.abc import Callable
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+
+from app.eval import metrics
+from app.eval.glb import EvalModel, ModelError
+from app.eval.render import Render, Renderer
+from app.pipeline.texture.projection import FLAME_HEAD_VERTEX_COUNT, Camera, project
+
+log = logging.getLogger(__name__)
+
+# Set B dosya adları (§3): Set A'nın beş açısı + alttan ve ~30° yukarıdan çekim
+SETB_VIEWS = ("front", "right45", "left45", "right90", "left90", "below", "above")
+PROFILE_VIEWS = ("right90", "left90")
+NOSE_BASE_VIEWS = ("front", "below")  # burun genişliği ve kanat konumu (A4)
+RIDGE_VIEWS = ("front", "above")  # burun sırtının yanal sapması (A4, A5)
+REGIONS = ("alin", "yanak", "burun", "dudak", "goz_cevresi", "kulak", "boyun")
+SHARPNESS_REGIONS = ("alin", "yanak", "burun", "dudak", "goz_cevresi")
+
+LIP_MP = (61, 291, 0, 17, 13, 14, 37, 267, 40, 270, 84, 314, 78, 308)
+PNP_EXTRA_MP = (152, 9, 168, 2)  # çene ucu, glabella, nasion, subnasale: burun şekli değil, kök ve taban
+RIDGE_MP = (168, 6, 197, 195, 5, 4)  # nasion → burun ucu
+ALAR_MP = (
+    98,
+    327,
+    129,
+    358,
+)  # kanat tabanları ve kanatların en geniş noktası (landmarks.MP_LANDMARK_INDICES)
+WIDTH_MP = (129, 358)
+
+MIN_PNP_POINTS = 6
+BACKFACE_DOT = -0.15  # multiview_fit._solve_view_pnp ile aynı
+OCCLUSION_TOL_M = 0.003  # yüz noktası çizimdeki derinlikten bu kadar gerideyse görünmez sayılır
+MIN_REGION_PX = 200
+COLOR_BLUR_SIGMA_PX = 1.5  # gözenek ölçeği ve alt piksel hizası renk farkına girmesin
+EDGE_MARGIN_PX = 4  # silüet kenarı (çizimin boş arka planı) ölçüme girmez
+
+# §2.2 ilk hedefleri; Faz 0'ın başlangıç ölçümünden sonra plan ile birlikte güncellenir.
+TARGETS: dict[str, tuple[str, float]] = {
+    "profile_contour_mm": ("<=", 1.0),
+    "profile_iou": (">=", 0.97),
+    "nose_width_mm": ("<=", 1.0),
+    "alar_position_mm": ("<=", 1.0),
+    "color_de2000_median": ("<=", 4.0),
+    "sharpness_ratio": (">=", 0.9),
+    "landmark_mm": ("<=", 1.5),
+    "ridge_lateral_mm": ("<=", 1.0),
+    "defects_total": ("<=", 0.0),
+}
+
+
+# ---------------------------------------------------------------- girdiler
+
+
+def find_setb(folder: Path) -> dict[str, Path]:
+    """Set B klasöründe görünüm adı → dosya (uzantı serbest, büyük/küçük harf duyarsız)."""
+    from app.pipeline.io import IMAGE_SUFFIXES
+
+    found: dict[str, Path] = {}
+    for path in sorted(folder.iterdir()) if folder.is_dir() else []:
+        stem = path.stem.lower()
+        if stem in SETB_VIEWS and path.suffix.lower() in IMAGE_SUFFIXES and stem not in found:
+            found[stem] = path
+    return found
+
+
+@lru_cache(maxsize=1)
+def flame_region_labels() -> np.ndarray:
+    """(5023,) FLAME vertex'i → REGIONS indeksi (-1: bölge dışı). Şablon çerçevesinde kutular:
+    scripts/arsiv/photo_consistency.py (6 Aralık) ile aynı; burun shared/flame_regions.json → nose_all,
+    kulak texture/projection.flame_ear_region. Çene §2.2 listesinde yok, göz küreleri deri değil."""
+    from app.config import REPO_ROOT
+    from app.pipeline.flame.model import load_flame_data
+    from app.pipeline.texture.projection import flame_ear_region
+
+    p = load_flame_data().v_template.astype(np.float64)
+    x, y, z = np.abs(p[:, 0]), p[:, 1], p[:, 2]
+    labels = np.full(len(p), -1, np.int64)
+
+    def put(name: str, where: Any) -> None:
+        labels[where] = REGIONS.index(name)
+
+    put("boyun", y < -0.07)
+    put("alin", (y > 0.05) & (z > 0.0))
+    put("kulak", flame_ear_region(p) > 0.5)
+    put("yanak", (x > 0.02) & (x <= 0.065) & (y > -0.06) & (y < 0.012) & (z > 0.0))
+    put("goz_cevresi", (x > 0.009) & (x <= 0.05) & (y >= 0.008) & (y <= 0.045) & (z > 0.015))
+    shared = json.loads((REPO_ROOT / "shared" / "flame_regions.json").read_text(encoding="utf-8"))
+    put("burun", np.asarray(shared["regions"]["nose_all"], np.int64))
+    put("dudak", (x < 0.03) & (y >= -0.058) & (y <= -0.028) & (z > 0.03))
+    labels[(x < 0.035) & (y < -0.058) & (y >= -0.09) & (z > 0.02)] = -1  # çene
+    labels[FLAME_HEAD_VERTEX_COUNT:] = -1  # göz küreleri
+    labels.setflags(write=False)
+    return labels
+
+
+def region_map(render: Render, flame_faces: np.ndarray, labels: np.ndarray) -> np.ndarray:
+    """(H, W) piksel → REGIONS indeksi; pikselin üçgeninde en ağır köşenin bölgesi."""
+    out = np.full(render.hit.shape, -1, np.int64)
+    corners = flame_faces[render.face[render.hit]]
+    heaviest = np.argmax(render.bary[render.hit], axis=1)
+    out[render.hit] = labels[corners[np.arange(len(corners)), heaviest]]
+    return out
+
+
+# ---------------------------------------------------------------- kamera
+
+
+def camera_matrix(focal: float, width: int, height: int) -> np.ndarray:
+    return np.array([[focal, 0.0, width * 0.5], [0.0, focal, height * 0.5], [0.0, 0.0, 1.0]])
+
+
+def estimate_camera(
+    slot: str,
+    obs: Any,
+    points: np.ndarray,
+    normals: np.ndarray,
+    mp_indices: np.ndarray,
+    size: tuple[int, int],
+    focal: float,
+) -> tuple[Camera, int, float] | None:
+    """PnP ile kamera: (kamera, kullanılan nokta sayısı, medyan artık px). Burunun şekil noktaları girmez;
+    YOLO-pose gözleminde (profil) yakın taraftaki bütün geçerli noktalar girer, kontur hizası ayrıca yapılır."""
+    import cv2
+
+    width, height = size
+    k_mat = camera_matrix(focal, width, height)
+    pts2d = obs.landmarks_px[mp_indices].astype(np.float64)
+    use = np.isfinite(pts2d).all(axis=1)
+    if obs.valid is not None:
+        use &= obs.valid[mp_indices]
+    if getattr(obs, "source", "mediapipe") == "mediapipe":
+        from app.pipeline.flame.embedding import EYE_MP_SET
+
+        use &= np.isin(mp_indices, sorted(EYE_MP_SET | set(LIP_MP) | set(PNP_EXTRA_MP)))
+
+    def solve(sel: np.ndarray, guess: tuple[np.ndarray, np.ndarray] | None) -> tuple | None:
+        if int(sel.sum()) < MIN_PNP_POINTS:
+            return None
+        obj, img = np.ascontiguousarray(points[sel]), np.ascontiguousarray(pts2d[sel])
+        if guess is None:
+            ok, rvec, tvec = cv2.solvePnP(obj, img, k_mat, None, flags=cv2.SOLVEPNP_EPNP)
+            if not ok:
+                return None
+        else:
+            rvec, tvec = guess
+        ok, rvec, tvec = cv2.solvePnP(
+            obj, img, k_mat, None, rvec=rvec.copy(), tvec=tvec.copy(), useExtrinsicGuess=True,
+            flags=cv2.SOLVEPNP_ITERATIVE,
+        )  # fmt: skip
+        if not ok or not 0.08 < float(tvec[2, 0]) < 5.0:
+            return None
+        return rvec, tvec
+
+    sol = solve(use, None)
+    if sol is None:
+        return None
+    rot = cv2.Rodrigues(sol[0])[0]
+    view = (-rot.T @ sol[1].ravel()) - points
+    view /= np.maximum(np.linalg.norm(view, axis=1, keepdims=True), 1e-12)
+    facing = use & (np.einsum("ij,ij->i", normals, view) > BACKFACE_DOT)
+    refined = solve(facing, sol)
+    if refined is not None:
+        sol, use = refined, facing
+    rot = cv2.Rodrigues(sol[0])[0]
+    resid = np.linalg.norm(
+        project(points, Camera(slot, k_mat, rot, sol[1].ravel(), width, height))[0] - pts2d, axis=1
+    )
+    keep = use & (resid <= max(3.0 * float(np.median(resid[use])), 3.0))
+    if MIN_PNP_POINTS <= int(keep.sum()) < int(use.sum()):
+        refined = solve(keep, sol)
+        if refined is not None:
+            sol, use = refined, keep
+    rot = cv2.Rodrigues(sol[0])[0]
+    cam = Camera(slot, k_mat, rot, sol[1].ravel().astype(np.float64), width, height)
+    resid = np.linalg.norm(project(points[use], cam)[0] - pts2d[use], axis=1)
+    return cam, int(use.sum()), float(np.median(resid))
+
+
+def camera_angles(cam: Camera, head_center: np.ndarray) -> tuple[float, float]:
+    """(yaw, pitch) derece. Yaw + = kamera kişinin sağında (−X); pitch + = kamera yukarıdan bakıyor."""
+    d = cam.center - head_center
+    return math.degrees(math.atan2(-d[0], d[2])), math.degrees(math.atan2(d[1], math.hypot(d[0], d[2])))
+
+
+# ---------------------------------------------------------------- görünüm ölçüleri
+
+
+def _mm(px: np.ndarray | float, z: np.ndarray | float, focal: float) -> np.ndarray | float:
+    return np.asarray(px) * np.asarray(z) / focal * 1000.0
+
+
+def landmark_errors(
+    obs: Any, cam: Camera, points: np.ndarray, mp_indices: np.ndarray, render: Render
+) -> dict[str, float]:
+    """Görünen gömülü noktaların fotoğraftaki yerlerine uzaklığı (mm). MediaPipe'ın yüz konturu noktaları
+    görünüme göre kayar (görünen kenara oturur); çene ucu dışında sayılmaz."""
+    from app.pipeline.flame.embedding import CONTOUR_MP_SET, EYE_MP_SET, NOSE_MP_SET
+
+    proj, z = project(points, cam)
+    target = obs.landmarks_px[mp_indices].astype(np.float64)
+    ok = np.isfinite(target).all(axis=1) & (z > 0)
+    if obs.valid is not None:
+        ok &= obs.valid[mp_indices]
+    if getattr(obs, "source", "mediapipe") == "mediapipe":
+        ok &= ~np.isin(mp_indices, sorted(CONTOUR_MP_SET - {152}))
+    h, w = render.hit.shape
+    inside = (proj[:, 0] >= 0) & (proj[:, 0] <= w - 1) & (proj[:, 1] >= 0) & (proj[:, 1] <= h - 1)
+    xi = np.clip(np.round(proj[:, 0]).astype(int), 0, w - 1)
+    yi = np.clip(np.round(proj[:, 1]).astype(int), 0, h - 1)
+    ok &= inside & (z <= render.depth[yi, xi] + OCCLUSION_TOL_M)  # çizimde önünde başka yüzey yok
+    if int(ok.sum()) < 3:
+        return {}
+    err = _mm(np.linalg.norm(proj - target, axis=1), z, cam.K[0, 0])
+    out = {
+        "landmark_mm": float(err[ok].mean()),
+        "landmark_max_mm": float(err[ok].max()),
+        "landmarks": int(ok.sum()),
+    }
+    for key, group in (("nose", NOSE_MP_SET), ("eye", EYE_MP_SET), ("lip", set(LIP_MP))):
+        sel = ok & np.isin(mp_indices, sorted(group))
+        if sel.any():
+            out[f"landmark_{key}_mm"] = float(err[sel].mean())
+    return out
+
+
+def _mp_points(
+    obs: Any, cam: Camera, points: np.ndarray, mp_indices: np.ndarray, wanted: tuple[int, ...]
+) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """(modelin izdüşümü, derinlik, fotoğraftaki yer); nokta eksik ya da geçersizse None."""
+    index = {int(m): i for i, m in enumerate(mp_indices)}
+    if any(m not in index for m in wanted):
+        return None
+    photo = obs.landmarks_px[list(wanted)].astype(np.float64)
+    if not np.isfinite(photo).all() or (obs.valid is not None and not obs.valid[list(wanted)].all()):
+        return None
+    proj, z = project(points[[index[m] for m in wanted]], cam)
+    return proj.astype(np.float64), z, photo
+
+
+def nose_base_errors(obs: Any, cam: Camera, points: np.ndarray, mp_indices: np.ndarray) -> dict[str, float]:
+    """Önden/alttan: burun genişliği farkı (kanatların en geniş noktaları) ve kanat noktalarının konum hatası."""
+    got = _mp_points(obs, cam, points, mp_indices, ALAR_MP)
+    if got is None:
+        return {}
+    proj, z, photo = got
+    f = cam.K[0, 0]
+    width_model = np.linalg.norm(proj[2] - proj[3])
+    width_photo = np.linalg.norm(photo[2] - photo[3])
+    signed = float(_mm(width_model - width_photo, z[2:].mean(), f))
+    return {
+        "nose_width_mm": abs(signed),
+        "nose_width_signed_mm": signed,  # + = model geniş
+        "alar_position_mm": float(_mm(np.linalg.norm(proj - photo, axis=1), z, f).mean()),
+    }
+
+
+def ridge_errors(obs: Any, cam: Camera, points: np.ndarray, mp_indices: np.ndarray) -> dict[str, float]:
+    """Burun sırtının (nasion → uç) gerçek burna göre yanal sapması. Yanal eksen fotoğrafta sağ göz dış
+    köşesinden sol gözünkine (+ = kişinin solu, +X)."""
+    got = _mp_points(obs, cam, points, mp_indices, RIDGE_MP)
+    eyes = obs.landmarks_px[[33, 263]].astype(np.float64)
+    if got is None or not np.isfinite(eyes).all():
+        return {}
+    proj, z, photo = got
+    axis = eyes[1] - eyes[0]
+    axis /= max(float(np.linalg.norm(axis)), 1e-9)
+    lateral = _mm((proj - photo) @ axis, z, cam.K[0, 0])
+    return {
+        "ridge_lateral_mm": float(np.abs(lateral).max()),
+        "ridge_lateral_signed_mm": float(lateral.mean()),
+    }
+
+
+def profile_errors(
+    model: EvalModel,
+    flame_faces: np.ndarray,
+    cam: Camera,
+    render: Render,
+    person: np.ndarray,
+    hair: np.ndarray,
+) -> dict[str, float]:
+    """±90°: burun bandında (nasion → subnasale) ön kontur uzaklığı ve alından çene altına silüet IoU'su.
+    IoU'da fotoğrafın saç pikselleri sayılmaz: modelde saç yok (Faz 2'ye kadar)."""
+    from app.pipeline.texture.profile_align import flame_profile_anchors
+
+    anchors = flame_profile_anchors(model.flame_vertices, flame_faces)
+    if anchors is None:
+        return {}
+    names = ("glabella", "nasion", "subnasale", "chin", "pronasale")
+    px, z = project(np.stack([anchors[n] for n in names]), cam)
+    at = dict(zip(names, px.astype(np.float64), strict=True))
+    center, _ = project(model.flame_vertices[:FLAME_HEAD_VERTEX_COUNT].mean(axis=0, keepdims=True), cam)
+    face_right = bool(at["pronasale"][0] > center[0, 0])
+    photo = metrics.largest_component(person)
+    mesh = metrics.largest_component(render.hit)
+    contour_m = metrics.front_contour(mesh, face_right)
+    contour_p = metrics.front_contour(photo, face_right)
+    px_per_mm = cam.K[0, 0] / float(z[names.index("pronasale")]) / 1000.0
+    out: dict[str, float] = {}
+    band = (at["nasion"][1], at["subnasale"][1])
+    dist = metrics.contour_distance_px(contour_m, contour_p, band)
+    offset = metrics.contour_offset_px(contour_m, contour_p, band, face_right)
+    if dist is not None:
+        out["profile_contour_mm"] = dist[0] / px_per_mm
+        out["profile_contour_max_mm"] = dist[1] / px_per_mm
+    if offset is not None:
+        out["profile_contour_signed_mm"] = offset / px_per_mm  # + = modelin burnu önde
+    span = at["chin"][1] - at["glabella"][1]
+    if span > 20:
+        rows = np.arange(person.shape[0])[:, None]
+        care = (rows >= at["glabella"][1] - 0.3 * span) & (rows <= at["chin"][1] + 0.1 * span) & ~hair
+        iou = metrics.masked_iou(mesh, photo, care)
+        if iou is not None:
+            out["profile_iou"] = iou
+    return out
+
+
+def color_errors(render: Render, photo_rgb: np.ndarray, masks: Any, regions: np.ndarray) -> dict[str, Any]:
+    """Bölge bölge ΔE2000 (bulanıklaştırılmış görüntülerde piksel başına, bölgede medyan), parlaklık farkı ve
+    keskinlik oranı. Yalnız fotoğrafın deri piksellerinde (saç, kaş, göz, gözlük dışı) ve silüet kenarından uzakta."""
+    import cv2
+
+    if render.rgb is None:
+        return {}
+    k = 2 * EDGE_MARGIN_PX + 1
+    inside = cv2.erode(render.hit.astype(np.uint8), np.ones((k, k), np.uint8)) > 0
+
+    def part(name: str) -> np.ndarray:
+        m = getattr(masks, name, None)
+        return np.zeros(render.hit.shape, bool) if m is None else m
+
+    skin = (masks.face_skin | part("mp_face_skin") | part("body_skin")) & ~masks.hair
+    skin &= ~(part("eyeglasses") | part("eye") | part("eyebrow"))
+    valid = inside & skin
+
+    photo = photo_rgb.astype(np.float32) / 255.0
+    hit = render.hit.astype(np.float32)
+
+    def blur(img: np.ndarray) -> np.ndarray:
+        return cv2.GaussianBlur(img, (0, 0), COLOR_BLUR_SIGMA_PX)
+
+    model_blur = blur(render.rgb * hit[..., None]) / np.maximum(blur(hit), 1e-6)[..., None]
+    lab_model, lab_photo = metrics.srgb_to_lab(model_blur), metrics.srgb_to_lab(blur(photo))
+    de: dict[str, float] = {}
+    dl: dict[str, float] = {}
+    for i, name in enumerate(REGIONS):
+        sel = valid & (regions == i)
+        if int(sel.sum()) >= MIN_REGION_PX:
+            de[name] = float(np.median(metrics.ciede2000(lab_model[sel], lab_photo[sel])))
+            dl[name] = float((lab_model[sel, 0] - lab_photo[sel, 0]).mean())
+    out: dict[str, Any] = {"color_de2000": de, "lightness_diff": dl}
+    face = valid & np.isin(regions, [REGIONS.index(r) for r in SHARPNESS_REGIONS])
+    sharp = metrics.sharpness_ratio(
+        metrics.srgb_to_lab(render.rgb)[..., 0], metrics.srgb_to_lab(photo)[..., 0], face, MIN_REGION_PX
+    )
+    if sharp is not None:
+        out["sharpness_ratio"] = sharp
+    return out
+
+
+# ---------------------------------------------------------------- akış
+
+
+def evaluate(
+    model: EvalModel, setb_dir: Path, progress: Callable[[str], None] | None = None
+) -> dict[str, Any]:
+    """Set B klasöründeki her görünümü ölçer; görünüm sonuçları, özet, hedefler ve mesh kusurları döner."""
+    from app.eval.defects import mesh_defects
+    from app.pipeline.export import vertex_normals
+    from app.pipeline.flame.embedding import load_mp_flame_embedding
+    from app.pipeline.flame.model import load_flame_data
+
+    flame_faces = load_flame_data().faces.astype(np.int64)
+    if model.flame_faces.shape != flame_faces.shape or not np.array_equal(model.flame_faces, flame_faces):
+        raise ModelError("GLB yüzleri FLAME topolojisiyle aynı sırada değil")
+    if not np.isfinite(model.flame_vertices).all():
+        raise ModelError("modelde konumu olmayan ya da bozuk FLAME vertex'i var")
+    photos = find_setb(setb_dir)
+    context = {
+        "renderer": Renderer(model.glb),
+        "embedding": load_mp_flame_embedding(),
+        "normals": vertex_normals(model.flame_vertices, flame_faces).astype(np.float64),
+        "labels": flame_region_labels(),
+        "flame_faces": flame_faces,
+    }
+    views: dict[str, dict[str, Any]] = {}
+    for slot in SETB_VIEWS:
+        if slot not in photos:
+            views[slot] = {"status": "missing"}
+            continue
+        if progress:
+            progress(slot)
+        try:
+            views[slot] = evaluate_view(slot, photos[slot], model, context)
+        except Exception as exc:  # bir görünümün hatası ölçümü durdurmaz
+            log.exception("görünüm ölçülemedi: %s", slot)
+            views[slot] = {"status": "error", "detail": type(exc).__name__}
+    if progress:
+        progress("kusurlar")
+    defects = mesh_defects(model.flame_vertices, model.flame_faces, flame_faces)
+    summary = summarize(views, defects)
+    return {"views": views, "defects": defects, "summary": summary, "targets": check_targets(summary)}
+
+
+def evaluate_view(slot: str, path: Path, model: EvalModel, context: dict[str, Any]) -> dict[str, Any]:
+    from app.pipeline import landmarks, segmentation
+    from app.pipeline.fitting.multiview_fit import _initial_focal_px  # akışın odak varsayımı
+    from app.pipeline.flame.embedding import is_oblique_observation
+    from app.pipeline.io import load_image
+
+    image = load_image(path)
+    rgb = image.rgb
+    h, w = rgb.shape[:2]
+    obs = landmarks.detect_with_fallback(rgb, slot)
+    if obs is None:
+        return {"status": "no_face"}
+    flame_faces = context["flame_faces"]
+    emb = context["embedding"].for_view(is_oblique_observation(obs))
+    corners = flame_faces[emb.face_indices]
+    points = np.einsum("ki,kij->kj", emb.bary_coords.astype(np.float64), model.flame_vertices[corners])
+    normals = np.einsum("ki,kij->kj", emb.bary_coords.astype(np.float64), context["normals"][corners])
+    normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    focal = _initial_focal_px(w, h, image.focal_35mm)
+    fit = estimate_camera(slot, obs, points, normals, emb.mp_indices, (w, h), focal)
+    if fit is None:
+        return {"status": "pnp_failed", "landmark_source": obs.source}
+    cam, n_points, resid_px = fit
+    masks = segmentation.segment(rgb)
+    method = "pnp"
+    if slot in PROFILE_VIEWS:
+        from app.pipeline.texture.profile_align import flame_profile_anchors, register_profile
+
+        anchors = flame_profile_anchors(model.flame_vertices, flame_faces)
+        reg = (
+            register_profile(model.flame_vertices, flame_faces, cam, masks.person, anchors)
+            if anchors
+            else None
+        )
+        if reg is not None:
+            cam, method = reg.camera, "pnp+contour"
+        else:
+            method = "pnp (contour alignment failed)"
+    render = context["renderer"].render(cam)
+    yaw, pitch = camera_angles(cam, model.flame_vertices[:FLAME_HEAD_VERTEX_COUNT].mean(axis=0))
+    exif = bool(image.focal_35mm and 14.0 <= image.focal_35mm <= 120.0)
+    out: dict[str, Any] = {
+        "status": "ok",
+        "landmark_source": obs.source,
+        "camera": {
+            "yaw_deg": yaw,
+            "pitch_deg": pitch,
+            "method": method,
+            "pnp_points": n_points,
+            "pnp_residual_px": resid_px,
+            "focal": "exif" if exif else "default",
+        },
+    }
+    out.update(landmark_errors(obs, cam, points, emb.mp_indices, render))
+    if obs.source == "mediapipe" and slot in NOSE_BASE_VIEWS:
+        out.update(nose_base_errors(obs, cam, points, emb.mp_indices))
+    if obs.source == "mediapipe" and slot in RIDGE_VIEWS:
+        out.update(ridge_errors(obs, cam, points, emb.mp_indices))
+    if slot in PROFILE_VIEWS:
+        out.update(profile_errors(model, flame_faces, cam, render, masks.person, masks.hair))
+    out.update(color_errors(render, rgb, masks, region_map(render, flame_faces, context["labels"])))
+    return out
+
+
+# ---------------------------------------------------------------- özet
+
+
+def _values(views: dict[str, dict[str, Any]], key: str, slots: tuple[str, ...] = SETB_VIEWS) -> list[float]:
+    return [float(views[s][key]) for s in slots if s in views and views[s].get(key) is not None]
+
+
+def summarize(views: dict[str, dict[str, Any]], defects: dict[str, Any]) -> dict[str, Any]:
+    """§2.2 ölçüleri: görünümlerin ortalaması (renk ve keskinlikte medyan)."""
+
+    def mean(xs: list[float]) -> float | None:
+        return float(np.mean(xs)) if xs else None
+
+    by_region: dict[str, float] = {}
+    light: dict[str, float] = {}
+    for name in REGIONS:
+        de = [v["color_de2000"][name] for v in views.values() if name in v.get("color_de2000", {})]
+        dl = [v["lightness_diff"][name] for v in views.values() if name in v.get("lightness_diff", {})]
+        if de:
+            by_region[name] = float(np.median(de))
+            light[name] = float(np.mean(dl))
+    sharp = _values(views, "sharpness_ratio")
+    ridge = _values(views, "ridge_lateral_mm", RIDGE_VIEWS)
+    return {
+        "views_measured": sorted(s for s, v in views.items() if v.get("status") == "ok"),
+        "profile_contour_mm": mean(_values(views, "profile_contour_mm", PROFILE_VIEWS)),
+        "profile_contour_signed_mm": mean(_values(views, "profile_contour_signed_mm", PROFILE_VIEWS)),
+        "profile_contour_max_mm": max(_values(views, "profile_contour_max_mm", PROFILE_VIEWS), default=None),
+        "profile_iou": mean(_values(views, "profile_iou", PROFILE_VIEWS)),
+        "nose_width_mm": mean(_values(views, "nose_width_mm", NOSE_BASE_VIEWS)),
+        "nose_width_signed_mm": mean(_values(views, "nose_width_signed_mm", NOSE_BASE_VIEWS)),
+        "alar_position_mm": mean(_values(views, "alar_position_mm", NOSE_BASE_VIEWS)),
+        "color_de2000_median": float(np.median(list(by_region.values()))) if by_region else None,
+        "color_de2000_by_region": by_region,
+        "lightness_diff_by_region": light,
+        "sharpness_ratio": float(np.median(sharp)) if sharp else None,
+        "landmark_mm": mean(_values(views, "landmark_mm")),
+        "ridge_lateral_mm": max(ridge) if ridge else None,
+        "defects_total": int(defects["flipped_faces"] + defects["holes"] + defects["spikes"]),
+    }
+
+
+def check_targets(summary: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for key, (op, target) in TARGETS.items():
+        value = summary.get(key)
+        met = None if value is None else (value <= target if op == "<=" else value >= target)
+        out[key] = {"target": f"{op} {target:g}", "met": met}
+    return out
+
+
+def rounded(obj: Any) -> Any:
+    """JSON için 3 ondalığa yuvarlama (mm'de 1 µm): aynı girdide iki çalıştırma aynı metni verir."""
+    if isinstance(obj, float):
+        return None if not math.isfinite(obj) else round(float(obj), 3)
+    if isinstance(obj, dict):
+        return {k: rounded(v) for k, v in obj.items()}
+    if isinstance(obj, list | tuple):
+        return [rounded(v) for v in obj]
+    if isinstance(obj, np.generic):
+        return rounded(obj.item())
+    return obj

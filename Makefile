@@ -2,7 +2,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 .PHONY: help setup hooks dirs setup-backend setup-pipeline setup-ml setup-frontend models
-.PHONY: dev backend frontend check test-backend test-frontend build demo timing doctor sync purge
+.PHONY: dev backend frontend check test-backend test-frontend build demo timing doctor eval sync purge
 .PHONY: docker-build docker-up docker-logs docker-down docker-purge docker-save
 
 IMAGE ?= burun3d:latest
@@ -18,7 +18,7 @@ hooks: ## Git pre-commit kancasını etkinleştir (kişisel veri koruması)
 	chmod +x scripts/*.sh scripts/hooks/*
 
 dirs: ## Yerel (gitignored) veri klasörlerini oluştur
-	mkdir -p data/dev data/test data/team data/runtime submission
+	mkdir -p data/dev data/test data/team data/runtime data/capture data/eval submission
 
 setup-backend: ## Backend temel bağımlılıkları (uv)
 	cd backend && uv sync --inexact
@@ -88,6 +88,10 @@ docker-save: ## Taşınabilir kurulum dosyası: dist/burun3d-<mimari>.tar.gz (FL
 
 doctor: ## Kurulum denetimi: FLAME, MediaPipe, YOLO, paketler, cihaz, ayarlar; eksik varsa kırmızı, çıkış 1 [HAFIF=1]
 	cd backend && uv run python ../scripts/doctor.py $(if $(HAFIF),--hafif)
+
+eval: ## Benzerlik ölçümü, yalnız sayı: make eval KISI=<kisi> [MODEL=<iş çıktısı>] [KAYDET=1 → docs/sonuclar/]
+	@test -n "$(KISI)" || { echo "Kullanım: make eval KISI=<kisi> [MODEL=<iş çıktısı klasörü>] [KAYDET=1]"; exit 2; }
+	cd backend && uv run python ../scripts/eval_likeness.py "$(KISI)" $(if $(MODEL),--model "$(abspath $(MODEL))") $(if $(KAYDET),--docs)
 
 sync: ## Güvenli senkron (main: pull --rebase · dal: origin/main üzerine rebase)
 	bash scripts/git_sync.sh

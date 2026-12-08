@@ -1,0 +1,435 @@
+"""Benzerlik ölçümü (Faz 0.5): renk, silüet, mesh kusurları ve sentetik Set B üzerinde uçtan uca ölçüm.
+
+Yüz görüntüsü kullanılmaz. Uçtan uca testte "gerçek kafa" rastgele bir FLAME şeklidir; Set B fotoğrafları onun
+bilinen kameralardan çizimidir; MediaPipe ve segmentasyon bu çizimden taklit edilir. FLAME .pkl gerektiren testler
+dosya yoksa atlanır.
+"""
+
+import json
+import math
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from PIL import Image
+
+from app.config import get_settings
+from app.eval import glb as glb_mod
+from app.eval import likeness, metrics
+from app.pipeline import export
+from app.pipeline.flame.model import _find_flame_pkl
+from app.pipeline.texture.projection import Camera, project
+
+HAS_FLAME = _find_flame_pkl(get_settings().assets_dir / "flame") is not None
+needs_flame = pytest.mark.skipif(not HAS_FLAME, reason="FLAME .pkl yok (assets/flame/, kayıtlı indirme)")
+BACKGROUND = (0, 255, 0)  # dokuda hiç çıkmayan renk: kişi maskesi buradan çıkar
+
+# ---------------------------------------------------------------- renk
+
+
+def test_ciede2000_sharma_reference_pairs() -> None:
+    # Sharma, Wu ve Dalal (2005) test verisinden; ton açısı sınır durumları dahil
+    pairs = [
+        ((50, 2.6772, -79.7751), (50, 0, -82.7485), 2.0425),
+        ((50, 0, 0), (50, -1, 2), 2.3669),
+        ((50, 2.49, -0.001), (50, -2.49, 0.0009), 7.1792),
+        ((50, 2.49, -0.001), (50, -2.49, 0.0011), 7.2195),
+        ((50, -0.001, 2.49), (50, 0.0009, -2.49), 4.8045),
+        ((50, -0.001, 2.49), (50, 0.0011, -2.49), 4.7461),
+        ((50, 2.5, 0), (50, 0, -2.5), 4.3065),
+        ((50, 2.5, 0), (73, 25, -18), 27.1492),
+        ((60.2574, -34.0099, 36.2677), (60.4626, -34.1751, 39.4387), 1.2644),
+        ((90.8027, -2.0831, 1.4410), (91.1528, -1.6435, 0.0447), 1.4441),
+        ((2.0776, 0.0795, -1.1350), (0.9033, -0.0636, -0.5514), 0.9082),
+    ]
+    a = np.array([p[0] for p in pairs], float)
+    b = np.array([p[1] for p in pairs], float)
+    np.testing.assert_allclose(metrics.ciede2000(a, b), [p[2] for p in pairs], atol=1e-4)
+    np.testing.assert_allclose(metrics.ciede2000(b, a), metrics.ciede2000(a, b))
+
+
+def test_srgb_to_lab_known_colors() -> None:
+    lab = metrics.srgb_to_lab(np.array([[1.0, 1.0, 1.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0]]))
+    np.testing.assert_allclose(lab, [[100, 0, 0], [53.241, 80.092, 67.203], [0, 0, 0]], atol=2e-3)
+
+
+def test_sharpness_ratio_drops_when_blurred() -> None:
+    import cv2
+
+    rng = np.random.default_rng(0)
+    photo = rng.uniform(20, 80, (120, 120)).astype(np.float32)
+    mask = np.zeros((120, 120), bool)
+    mask[20:100, 20:100] = True
+    assert metrics.sharpness_ratio(photo, photo, mask, 100) == pytest.approx(1.0)
+    blurred = cv2.GaussianBlur(photo, (0, 0), 2.0)
+    assert metrics.sharpness_ratio(blurred, photo, mask, 100) < 0.5
+    assert metrics.sharpness_ratio(blurred, photo, mask, 10_000) is None  # az piksel
+
+
+# ---------------------------------------------------------------- silüet ve geometri
+
+
+def test_masked_iou_ignores_dont_care_pixels() -> None:
+    a = np.zeros((10, 10), bool)
+    b = np.zeros((10, 10), bool)
+    a[:, :6] = True
+    b[:, :4] = True
+    care = np.ones((10, 10), bool)
+    assert metrics.masked_iou(a, b, care) == pytest.approx(0.4 / 0.6)
+    care[:, 4:6] = False  # fark yalnız umursanmayan sütunlarda
+    assert metrics.masked_iou(a, b, care) == pytest.approx(1.0)
+    assert metrics.masked_iou(a & False, b & False, care) is None
+
+
+def test_contour_distance_and_signed_offset() -> None:
+    mask = np.zeros((100, 100), bool)
+    mask[:, :50] = True  # yüz sağa bakıyor: ön kontur x = 49
+    moved = np.zeros((100, 100), bool)
+    moved[:, :53] = True  # model 3 px önde
+    photo_c = metrics.front_contour(mask, face_right=True)
+    model_c = metrics.front_contour(moved, face_right=True)
+    assert metrics.contour_distance_px(model_c, photo_c, (20, 80)) == pytest.approx((3.0, 3.0))
+    assert metrics.contour_offset_px(model_c, photo_c, (20, 80), face_right=True) == pytest.approx(3.0)
+    assert metrics.contour_offset_px(model_c, photo_c, (20, 80), face_right=False) == pytest.approx(-3.0)
+    assert metrics.contour_distance_px(model_c, photo_c, (200, 300)) is None
+
+
+def test_boundary_loops_counts_holes() -> None:
+    # iki üçgenli kare: tek sınır döngüsü; bir üçgen silinince yine tek döngü, iki ayrık kare iki döngü
+    quad = np.array([[0, 1, 2], [0, 2, 3]])
+    assert metrics.boundary_loops(quad) == 1
+    assert metrics.boundary_loops(np.vstack([quad, quad + 4])) == 2
+
+
+def test_umeyama_recovers_similarity() -> None:
+    rng = np.random.default_rng(1)
+    src = rng.normal(size=(50, 3))
+    ang = math.radians(20)
+    rot = np.array([[math.cos(ang), -math.sin(ang), 0], [math.sin(ang), math.cos(ang), 0], [0, 0, 1]])
+    dst = 1.3 * src @ rot.T + [0.1, -0.2, 0.3]
+    s, r, _ = metrics.umeyama(src, dst)
+    assert s == pytest.approx(1.3)
+    np.testing.assert_allclose(r, rot, atol=1e-9)
+    np.testing.assert_allclose(metrics.similarity_align(src, dst), dst, atol=1e-9)
+
+
+# ---------------------------------------------------------------- GLB ve küçük yardımcılar
+
+
+def _write_model(
+    folder: Path, vertices: np.ndarray, faces: np.ndarray, uvs: np.ndarray, texture: np.ndarray
+) -> None:
+    import io
+
+    buf = io.BytesIO()
+    Image.fromarray(texture).save(buf, format="JPEG", quality=95)
+    mesh = export.MeshData(vertices=vertices, faces=faces, uvs=uvs, vertex_map=np.arange(len(vertices)))
+    folder.mkdir(parents=True, exist_ok=True)
+    export.write_glb(folder / "model.glb", mesh, buf.getvalue())
+    meta = {
+        "topology": "FLAME2023",
+        "flame_vertex_count": len(vertices),
+        "vertex_map": list(range(len(vertices))),
+        "warnings": [{"code": "PROFILE_DROPPED", "severity": "warning", "message": "x"}],
+    }
+    (folder / "metadata.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+def test_glb_roundtrip_and_flame_weld(tmp_path: Path) -> None:
+    vertices = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]], float) * 0.1
+    faces = np.array([[0, 1, 2], [1, 3, 2]])
+    uvs = np.array([[0, 0], [1, 0], [0, 1], [1, 1]], float)
+    texture = np.full((8, 8, 3), 200, np.uint8)
+    _write_model(tmp_path, vertices, faces, uvs, texture)
+    mesh = glb_mod.read_glb(tmp_path / "model.glb")
+    np.testing.assert_allclose(mesh.vertices, vertices, atol=1e-7)
+    np.testing.assert_array_equal(mesh.faces, faces)
+    np.testing.assert_allclose(mesh.uvs, uvs, atol=1e-7)
+    assert mesh.texture is not None and mesh.texture.shape == (8, 8, 3)
+    model = glb_mod.load_model(tmp_path)
+    assert model.warning_codes == ["PROFILE_DROPPED"]
+    np.testing.assert_array_equal(model.flame_faces, faces)
+
+
+def test_load_model_rejects_placeholder(tmp_path: Path) -> None:
+    _write_model(
+        tmp_path, np.eye(3) * 0.1, np.array([[0, 1, 2]]), np.zeros((3, 2)), np.zeros((4, 4, 3), np.uint8)
+    )
+    meta = json.loads((tmp_path / "metadata.json").read_text())
+    meta["topology"] = "PLACEHOLDER"
+    (tmp_path / "metadata.json").write_text(json.dumps(meta))
+    with pytest.raises(glb_mod.ModelError, match="kişiye özgü değil"):
+        glb_mod.load_model(tmp_path)
+
+
+def test_find_setb_and_targets(tmp_path: Path) -> None:
+    for name in ("FRONT.jpg", "right90.png", "below.heic", "notes.txt", "extra.jpg"):
+        (tmp_path / name).write_bytes(b"")
+    assert sorted(likeness.find_setb(tmp_path)) == ["below", "front", "right90"]
+    targets = likeness.check_targets({"profile_contour_mm": 0.8, "profile_iou": 0.95, "defects_total": 0})
+    assert targets["profile_contour_mm"]["met"] is True
+    assert targets["profile_iou"]["met"] is False
+    assert targets["defects_total"]["met"] is True
+    assert targets["landmark_mm"]["met"] is None  # ölçülmedi
+    assert likeness.rounded({"a": 1.23456, "b": [float("nan")], "c": np.float32(2.0)}) == {
+        "a": 1.235,
+        "b": [None],
+        "c": 2.0,
+    }
+
+
+# ---------------------------------------------------------------- FLAME: kusurlar
+
+
+def _flame_head(seed: int, jaw: float = 0.0) -> np.ndarray:
+    import torch
+
+    from app.pipeline.flame.model import load_flame_model
+
+    rng = np.random.default_rng(seed)
+    layer = load_flame_model("cpu")
+    out, _ = layer(
+        shape_params=torch.tensor(rng.normal(0, 1.0, (1, 100)), dtype=torch.float32),
+        jaw_pose=torch.tensor([[jaw, 0.0, 0.0]], dtype=torch.float32),
+    )
+    return out[0].detach().numpy().astype(np.float64)
+
+
+@needs_flame
+def test_mesh_defects_flags_spike_and_fold_but_not_flame_shapes() -> None:
+    from app.eval import defects
+    from app.pipeline.flame.model import load_flame_data
+
+    faces = load_flame_data().faces.astype(np.int64)
+    head = _flame_head(3, jaw=0.2) * 1.07 + [
+        0.01,
+        -0.02,
+        0.0,
+    ]  # akış gibi ölçekli ve kaydırılmış (çene pozlu)
+    clean = defects.mesh_defects(head, faces, faces)
+    assert (clean["flipped_faces"], clean["holes"], clean["spikes"]) == (0, 0, 0)
+
+    normal = export.vertex_normals(head, faces)[3564]  # burun ucu
+    spiked = head.copy()
+    spiked[3564] += 0.0015 * normal
+    assert defects.mesh_defects(spiked, faces, faces)["spikes"] == 1
+    # eşik: 0,7 mm'lik iğne sayılmaz (referans tek vertex'le değişmez; yeniden oturtmaya gerek yok)
+    small = head.copy()
+    small[3564] += 0.0007 * normal
+    edges = np.unique(
+        np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1), axis=0
+    )
+    lap = np.linalg.norm(defects.umbrella_laplacian(small - head, edges), axis=1)
+    assert lap.max() < defects.SPIKE_M < 0.0015
+
+    ring = np.unique(faces[(faces == 2000).any(axis=1)])
+    ring = ring[ring != 2000]
+    far = ring[np.argmax(np.linalg.norm(head[ring] - head[2000], axis=1))]
+    folded = head.copy()
+    folded[2000] = head[2000] + 2.0 * (head[far] - head[2000])  # komşu halkasının ötesine
+    assert defects.mesh_defects(folded, faces, faces)["flipped_faces"] > 0
+    assert metrics.boundary_loops(np.delete(faces, [100], axis=0)) == metrics.boundary_loops(faces) + 1
+
+
+# ---------------------------------------------------------------- FLAME: sentetik Set B
+
+
+WIDTH, HEIGHT, DISTANCE = 960, 720, 0.5
+VIEW_ANGLES = {  # (yaw, pitch) derece; yaw + = kamera kişinin sağında
+    "front": (0.0, 0.0),
+    "right45": (45.0, 0.0),
+    "left45": (-45.0, 0.0),
+    "right90": (90.0, 0.0),
+    "left90": (-90.0, 0.0),
+    "below": (0.0, -30.0),
+    "above": (0.0, 30.0),
+}
+
+
+def _look_at(slot: str, target: np.ndarray) -> Camera:
+    yaw, pitch = (math.radians(a) for a in VIEW_ANGLES[slot])
+    center = target + DISTANCE * np.array(
+        [-math.sin(yaw) * math.cos(pitch), math.sin(pitch), math.cos(yaw) * math.cos(pitch)]
+    )
+    fwd = (target - center) / np.linalg.norm(target - center)
+    right = np.cross(fwd, [0.0, 1.0, 0.0])
+    right /= np.linalg.norm(right)
+    rot = np.stack([right, np.cross(fwd, right), fwd])
+    f = 0.78 * max(WIDTH, HEIGHT)  # EXIF'siz PNG: akışın varsayılan odağı
+    k = np.array([[f, 0, WIDTH * 0.5], [0, f, HEIGHT * 0.5], [0, 0, 1]])
+    return Camera(slot, k, rot, -rot @ center, WIDTH, HEIGHT)
+
+
+def _texture() -> np.ndarray:
+    yy, xx = np.mgrid[0:256, 0:256] / 255.0
+    rng = np.random.default_rng(5)
+    detail = rng.uniform(-18, 18, (256, 256))  # keskinlik için ince doku
+    r = 150 + 60 * xx + detail
+    g = 110 + 50 * yy + detail
+    b = 90 + 40 * (1 - xx) + detail
+    return np.clip(np.stack([r, g, b], axis=-1), 0, 230).astype(np.uint8)  # G hiç 255 olmaz
+
+
+def _spherical_uvs(vertices: np.ndarray) -> np.ndarray:
+    d = vertices - vertices.mean(axis=0)
+    u = np.arctan2(d[:, 0], d[:, 2]) / (2 * np.pi) + 0.5
+    v = np.clip(0.5 - d[:, 1] / 0.5, 0.0, 1.0)
+    return np.stack([u, v], axis=1)
+
+
+class _Scene:
+    """Gerçek kafa + Set B çizimleri + MediaPipe/segmentasyon taklidi."""
+
+    def __init__(self, root: Path) -> None:
+        from app.eval.render import Renderer
+        from app.pipeline.flame.embedding import load_mp_flame_embedding
+        from app.pipeline.flame.model import load_flame_data
+
+        self.faces = load_flame_data().faces.astype(np.int64)
+        self.truth = _flame_head(11)
+        self.uvs = _spherical_uvs(self.truth)
+        self.texture = _texture()
+        self.embedding = load_mp_flame_embedding()
+        self.target = self.truth[:3931].mean(axis=0)
+        self.cameras = {slot: _look_at(slot, self.target) for slot in VIEW_ANGLES}
+        truth_dir = root / "truth"
+        _write_model(truth_dir, self.truth, self.faces, self.uvs, self.texture)
+        renderer = Renderer(glb_mod.read_glb(truth_dir / "model.glb"))
+        self.setb = root / "B"
+        self.setb.mkdir()
+        self.person: dict[bytes, np.ndarray] = {}
+        for slot, cam in self.cameras.items():
+            r = renderer.render(cam)
+            rgb = np.where(r.hit[..., None], np.round(r.rgb * 255), BACKGROUND).astype(np.uint8)
+            Image.fromarray(rgb).save(self.setb / f"{slot}.png")
+
+    def model_dir(self, root: Path, name: str, vertices: np.ndarray) -> Path:
+        folder = root / name
+        _write_model(folder, vertices, self.faces, self.uvs, self.texture)
+        return folder
+
+    def observation(self, rgb: np.ndarray, slot: str) -> object:  # landmarks.FaceObservation
+        from app.pipeline.landmarks import FaceObservation
+
+        yaw = VIEW_ANGLES[slot][0]
+        pts = self.embedding.evaluate_numpy(self.truth, self.faces, oblique=abs(yaw) > 20)
+        px, _ = project(pts, self.cameras[slot])
+        landmarks_px = np.full((478, 2), np.nan, np.float32)
+        landmarks_px[self.embedding.mp_indices] = px
+        return FaceObservation(
+            landmarks_px=landmarks_px, landmarks_3d=np.zeros((478, 3), np.float32), yaw=yaw
+        )
+
+    @staticmethod
+    def masks(rgb: np.ndarray, use_yolo: bool = True) -> SimpleNamespace:
+        person = ~(rgb == np.array(BACKGROUND, np.uint8)).all(axis=-1)
+        none = np.zeros(person.shape, bool)
+        return SimpleNamespace(
+            person=person, hair=none, face_skin=person, mp_face_skin=person, body_skin=none,
+            eyeglasses=None, eye=None, eyebrow=None,
+        )  # fmt: skip
+
+
+@pytest.fixture(scope="module")
+def scene(tmp_path_factory: pytest.TempPathFactory) -> _Scene:
+    if not HAS_FLAME:
+        pytest.skip("FLAME .pkl yok")
+    pytest.importorskip("open3d")
+    return _Scene(tmp_path_factory.mktemp("eval_scene"))
+
+
+@pytest.fixture
+def fake_detectors(scene: _Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.pipeline import landmarks, segmentation
+
+    monkeypatch.setattr(
+        landmarks, "detect_with_fallback", lambda rgb, slot=None: scene.observation(rgb, slot)
+    )
+    monkeypatch.setattr(segmentation, "segment", _Scene.masks)
+
+
+def _evaluate(scene: _Scene, model_dir: Path, setb: Path | None = None) -> dict:
+    return likeness.rounded(likeness.evaluate(glb_mod.load_model(model_dir), setb or scene.setb))
+
+
+@needs_flame
+@pytest.mark.usefixtures("fake_detectors")
+def test_identical_model_scores_near_perfect(scene: _Scene, tmp_path: Path) -> None:
+    result = _evaluate(scene, scene.model_dir(tmp_path, "same", scene.truth))
+    views, summary = result["views"], result["summary"]
+    assert summary["views_measured"] == sorted(VIEW_ANGLES)
+    for slot, (yaw, pitch) in VIEW_ANGLES.items():
+        cam = views[slot]["camera"]
+        assert cam["yaw_deg"] == pytest.approx(yaw, abs=0.5), slot
+        assert cam["pitch_deg"] == pytest.approx(pitch, abs=0.5), slot
+    assert views["right90"]["camera"]["method"] == "pnp+contour"
+    for slot in ("front", "right45", "left45", "below", "above"):
+        assert views[slot]["landmark_mm"] < 0.01, slot  # kesin noktalarla PnP kamerayı tam bulur
+    # Profilde kontur hizası (yarım çözünürlük maske) kamerayı ~1 px oynatır: ölçüm tabanı ~0,2-0,4 mm
+    assert summary["landmark_mm"] < 0.15
+    assert summary["profile_contour_mm"] < 0.5
+    assert summary["profile_iou"] > 0.99
+    assert summary["nose_width_mm"] < 0.05 and summary["alar_position_mm"] < 0.05
+    assert summary["ridge_lateral_mm"] < 0.05
+    assert summary["color_de2000_median"] < 1.5  # JPEG + bulanıklık farkı kadar
+    assert 0.9 < summary["sharpness_ratio"] < 1.1
+    assert summary["defects_total"] == 0
+    assert all(result["targets"][k]["met"] for k in ("landmark_mm", "profile_contour_mm", "defects_total"))
+
+
+@needs_flame
+@pytest.mark.usefixtures("fake_detectors")
+def test_nose_error_is_measured_not_absorbed_by_camera(scene: _Scene, tmp_path: Path) -> None:
+    setb = tmp_path / "B"
+    setb.mkdir()
+    for slot in ("front", "right90", "below"):
+        (setb / f"{slot}.png").write_bytes((scene.setb / f"{slot}.png").read_bytes())
+    tip = scene.truth[3564]
+    weight = np.exp(-np.sum((scene.truth - tip) ** 2, axis=1) / (2 * 0.010**2))
+    longer = scene.truth + 0.002 * weight[:, None] * np.array([0.0, 0.0, 1.0])  # burun ucu 2 mm önde
+    same = _evaluate(scene, scene.model_dir(tmp_path, "same", scene.truth), setb)
+    nose = _evaluate(scene, scene.model_dir(tmp_path, "nose", longer), setb)
+    assert nose["summary"]["views_measured"] == ["below", "front", "right90"]
+    assert nose["views"]["front"]["camera"]["yaw_deg"] == pytest.approx(
+        0.0, abs=0.3
+    )  # kamera burnu kullanmaz
+    assert nose["summary"]["profile_contour_mm"] > same["summary"]["profile_contour_mm"] + 0.4
+    assert nose["summary"]["profile_contour_signed_mm"] > 0.4  # modelin burnu önde
+    assert nose["summary"]["profile_contour_max_mm"] > 1.5  # uçtaki 2 mm, bant ortalamasında seyrelir
+    assert nose["views"]["right90"]["landmark_nose_mm"] > same["views"]["right90"]["landmark_nose_mm"] + 0.3
+    assert nose["summary"]["defects_total"] == 0  # düzgün değişiklik kusur değildir
+    assert same == _evaluate(scene, scene.model_dir(tmp_path, "same2", scene.truth), setb)  # belirlenimci
+
+
+@needs_flame
+@pytest.mark.usefixtures("fake_detectors")
+def test_cli_writes_numbers_only_json(
+    scene: _Scene, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    import importlib.util
+
+    script = Path(__file__).resolve().parents[2] / "scripts" / "eval_likeness.py"
+    spec = importlib.util.spec_from_file_location("eval_likeness_cli", script)
+    assert spec is not None and spec.loader is not None
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    monkeypatch.setattr(cli, "REPO", tmp_path)  # git deposu değil: sürüm "bilinmiyor"
+    setb = tmp_path / "data" / "capture" / "deneme" / "B"
+    setb.mkdir(parents=True)
+    for slot in ("front", "right90"):
+        (setb / f"{slot}.png").write_bytes((scene.setb / f"{slot}.png").read_bytes())
+    model_dir = scene.model_dir(tmp_path, "model", scene.truth)
+
+    assert cli.main(["deneme", "--model", str(model_dir)]) == 0
+    out = capsys.readouterr().out
+    assert "Profilde burun konturu hatası" in out and "✔" in out
+    (json_path,) = (tmp_path / "data" / "eval" / "deneme").glob("*/olcum.json")
+    doc = json.loads(json_path.read_text(encoding="utf-8"))
+    assert doc["schema"] == cli.SCHEMA and doc["person"] == "deneme"
+    assert doc["model"]["warnings"] == ["PROFILE_DROPPED"]
+    assert doc["views"]["below"] == {"status": "missing"}
+    assert doc["summary"]["views_measured"] == ["front", "right90"]
+    text = json_path.read_text(encoding="utf-8")
+    assert str(tmp_path) not in text and ".png" not in text  # yol ya da dosya adı yazılmaz
+    assert cli.main(["yok"]) == 2  # Set B yok

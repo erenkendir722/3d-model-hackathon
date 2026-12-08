@@ -30,7 +30,7 @@
 
 **Son ölçüm:** henüz yok; Faz 0'da alınır.
 
-**Faz 0 ilerleme (8 Aralık):** 0.1–0.4 tamam. Sırada 0.5 (eval betiği), 0.6 (Eren'in Set A/B çekimi) ve 0.7 (başlangıç ölçümü). Birleşen `../3d-model-hackathon-doku` worktree'si duruyor; içindeki `data/` yüz verisi içerebilir, silinip silinmeyeceğine Eren karar verir.
+**Faz 0 ilerleme (8 Aralık):** 0.1–0.5 tamam; puan kartı şablonu yazıldı. Sırada 0.6 (Eren'in Set A/B çekimi) ve 0.7 (başlangıç ölçümü: `make eval KISI=eren KAYDET=1` ve puan kartı). Birleşen `../3d-model-hackathon-doku` worktree'si duruyor; içindeki `data/` yüz verisi içerebilir, silinip silinmeyeceğine Eren karar verir.
 
 **Başlangıçtaki repo durumu (8 Aralık):**
 - `main` = `4f09ab6`, hackathonun dondurma durumu.
@@ -73,7 +73,7 @@ Bu planın üç ilkesi:
   - A5: bütünlük
 - **Nasıl bakılır:** model, Set B fotoğraflarıyla (§3) aynı açılardan, bindirme aracıyla yan yana görülür.
 - **Kim puanlar:** en az iki kişi. Biri Eren dışında, kişiyi tanıyan biri olmalı; Eren'in puanı tek başına yetmez.
-- **Şablon:** `docs/sonuclar/puan_karti.md`, Faz 0'da yazılır.
+- **Şablon:** `docs/sonuclar/puan_karti.md` (8 Aralık'ta yazıldı).
 
 ### 2.2 Sayısal ölçüler
 
@@ -128,7 +128,7 @@ Video ve ±90° fotoğraflar artık zorunlu girdi. En yüksek benzerlik için ik
 - Bir alttan çekim (A4 için) ve bir ~30° yukarıdan çekim.
 - Set A'dan birkaç dakika sonra, aynı ortamda çekilir.
 
-**Klasör:** `data/capture/<kisi>/A/` ve `data/capture/<kisi>/B/`. `data/` git'in yok saydığı klasörlerdendir. Dosya adları: `front`, `right45`, `left45`, `right90`, `left90`, `video`, uzantı olduğu gibi kalır.
+**Klasör:** `data/capture/<kisi>/A/` ve `data/capture/<kisi>/B/`. `data/` git'in yok saydığı klasörlerdendir. Dosya adları: `front`, `right45`, `left45`, `right90`, `left90`, `video`; Set B'nin ek çekimleri `below` (alttan) ve `above` (~30° yukarıdan). Uzantı olduğu gibi kalır.
 
 ## 4. Mimari
 
@@ -200,11 +200,18 @@ Amaç: hackathondan kalanları toparlamak, her değişikliği ölçebilen altyap
       - Video okunamadı ya da kullanılmadı → `VIDEO_NOT_USED`.
     - Arayüzde `PLACEHOLDER_HEAD` ve `AVERAGE_FACE` modelin üstünde kırmızı "Bu model kişiye özgü değil" kutusunda çıkar. Ötekiler "Uyarılar" kutusunda.
     - `make doctor`: FLAME ve MediaPipe'ı gerçekten yükler; cihazı, kalite ayarlarını ve git kancalarını denetler. Mac'te yeşil. `HAFIF=1` model yüklemez.
-- [ ] 0.5 Değerlendirme betiği: `scripts/eval_likeness.py` ve `make eval KISI=<kisi>`.
+- [x] 0.5 Değerlendirme betiği: `scripts/eval_likeness.py` ve `make eval KISI=<kisi>`.
   - **Girdi:** iş çıktısı (`model.glb`, `metadata.json`) ve `data/capture/<kisi>/B/`.
   - **Set B kameraları:** modelden değil, fotoğraftan bulunur. Fotoğraftaki yüz noktaları, modelin noktalarına PnP ile eşlenir. Böylece akış kendi kendini notlamaz.
   - **Çıktı:** yalnız sayı (JSON), §2.2'deki ölçüler; görüntü yazılmaz.
   - **Tutarlılık:** aynı girdide iki çalıştırma aynı sayıları vermeli.
+  - ✔ 8 Aralık:
+    - Ölçüm `backend/app/eval/` altında, kullanım ve ölçü tanımları `docs/sonuclar/README.md`'de.
+    - Akış Set A'yı arayüz gibi işler (tarayıcı küçültmesi, süreç içi orkestratör); `MODEL=` ile var olan bir iş ölçülür.
+    - PnP burnun şekil noktalarını kullanmaz; ±90°'de kamera ayrıca burunsuz ön kontura hizalanır.
+    - Mesh kusurları, modele yeniden oturtulan FLAME'e göre bulunur: şablonla doğrudan kıyas kulak, kapak ve dudak kıvrımlarında sahte kusur sayıyordu.
+    - Sentetik Set B (FLAME çizimi) testlerinde aynı model 0 hata verir ve iki çalıştırma aynı JSON'u üretir. 2 mm'lik burun ucu hatası profil konturunda görünür, kamera bundan etkilenmez.
+    - Gerçek fotoğrafla henüz denenmedi (Set B yok). İlk gerçek ölçümde kamera açılarına ve `pnp_points` değerine bakılmalı.
 - [ ] 0.6 Çekim: Eren için Set A ve Set B (§3).
 - [ ] 0.7 Başlangıç ölçümü: 0.2'den sonraki main ile `make eval` çalıştır ve puan kartını doldur. Sonuçlar yalnız sayı olarak `docs/sonuclar/` altına yazılır.
 
