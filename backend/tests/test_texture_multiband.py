@@ -376,6 +376,7 @@ def test_bake_texture_multiband_flag():
     assert "multiband" in on.timings and "multiband" not in off.timings
     assert on.coverage == off.coverage and on.unseen == off.unseen
     assert on.jpeg != off.jpeg  # gerçekten farklı harmanlandı
+    assert on.degraded == [] and off.degraded == []  # atlanan adım yok: TEXTURE_DEGRADED uyarısı çıkmaz
 
 
 def test_bake_texture_single_view_identical():
@@ -397,6 +398,7 @@ def test_bake_texture_multiband_failure_falls_back_to_v1(monkeypatch, caplog):
         on = _bake(views, multiband=True)
     assert on.jpeg == off.jpeg  # v1 sonucu aynen
     assert any("v1" in rec.message for rec in caplog.records)
+    assert on.degraded == ["multiband"]  # sessiz kalmaz: orkestratör TEXTURE_DEGRADED uyarısı verir
 
 
 def test_bake_texture_region_failure_only_skips_rules(monkeypatch, caplog):
@@ -418,3 +420,4 @@ def test_bake_texture_region_failure_only_skips_rules(monkeypatch, caplog):
         )
     assert result.jpeg and "multiband" in result.timings and "regions" not in result.timings
     assert any("bölge" in rec.message for rec in caplog.records)
+    assert result.degraded == ["regions"]

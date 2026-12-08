@@ -1,7 +1,7 @@
 # API sözleşmesi (v0.1)
 
 - **Sahip:** Eren. Kickoff'ta dondurulur.
-- **Değişiklik kuralı:** önce gruba duyurulur. `backend/app/api/schemas.py`, `frontend/src/api/types.ts` ve bu dosya **aynı PR'da** güncellenir.
+- **Değişiklik kuralı:** `backend/app/api/schemas.py`, `frontend/src/api/types.ts` ve bu dosya **aynı commit'te** güncellenir (CLAUDE.md §2).
 - **Taban adres:** geliştirmede `http://localhost:8000`. Frontend, Vite proxy ile `/api` isteklerini buraya yönlendirir.
 - **Uzak backend** (ör. başka makinedeki Docker): `.env` içinde `VITE_API_BASE=<adres>`.
 
@@ -9,7 +9,7 @@
 
 | Metot | Yol | Açıklama |
 |---|---|---|
-| GET | `/api/health` | Sunucu ve cihaz durumu |
+| GET | `/api/health` | Sunucu, cihaz ve bileşen durumu |
 | POST | `/api/validate` | Tek fotoğrafın uygunluk kontrolü (yükleme anında, alan başına) |
 | POST | `/api/reconstruct` | 3D üretimi başlatır, iş kimliği döner |
 | GET | `/api/jobs/{id}` | İş durumu (arayüz ~4 Hz yoklar) |
@@ -22,8 +22,24 @@
 ### `GET /api/health`
 
 ```json
-{"status": "ok", "device": "cuda", "version": "0.1.0"}
+{
+  "status": "ok",
+  "device": "cuda",
+  "version": "0.1.0",
+  "components": {
+    "pipeline": {"ok": true, "detail": "torch, cv2, mediapipe, open3d, scipy, trimesh, xatlas"},
+    "flame": {"ok": true, "detail": "flame2023_Open.pkl"},
+    "mediapipe": {"ok": true, "detail": "face_landmarker.task, selfie_multiclass_256x256.tflite"},
+    "ultralytics": {"ok": true, "detail": "kurulu"},
+    "yolo_pose": {"ok": false, "detail": "assets/weights/best_pose.pt yok (assets/weights/README.md)"},
+    "yolo_seg": {"ok": true, "detail": "best_seg.pt"}
+  }
+}
 ```
+
+- **`components`:** akışın yedeğe düşmemesi için gereken bileşenler (`backend/app/core/components.py`). Hepsi zorunludur. Biri `ok: false` ise akış yine çalışır ama yedek yola düşer: FLAME yoksa yer tutucu kafa, YOLO-pose yoksa gerçek ±90° profil düşer. Arayüz başlıkta "Eksik bileşen" uyarısı gösterir.
+- **Denetim hafiftir:** dosyalara, ayarlara (`BURUN_ENABLE_FITTING`, `BURUN_ENABLE_CLASSIFIERS`) ve paketlerin kurulu olup olmadığına bakar; model yüklemez. Modelleri gerçekten yükleyen derin denetim `make doctor`'dır.
+- **`detail`:** Türkçe ve tekniktir: kullanılan dosya; eksikse neden ve çözüm. Arayüz bileşen adını `tr.ts`'ten gösterir.
 
 ### `POST /api/validate`
 
@@ -84,7 +100,7 @@ HTTP 400 yalnız iki durumda döner: zorunlu bir alan eksikse (`MISSING_PHOTO`) 
 
 - `status`: `queued | running | done | error`
 - `stage`: `queued | io | landmarks | fitting | nose_refine | texture | export | done`
-- `error` yalnız `status = "error"` iken doludur ve bir `Issue` taşır (`UNSUPPORTED_FILE` ya da `PIPELINE_FAILED`). Akış yedek yollarla devam ettiyse bu durum `warnings` içinde görünür (ör. ön fotoğrafta yüz yoksa `FACE_NOT_FOUND`).
+- `error` yalnız `status = "error"` iken doludur ve bir `Issue` taşır (`UNSUPPORTED_FILE` ya da `PIPELINE_FAILED`). Akış yedek yollarla devam ettiyse bu durum `warnings` içinde görünür (ör. ön fotoğrafta yüz yoksa `FACE_NOT_FOUND`, FLAME yoksa `PLACEHOLDER_HEAD`). Hiçbir yedek yol sessiz kalmaz; kodlar aşağıdaki tablonun "yalnız iş" bölümündedir.
 
 ### `GET /api/jobs/{id}/photos/{slot}.jpg`
 
@@ -125,7 +141,7 @@ Bindirme görünümünün arka planı. Yüklenen dosya yerine bunu kullanın: Ch
 
 ## Uyarı ve hata kodları
 
-Kodlar `backend/app/core/errors.py` içindedir. Arayüz önce `frontend/src/i18n/tr.ts → issues[code]` metnini gösterir; backend `message` alanı yedektir. Yeni kod eklenince bu tablo, `errors.py`, `frontend/src/api/types.ts` (`IssueCode`) ve `tr.ts` aynı PR'da güncellenir.
+Kodlar `backend/app/core/errors.py` içindedir. Arayüz önce `frontend/src/i18n/tr.ts → issues[code]` metnini gösterir; backend `message` alanı yedektir. Yeni kod eklenince bu tablo, `errors.py`, `frontend/src/api/types.ts` (`IssueCode`), `tr.ts` ve sahte API'nin önem tablosu (`frontend/src/api/mock.ts → ISSUE_SEVERITY`) aynı commit'te güncellenir; `frontend/src/api/contract.test.ts` eşleşmeyi denetler.
 
 **Önem kuralı (uyar ama kilitleme):** `error` yalnız dosya kullanılamıyorsa ya da iş başarısız olduysa döner. Fotoğraf kontrollerinin hepsi `warning`dır; arayüz "Oluştur"u kilitlemez. İş bittikten sonra `warnings` içinde dönen kodlar için arayüz geçmiş zamanlı metin gösterir.
 
@@ -145,5 +161,20 @@ Kodlar `backend/app/core/errors.py` içindedir. Arayüz önce `frontend/src/i18n
 | `GLASSES` | warning | `/validate` | Gözlük var (YOLO-seg; model yoksa kontrol atlanır) |
 | `NOSE_OCCLUDED` | warning | `/validate` | Burun el, maske ya da aksesuarla kısmen kapalı (YOLO-seg; yalnız ön ve çapraz; model yoksa atlanır) |
 | `FOREHEAD_COVERED` | warning | `/validate` | Alın saç ya da şapkayla kapalı (alın bölgesinde saç maskesi oranı; YOLO-seg, yoksa MediaPipe saç maskesi) |
+
+**Yalnız iş uyarıları (yedek yollar).** Yalnız işin `warnings` listesinde ve `metadata.json → warnings` içinde döner, `/validate` döndürmez (`errors.py → JOB_ONLY_CODES`, `types.ts → JobOnlyIssueCode`). Her biri akışın bir yedek yola düştüğünü söyler. Nedenin ayrıntısı sunucu günlüğündedir; kurulum eksiği `make doctor` ile görülür. Arayüz `PLACEHOLDER_HEAD` ve `AVERAGE_FACE`'i modelin üstünde kırmızı "Bu model kişiye özgü değil" kutusunda, ötekileri altta sarı "Uyarılar" kutusunda gösterir.
+
+| Kod | Aşama | Ne zaman |
+|---|---|---|
+| `PLACEHOLDER_HEAD` | texture | Oturtma yok: kapalı (`BURUN_ENABLE_FITTING=false`), FLAME ya da modül eksik, oturtma çöktü ya da sonuç akla yatkın değil. Yer tutucu kafa çıktı |
+| `AVERAGE_FACE` | fitting | Hiçbir görünümde PnP tutmadı; ortalama FLAME şablonu döndü. Görünümlerin düşmesi bunun içindedir, ayrıca uyarılmaz |
+| `PROFILE_DROPPED` | io, fitting | Yüklenen ±90° profil okunamadı ya da yüz noktası bulunamadı (MediaPipe ve YOLO-pose); kamerası varsayım. Dokudan ve bindirmeden çıktı |
+| `OBLIQUE_DROPPED` | fitting | Yüklenen 45° fotoğrafta yüz noktası bulunamadı; dokudan ve bindirmeden çıktı |
+| `PROFILE_MISALIGNED` | nose_refine, texture | Profilin silüeti ince ayarda kullanılamadı (hiza tutmadı ya da silüet çıkmadı) ya da YOLO-pose profil kamerası doku için ön kontura hizalanamadı |
+| `NOSE_REFINE_REJECTED` | nose_refine | Burun ince ayarı çöktü, emniyet denetiminden geçemedi ya da profil kontur hatasını 0,5 mm'den fazla büyüttü; oturtmanın burnu kaldı |
+| `SEGMENTATION_MISSING` | texture | Kişi maskesi çıkarılamadı; doku maskesiz pişti |
+| `TEXTURE_FALLBACK` | texture | Doku pişirme çöktü; yalnız ön fotoğraf izdüşümü |
+| `TEXTURE_DEGRADED` | texture | Dokunun bir iç adımı atlandı: çok bantlı harmanlama, bölge kuralları, video ton eşleme, yüksek çözünürlüklü kaynak, göz maskesi… Liste günlükte |
+| `VIDEO_NOT_USED` | io, texture | Video verildi ama okunamadı ya da hiçbir karesi modele katılmadı |
 
 Eşikler `backend/app/pipeline/quality.py` (`FRONT_MAX_YAW`, `OBLIQUE_YAW`, `PROFILE_MIN_YAW`, `BLUR_MIN_LAPLACIAN`, `MIN_FACE_HEIGHT_*`) ve `landmarks.classify_view` ile aynıdır; biri değişirse öteki de güncellenir. Değerler FEI ve takım ölçümleriyle ayarlandı (#28).

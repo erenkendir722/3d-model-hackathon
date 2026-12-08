@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError, issuesFromBody } from './errors';
-import { jobWarningText, issueText } from '../features/upload/issueText';
+import { jobWarningText, issueText, splitJobWarnings } from '../features/upload/issueText';
 import { tr } from '../i18n/tr';
 import { createMockApi } from './mock';
 import type { Issue, IssueCode } from './types';
@@ -124,6 +124,30 @@ describe('uyar ama kilitleme sözleşmesi (docs/api.md)', () => {
     expect((await api.getMetadata(job_id)).warnings).toHaveLength(1);
   });
 
+  it('validate yedek yol uyarılarını (yalnız iş kodları) döndürmez', async () => {
+    const { api } = clockApi();
+    const res = await api.validatePhoto(photo('on_PLACEHOLDER_HEAD_PROFILE_DROPPED_BLURRY.jpg'), 'front');
+    expect(res.issues.map((i) => i.code)).toEqual(['BLURRY']);
+  });
+
+  it('yedek yol uyarısı dosya adından işin warnings listesine gelir', async () => {
+    const { api, advance } = clockApi();
+    const { job_id } = await api.reconstruct({
+      photos: { ...photos('on_PLACEHOLDER_HEAD.jpg'), right90: photo('sag90_PROFILE_DROPPED.jpg') },
+    });
+    advance(11);
+    const job = await api.getJob(job_id);
+    expect(job.status).toBe('done');
+    expect(job.warnings.map((w) => w.code)).toEqual(['PLACEHOLDER_HEAD', 'PROFILE_DROPPED']);
+    expect(job.warnings.every((w) => w.severity === 'warning')).toBe(true);
+  });
+
+  it('sağlık yanıtı bütün bileşenleri hazır döndürür', async () => {
+    const { api } = clockApi();
+    const health = await api.getHealth();
+    expect(Object.values(health.components).every((c) => c?.ok)).toBe(true);
+  });
+
   it('PIPELINE_FAILED: iş üretimin ortasında hatayla biter', async () => {
     const { api, advance } = clockApi();
     const { job_id } = await api.reconstruct({ photos: photos('on_PIPELINE_FAILED.jpg') });
@@ -143,5 +167,20 @@ describe('iş uyarısı metni', () => {
     expect(jobWarningText(warning('FACE_NOT_FOUND'))).toBe(tr.jobWarnings.FACE_NOT_FOUND);
     expect(jobWarningText(warning('BLURRY'))).toBe(tr.issues.BLURRY);
     expect(issueText(warning('NOSE_OCCLUDED'))).toBe(tr.issues.NOSE_OCCLUDED);
+  });
+
+  it('yalnız iş kodlarının metni issues içinden gelir', () => {
+    expect(jobWarningText(warning('PROFILE_DROPPED'))).toBe(tr.issues.PROFILE_DROPPED);
+  });
+
+  it('kişiye özgü olmayan model uyarıları ayrılır, sıra korunur', () => {
+    const { notPersonal, other } = splitJobWarnings([
+      warning('PROFILE_DROPPED'),
+      warning('PLACEHOLDER_HEAD'),
+      warning('TEXTURE_DEGRADED'),
+      warning('AVERAGE_FACE'),
+    ]);
+    expect(notPersonal.map((w) => w.code)).toEqual(['PLACEHOLDER_HEAD', 'AVERAGE_FACE']);
+    expect(other.map((w) => w.code)).toEqual(['PROFILE_DROPPED', 'TEXTURE_DEGRADED']);
   });
 });

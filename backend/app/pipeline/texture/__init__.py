@@ -61,6 +61,8 @@ class BakeResult:
     timings: dict[str, float] = field(default_factory=dict)
     corrections: dict[str, ColorCorrection] = field(default_factory=dict)  # yalnız eşitleme açıksa
     video_tone: ToneCurve | None = None  # video kareleri fotoğraflara uydurulduysa uygulanan eğri
+    # Hata yüzünden atlanan iç adımlar (ör. "multiband"): orkestratör TEXTURE_DEGRADED uyarısı verir
+    degraded: list[str] = field(default_factory=list)
 
 
 # Eşitlemede örtüşme sayılması için iki tarafın da en az bu ağırlıkla görmesi gerekir (kenar/eğik texel'ler dışarıda).
@@ -149,11 +151,13 @@ def bake_texture(
         multiband = settings.texture_multiband if multiband is None else multiband
         video_tone = settings.texture_video_tone if video_tone is None else video_tone
     tone: ToneCurve | None = None
+    degraded: list[str] = []
     if video_tone and masks:
         try:
             views, tone = _match_video_tone(views, masks)
         except Exception:  # eşleme isteğe bağlı: hata olursa kareler olduğu gibi kalır
             log.exception("video ton eşlemesi yapılamadı, kareler olduğu gibi kullanılıyor")
+            degraded.append("video_tone")
     t0 = time.perf_counter()
     timings: dict[str, float] = {}
 
@@ -178,6 +182,7 @@ def bake_texture(
             regions = _flame_texel_regions(vertices, faces, normals, raster, points, vis)
         except Exception:  # bölge kuralı isteğe bağlı: doku onsuz da çıkar
             log.exception("doku bölge kuralları kurulamadı, atlanıyor")
+            degraded.append("regions")
     lap("setup")
 
     coverage: dict[str, float] = {}
@@ -200,6 +205,7 @@ def bake_texture(
                 fg_bool = texture_foreground(m_obj)
             except Exception:
                 log.exception("doku ön plan maskesi kurulamadı (%s), kişi maskesi kullanılıyor", cam.view)
+                degraded.append("foreground")
                 fg_bool = m_obj.person
             if getattr(m_obj, "hair", None) is not None and m_obj.hair.shape == image.shape[:2]:
                 h_pts = image[m_obj.hair]
@@ -213,6 +219,7 @@ def bake_texture(
                         fg_w = fg_w * fade
                 except Exception:
                     log.exception("kıyafet kenarı sönümü uygulanamadı (%s), atlanıyor", cam.view)
+                    degraded.append("clothes_fade")
         w, px = view_weights(
             points, texel_n, cam, vis, fg_weight=fg_w, front_lock=front_lock, ear_mask=ear_mask
         )
@@ -223,6 +230,7 @@ def bake_texture(
                 )
             except Exception:
                 log.exception("bölge geçerliliği uygulanamadı (%s), atlanıyor", cam.view)
+                degraded.append("region_validity")
         if cam.view.startswith("video_") and has_photo:
             w = w * np.float32(VIDEO_VIEW_WEIGHT)
         if zone is not None and cam.view in side_views:
@@ -236,7 +244,7 @@ def bake_texture(
     if ear_mask is not None and len(per_view_w) > 1:
         per_view_w = dominate(per_view_w, EAR_DOMINANCE_POWER * ear_mask)
     if sources:
-        views, per_view_px = hires_sampling(views, per_view_px, sources)
+        views, per_view_px = hires_sampling(views, per_view_px, sources, degraded)
 
     acc = np.zeros((len(points), 3), np.float32)
     wsum = np.zeros(len(points), np.float32)
@@ -273,12 +281,15 @@ def bake_texture(
         del mb_weights
         if blended is not None:  # None: hata, v1 kalır (uyarı günlükte)
             texel_color[covered] = blended[covered]
+        else:
+            degraded.append("multiband")
         lap("multiband")
     if regions is not None:  # bölge dolgusu harmanlamadan sonra, kafa arkası dolgusundan önce
         try:
             covered = _fill_flame_regions(texel_color, covered, points, regions, ear_mask)
         except Exception:
             log.exception("doku bölge dolgusu yapılamadı, atlanıyor")
+            degraded.append("region_fill")
         lap("regions")
 
     if is_flame and masks is not None:
@@ -303,7 +314,13 @@ def bake_texture(
             {k: (c.l_gain, c.a_shift, c.b_shift) for k, c in corrections.items()},
         )
     return BakeResult(
-        jpeg=jpeg, coverage=coverage, unseen=unseen, timings=timings, corrections=corrections, video_tone=tone
+        jpeg=jpeg,
+        coverage=coverage,
+        unseen=unseen,
+        timings=timings,
+        corrections=corrections,
+        video_tone=tone,
+        degraded=sorted(set(degraded)),
     )
 
 
@@ -312,11 +329,15 @@ SOURCE_ASPECT_TOL = 0.01
 
 
 def hires_sampling(
-    views: list[tuple[Camera, np.ndarray]], per_view_px: list[np.ndarray], sources: dict[str, np.ndarray]
+    views: list[tuple[Camera, np.ndarray]],
+    per_view_px: list[np.ndarray],
+    sources: dict[str, np.ndarray],
+    degraded: list[str] | None = None,
 ) -> tuple[list[tuple[Camera, np.ndarray]], list[np.ndarray]]:
     """Renk örneklemesini yüksek çözünürlüklü kaynağa taşır: görüntü değişir, piksel konumu ölçeklenir.
 
-    Piksel merkezi kuralı: x_yüksek = (x + 0,5) · s − 0,5. Oranı tutmayan ya da büyük olmayan kaynak atlanır."""
+    Piksel merkezi kuralı: x_yüksek = (x + 0,5) · s − 0,5. Oranı tutmayan ya da büyük olmayan kaynak
+    atlanır ve `degraded` listesine "hires_sources" eklenir."""
     out_views, out_px = [], []
     for (cam, image), px in zip(views, per_view_px, strict=True):
         hi = sources.get(cam.view)
@@ -331,6 +352,8 @@ def hires_sampling(
                 cam.view,
                 hi.shape,
             )
+            if degraded is not None:
+                degraded.append("hires_sources")
         out_views.append((cam, image))
         out_px.append(px)
     return out_views, out_px

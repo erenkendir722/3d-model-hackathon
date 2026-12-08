@@ -3,12 +3,19 @@
 Kural: Kişi 1'in modeli MUTLAKA çıkar. Her aşama kendi try/except'iyle yedeğe düşer; en kötü durumda
 ön fotoğraf dokulu yer tutucu kafa yazılır. Gri mesh asla çıkmaz.
 
-Yedek zinciri:
+Yedek zinciri (her yedek yol işe bir uyarı ekler: hiçbiri sessiz kalmaz, core/errors.py JOB_ONLY_CODES):
+    io           isteğe bağlı profil okunamazsa atlanır (PROFILE_DROPPED); video okunamazsa videosuz
+                 sürer (VIDEO_NOT_USED)
     landmarks    başarısızsa oturtma noktaları kendisi arar; ön fotoğrafta yüz yoksa FACE_NOT_FOUND uyarısı döner
     fitting      başarısızsa, sonucu akla yatkın değilse, kapalıysa (BURUN_ENABLE_FITTING=false) ya da
-                 modül veya FLAME dosyası yoksa → yer tutucu kafa
-    nose_refine  başarısızsa ya da profil kontur hatasını büyütürse → oturtmanın burnu kalır
-    texture      başarısızsa → ön fotoğraf izdüşümü
+                 modül veya FLAME dosyası yoksa → yer tutucu kafa (PLACEHOLDER_HEAD). Hiçbir görünümde yüz
+                 oturtulamazsa ortalama FLAME (AVERAGE_FACE). Yüzü bulunamayan çapraz ya da profil görünümü
+                 dokudan ve bindirmeden çıkar (OBLIQUE_DROPPED, PROFILE_DROPPED)
+    nose_refine  başarısızsa, emniyet denetiminden geçemezse ya da profil kontur hatasını büyütürse →
+                 oturtmanın burnu kalır (NOSE_REFINE_REJECTED); silüeti kullanılamayan profil
+                 (PROFILE_MISALIGNED)
+    texture      kişi maskesi yoksa maskesiz (SEGMENTATION_MISSING); iç adımlardan biri atlanırsa
+                 (TEXTURE_DEGRADED); başarısızsa → ön fotoğraf izdüşümü (TEXTURE_FALLBACK)
 Ayhan'ın modülleri (landmarks, fitting, flame) fonksiyon içinde içe aktarılır: temel kurulumda ve FLAME
 dosyası yokken akış yer tutucu kafayla uçtan uca çalışır.
 
@@ -116,6 +123,7 @@ def _stage_io(ctx: Context) -> None:
             if slot in REQUIRED_SLOTS:
                 raise JobFailed(issue("UNSUPPORTED_FILE")) from None
             log.warning("isteğe bağlı fotoğraf okunamadı, atlanıyor: %s", slot)
+            _warn(ctx, "PROFILE_DROPPED")  # isteğe bağlı alanlar yalnız ±90° profiller
     if ctx.inputs.video is not None:  # +5 video bonusu; başarısızsa akış videosuz sürer
         settings = get_settings()
         try:
@@ -127,6 +135,7 @@ def _stage_io(ctx: Context) -> None:
             log.info("video: %d kare seçildi", len(ctx.video_frames))
         except Exception:
             log.exception("video okunamadı, videosuz devam ediliyor")
+            _warn(ctx, "VIDEO_NOT_USED")
 
 
 def _warn(ctx: Context, code: str) -> None:
@@ -181,6 +190,10 @@ def _run_fitting(ctx: Context) -> None:
     ctx.topology = "FLAME2023"
     ctx.cameras = _with_video_cameras(_observed_cameras(ctx, fit.cameras), fit.all_cameras)
     ctx.pivot = _valid_pivot(fit.pivot)
+    if getattr(fit, "used_template", False):
+        _warn(ctx, "AVERAGE_FACE")  # görünümlerin düşmesi bunun içinde: ayrıca uyarılmaz
+    else:
+        _warn_dropped_views(ctx, fit)
     log.info(
         "oturtma: %d kamera (%d video), yeniden izdüşüm hatası %.2f px",
         len(ctx.cameras),
@@ -189,10 +202,28 @@ def _run_fitting(ctx: Context) -> None:
     )
 
 
+def _warn_dropped_views(ctx: Context, fit: Any) -> None:
+    """Yüklenen ama yüz noktası bulunamayan ya da okunamayan çapraz/profil fotoğrafı (ön: FACE_NOT_FOUND).
+
+    Böyle bir görünümün kamerası varsayımdır (fit.estimated_views) ya da gözlemsizdir: dokudan ve bindirmeden
+    çıkar (_observed_cameras). Profilde en sık neden YOLO-pose'un kurulu olmamasıdır (make doctor).
+    """
+    estimated = set(getattr(fit, "estimated_views", None) or ())
+    for slot in ctx.inputs.photos:
+        if slot == "front":
+            continue
+        unreadable = slot not in ctx.images
+        no_face = slot in estimated or (slot in ctx.observations and ctx.observations[slot] is None)
+        if unreadable or no_face:
+            log.warning("görünüm modele katılmadı: %s (%s)", slot, "okunamadı" if unreadable else "yüz yok")
+            _warn(ctx, "PROFILE_DROPPED" if slot in OPTIONAL_SLOTS else "OBLIQUE_DROPPED")
+
+
 def _run_nose_refine(ctx: Context) -> None:
     """Profil silüeti ve burun noktalarıyla ince ayar (Ayhan: refine_nose). Pivot son burundan tazelenir.
 
-    Başarısızsa ya da profil kontur hatasını büyütürse oturtmanın burnu kalır.
+    Başarısızsa, refine_nose'un emniyet denetiminden geçemezse ya da profil kontur hatasını büyütürse
+    oturtmanın burnu kalır (NOSE_REFINE_REJECTED). Silüeti kullanılamayan profil: PROFILE_MISALIGNED.
     """
     if ctx.fit is None or ctx.vertices is None or not get_settings().enable_nose_refine:
         return
@@ -203,6 +234,7 @@ def _run_nose_refine(ctx: Context) -> None:
         # Bütün fotoğraflar gider: gözlemsiz profilin kamerasını ince ayar silüete ölçek + yatay + dikey hizalar,
         # hiza tutmazsa o silüeti kullanmaz. Doku yine yalnız gözlemli kameraları alır (_observed_cameras).
         refined = refine_nose(ctx.fit, ctx.images, ctx.observations)
+        _warn_unused_profiles(ctx, getattr(refined, "profiles_used", None))
         if np.shape(refined.vertices) != np.shape(ctx.vertices):
             raise ValueError(f"ince ayar vertex sayısını değiştirdi: {np.shape(refined.vertices)}")
         _check_geometry(refined.vertices, ctx.faces)
@@ -211,15 +243,32 @@ def _run_nose_refine(ctx: Context) -> None:
             log.warning(
                 "ince ayar profil hatasını büyüttü (%.2f → %.2f mm); oturtmanın burnu kalıyor", before, after
             )
+            _warn(ctx, "NOSE_REFINE_REJECTED")
             return
         pivot = _valid_pivot(flame_pivot(refined.vertices))
     except Exception:
         log.exception("burun ince ayarı başarısız; oturtmanın burnu kalıyor")
+        _warn(ctx, "NOSE_REFINE_REJECTED")
         return
+    if getattr(refined, "accepted", True) is False:  # refine_nose oturtma vertex'lerini döndürdü
+        _warn(ctx, "NOSE_REFINE_REJECTED")
     ctx.vertices = refined.vertices
     ctx.cameras = _with_video_cameras(_observed_cameras(ctx, refined.cameras), ctx.fit.all_cameras)
     if pivot:
         ctx.pivot = pivot
+
+
+def _warn_unused_profiles(ctx: Context, used: Any) -> None:
+    """Yüklenen bir ±90° profilin silüeti ince ayarda kullanılmadıysa (hiza tutmadı, silüet çıkmadı) uyarır.
+
+    `used` refine_nose'un profiles_used alanıdır; yoksa (eski sonuç ya da sahte) denetim atlanır.
+    """
+    if used is None:
+        return
+    unused = [s for s in OPTIONAL_SLOTS if s in ctx.images and s not in used]
+    if unused:
+        log.warning("profil silüeti ince ayarda kullanılamadı: %s", unused)
+        _warn(ctx, "PROFILE_MISALIGNED")
 
 
 def _check_geometry(vertices: np.ndarray, faces: np.ndarray) -> None:
@@ -285,7 +334,11 @@ def _stage_texture(ctx: Context) -> None:
         _bake(ctx)
     except Exception:
         log.exception("doku başarısız, yalnız ön izdüşüme geçiliyor")
+        _warn(ctx, "TEXTURE_FALLBACK")
         _front_projection_texture(ctx)
+    if ctx.inputs.video is not None and not any(c["view"].startswith("video_") for c in ctx.cameras):
+        log.warning("video verildi ama hiçbir karesi modele katılmadı")
+        _warn(ctx, "VIDEO_NOT_USED")
 
 
 def _bake(ctx: Context) -> None:
@@ -312,15 +365,24 @@ def _bake(ctx: Context) -> None:
         masks_by_view = {cam.view: segment(img, use_yolo=False) for cam, img in views}
     except Exception:
         log.exception("doku için kişi maskesi çıkarılamadı, maskesiz devam ediliyor")
+        _warn(ctx, "SEGMENTATION_MISSING")
     side_views: set[str] = set()
     if profiles:
         views, side_views = _register_profiles(ctx, views, masks_by_view, profiles)
     size = get_settings().texture_size
+    degraded: list[str] = []  # atlanan iç adımlar → TEXTURE_DEGRADED
     sources: dict[str, np.ndarray] | None = None
     try:
-        sources = _texture_sources(ctx, [cam for cam, _ in views], size)
+        sources = _texture_sources(ctx, [cam for cam, _ in views], size, degraded)
     except Exception:
         log.exception("yüksek çözünürlüklü doku kaynakları hazırlanamadı, kamera görüntüleri kullanılıyor")
+        degraded.append("hires_sources")
+    eye_masks: dict[str, np.ndarray] | None = None
+    try:
+        eye_masks = _eye_aperture_masks(ctx, views)
+    except Exception:
+        log.exception("göz açıklığı maskesi çıkarılamadı, göz bölge kuralı atlanıyor")
+        degraded.append("eye_masks")
     result = bake_texture(
         ctx.vertices,
         ctx.faces,
@@ -328,10 +390,14 @@ def _bake(ctx: Context) -> None:
         views,
         size,
         masks=masks_by_view,
-        eye_masks=_eye_aperture_masks(ctx, views),
+        eye_masks=eye_masks,
         sources=sources,
         side_only=side_views,
     )
+    degraded += getattr(result, "degraded", [])
+    if degraded:
+        log.warning("doku bazı iç adımları atladı: %s", sorted(set(degraded)))
+        _warn(ctx, "TEXTURE_DEGRADED")
     normals = export.vertex_normals(ctx.vertices, ctx.faces)  # kaynak topolojide → dikişte gölge kırığı yok
     ctx.mesh = export.MeshData(
         vertices=ctx.vertices[atlas.vmapping],
@@ -350,7 +416,8 @@ def _register_profiles(
     profiles: set[str],
 ) -> tuple[list[tuple[Camera, np.ndarray]], set[str]]:
     """YOLO-pose profil kameralarını ön kontura hizalar. Hizalanan görünüm yan görünüm olur ve metadata.cameras'taki
-    kamerası (bindirme) güncellenir; hizalanamayan ya da maskesi olmayan profil dokudan çıkarılır (eski davranış)."""
+    kamerası (bindirme) güncellenir; hizalanamayan ya da maskesi olmayan profil dokudan çıkarılır (eski
+    davranış) ve PROFILE_MISALIGNED uyarısı döner."""
     from app.pipeline.texture.profile_align import flame_profile_anchors, register_profile
 
     assert ctx.vertices is not None and ctx.faces is not None
@@ -369,6 +436,7 @@ def _register_profiles(
             except Exception:
                 log.exception("profil hizalanamadı (%s), dokudan çıkarılıyor", cam.view)
         if reg is None:
+            _warn(ctx, "PROFILE_MISALIGNED")
             continue
         kept.append((reg.camera, img))
         side.add(cam.view)
@@ -378,12 +446,15 @@ def _register_profiles(
     return kept, side
 
 
-def _texture_sources(ctx: Context, cams: list[Camera], size: int) -> dict[str, np.ndarray] | None:
+def _texture_sources(
+    ctx: Context, cams: list[Camera], size: int, degraded: list[str] | None = None
+) -> dict[str, np.ndarray] | None:
     """Dokunun renk örneklediği yüksek çözünürlüklü fotoğraflar (görünüm → RGB); gerekmiyorsa None.
 
     2048'lik atlas, 1600 px'lik fotoğrafla aynı yoğunluktadır (yüzde ~0,25 mm). Büyük atlasta fotoğraf aynı
     oranda büyük açılır (3072 → 2400 px); kaynak daha küçükse (ör. arayüzün 2048'e küçülttüğü JPEG) kendi boyutunda
-    kalır. Ağırlık ve maskeler kamera çözünürlüğünde kalır. Okunamayan fotoğrafta o görünüm eski görüntüyle sürer.
+    kalır. Ağırlık ve maskeler kamera çözünürlüğünde kalır. Okunamayan fotoğrafta o görünüm eski görüntüyle
+    sürer ve `degraded` listesine "hires_sources" eklenir.
     """
     long_edge = round(size * TEXTURE_SOURCE_PX_PER_TEXEL)
     if long_edge <= LONG_EDGE:
@@ -399,6 +470,8 @@ def _texture_sources(ctx: Context, cams: list[Camera], size: int) -> dict[str, n
             log.exception(
                 "doku kaynağı yüksek çözünürlükte açılamadı (%s), kamera görüntüsü kullanılıyor", cam.view
             )
+            if degraded is not None:
+                degraded.append("hires_sources")
             continue
         if max(rgb.shape[:2]) > max(cam.width, cam.height):
             out[cam.view] = rgb
@@ -406,22 +479,20 @@ def _texture_sources(ctx: Context, cams: list[Camera], size: int) -> dict[str, n
 
 
 def _eye_aperture_masks(ctx: Context, views: list[tuple[Camera, np.ndarray]]) -> dict[str, np.ndarray] | None:
-    """MediaPipe gözlemli görünümlerde kapak konturundan göz açıklığı maskesi (doku bölge kuralı için)."""
-    try:
-        from app.pipeline.texture.projection import eye_aperture_mask
+    """MediaPipe gözlemli görünümlerde kapak konturundan göz açıklığı maskesi (doku bölge kuralı için).
 
-        out: dict[str, np.ndarray] = {}
-        for cam, _ in views:
-            ob = ctx.observations.get(cam.view)
-            if ob is None or getattr(ob, "source", "mediapipe") != "mediapipe":
-                continue
-            mask = eye_aperture_mask(ob.landmarks_px, ob.valid, cam.width, cam.height)
-            if mask is not None:
-                out[cam.view] = mask
-        return out or None
-    except Exception:
-        log.exception("göz açıklığı maskesi çıkarılamadı, göz bölge kuralı atlanıyor")
-        return None
+    Hata çağırana (_bake) gider: orada yakalanır ve TEXTURE_DEGRADED olarak bildirilir."""
+    from app.pipeline.texture.projection import eye_aperture_mask
+
+    out: dict[str, np.ndarray] = {}
+    for cam, _ in views:
+        ob = ctx.observations.get(cam.view)
+        if ob is None or getattr(ob, "source", "mediapipe") != "mediapipe":
+            continue
+        mask = eye_aperture_mask(ob.landmarks_px, ob.valid, cam.width, cam.height)
+        if mask is not None:
+            out[cam.view] = mask
+    return out or None
 
 
 def _view_image(ctx: Context, view: str) -> np.ndarray | None:
@@ -577,6 +648,8 @@ def _default_front_camera(front: LoadedImage) -> dict[str, Any]:
 
 
 def _placeholder_geometry(ctx: Context) -> None:
+    """Oturtma yok, kapalı ya da başarısız: yer tutucu kafa. Neden günlükte; kurulum eksiği make doctor'da."""
+    _warn(ctx, "PLACEHOLDER_HEAD")
     verts, faces = _ellipsoid_head()
     ctx.vertices, ctx.faces, ctx.atlas = verts, faces, None
     ctx.topology = "PLACEHOLDER"

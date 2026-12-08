@@ -16,7 +16,7 @@ import { referenceView } from '../../three/cameraMotion';
 import { pivotCenter, type ShadingMode } from '../../three/headModel';
 import { useViewRequest } from '../../three/useViewRequest';
 import type { Deformer } from '../deform/deformer';
-import { jobWarningText } from '../upload/issueText';
+import { jobWarningText, splitJobWarnings } from '../upload/issueText';
 import { ToolPanel } from './ToolPanel';
 import { isFlameModel, useJobMetadata, vertexMapOf } from './useJobMetadata';
 
@@ -65,7 +65,8 @@ export function EditorScreen() {
   // F15: ölçümler yalnız FLAME modelde; satırlar store'a, oradan değişiklik JSON'una (dışa aktarma her ekrandan açılır).
   const measurable = isFlameModel(metadata);
   const videoFrames = metadata?.inputs_used?.video_frames ?? 0;
-  const warnings = job?.warnings ?? [];
+  // Yer tutucu kafa ya da ortalama yüz: modelin üstünde kırmızı; diğer yedek yollar altta sarı (Faz 0.4).
+  const { notPersonal, other: warnings } = splitJobWarnings(job?.warnings ?? []);
 
   const selectTool = (id: ToolId) => {
     if (id === activeTool) return;
@@ -116,6 +117,15 @@ export function EditorScreen() {
             <Badge size="md" color="grape" variant="light" styles={WRAPPING_BADGE}>
               {tr.status.videoFrames(videoFrames)}
             </Badge>
+          )}
+          {notPersonal.length > 0 && (
+            <Alert color="red" variant="filled" p="xs" title={tr.editor.notPersonalTitle} maw={420}>
+              {notPersonal.map((issue) => (
+                <Text key={issue.code} size="sm">
+                  {jobWarningText(issue)}
+                </Text>
+              ))}
+            </Alert>
           )}
         </Stack>
 

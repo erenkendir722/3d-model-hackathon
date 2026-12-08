@@ -1,7 +1,7 @@
 // Tüm arayüz metinleri burada (Türkçe, teknik olmayan dil). Sahip: Arda.
 // Bileşenlere metin gömme; buraya ekle. Backend Issue.message yalnız yedek olarak gösterilir.
 
-import type { IssueCode, JobStage, PhotoSlot } from '../api/types';
+import type { ComponentKey, IssueCode, JobStage, PhotoSlot } from '../api/types';
 import type { MeasurementId } from '../features/measure/measurements';
 import type { PhotoOverlayError } from '../features/overlay/photoCamera';
 import type { ViewId } from '../three/cameraPresets';
@@ -90,6 +90,20 @@ export const tr = {
     NOSE_OCCLUDED:
       'Burun bölgesi kısmen kapalı görünüyor (el, maske ya da aksesuar). Burnun tamamen açık olduğu bir fotoğraf önerilir.',
     FOREHEAD_COVERED: 'Alın saç ya da şapkayla kapalı görünüyor. Alnın açık olduğu bir fotoğraf önerilir.',
+    // Yalnız iş uyarısı: akış bir yedek yola düştü (docs/api.md, JobOnlyIssueCode)
+    PLACEHOLDER_HEAD:
+      'Kişiye özgü 3D kafa oluşturulamadı; yerine yer tutucu bir kafa gösteriliyor. Model kişiye benzemez, ölçümler gösterilmez.',
+    AVERAGE_FACE: 'Hiçbir fotoğrafta yüz oturtulamadı; ortalama bir yüz şekli kullanıldı. Model kişiye benzemez.',
+    PROFILE_DROPPED:
+      'Profil fotoğrafında yüz bulunamadı ya da dosya okunamadı; profil dokuya ve bindirmeye katılmadı. Burnun yandan görünüşü daha az doğru olabilir.',
+    OBLIQUE_DROPPED: 'Çapraz fotoğraflardan birinde yüz bulunamadı; o açı modele katılmadı. Sonuç daha az doğru olabilir.',
+    PROFILE_MISALIGNED: 'Profil fotoğrafı modele hizalanamadı; burnun yandan şekli o fotoğraftan alınamadı.',
+    NOSE_REFINE_REJECTED:
+      'Burun ince ayarı güvenilir bulunmadı; burun genel yüz oturtmasından geldi ve kişiye daha az özgü olabilir.',
+    SEGMENTATION_MISSING: 'Kişi maskesi çıkarılamadı; ten dokusuna arka plan ya da kıyafet rengi karışmış olabilir.',
+    TEXTURE_FALLBACK: 'Ten dokusu oluşturulamadı; yalnız ön fotoğraf yansıtıldı. Yanlar ve arka bulanık görünebilir.',
+    TEXTURE_DEGRADED: 'Ten dokusunun bazı iyileştirme adımları uygulanamadı; doku daha az net olabilir.',
+    VIDEO_NOT_USED: 'Video kullanılamadı: okunamadı ya da karelerinde yüz bulunamadı. Model videosuz oluşturuldu.',
   } satisfies Record<IssueCode, string>,
   /**
    * İş bittikten sonra `warnings` içinde dönen kodlar: geçmiş zamanlı metin (docs/api.md, uyar ama kilitleme).
@@ -102,6 +116,18 @@ export const tr = {
     connecting: 'Sunucuya bağlanılıyor…',
     healthOk: (device: string) => `Sunucu hazır (${device.toUpperCase()})`,
     healthDown: 'Sunucuya ulaşılamıyor',
+    healthMissing: (names: readonly string[]) => `Eksik bileşen: ${names.join(', ')}`,
+    healthMissingHint:
+      'Eksik bileşen akışı yedek yola düşürür; model kişiye daha az benzer. Ayrıntı için sunucuda make doctor çalıştırın.',
+    /** /api/health → components (backend/app/core/components.py). */
+    components: {
+      pipeline: '3D akış paketleri',
+      flame: 'FLAME kafa modeli',
+      mediapipe: 'MediaPipe yüz noktaları',
+      ultralytics: 'Ultralytics',
+      yolo_pose: 'YOLO-pose (profil noktaları)',
+      yolo_seg: 'YOLO-seg (burun maskesi)',
+    } satisfies Record<ComponentKey, string>,
     mockMode: 'Deneme modu (sahte sunucu)',
     stages: {
       queued: 'Sırada',
@@ -129,7 +155,9 @@ export const tr = {
     redoHint: 'İleri al (Ctrl/⌘ + Shift + Z)',
     resetHint: 'Tüm araçları sıfırla (geri alınabilir)',
     shading: 'Görünüm modu',
-    pipelineNotes: 'Bilgi',
+    pipelineNotes: 'Uyarılar',
+    /** PLACEHOLDER_HEAD ya da AVERAGE_FACE: modelin üstünde kırmızı uyarı. */
+    notPersonalTitle: 'Bu model kişiye özgü değil',
     textureMode: 'Doku',
     clayMode: 'Kil',
     rangeLimited: 'Bu burnun ölçülerine göre sınırlandı',

@@ -16,10 +16,21 @@ JobState = Literal["queued", "running", "done", "error"]
 JobStage = Literal["queued", "io", "landmarks", "fitting", "nose_refine", "texture", "export", "done"]
 
 
+# core/components.py COMPONENT_KEYS
+ComponentKey = Literal["pipeline", "flame", "mediapipe", "ultralytics", "yolo_pose", "yolo_seg"]
+
+
+class ComponentStatus(BaseModel):
+    ok: bool
+    detail: str = ""  # Türkçe: kullanılan dosya; eksikse neden ve çözüm (make doctor ayrıntılı yazar)
+
+
 class HealthResponse(BaseModel):
     status: Literal["ok"]
     device: str  # cuda | mps | cpu
     version: str
+    # Akışın yedeğe düşmemesi için gereken bileşenler. ok=false olan varsa model kişiye daha az benzer.
+    components: dict[ComponentKey, ComponentStatus] = Field(default_factory=dict)
 
 
 class Issue(BaseModel):

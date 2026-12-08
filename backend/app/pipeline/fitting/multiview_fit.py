@@ -93,6 +93,8 @@ class FitResult:
     video_views_used: int = 0
     # Kamerası yüz noktasıyla değil varsayımla (kanonik ±90°) kurulan görünümler: doku bunlara güvenmemeli
     estimated_views: list[str] = field(default_factory=list)
+    # True: hiçbir görünümde PnP tutmadı, ortalama FLAME şablonu döndü (kişiye özgü değil; AVERAGE_FACE)
+    used_template: bool = False
 
 
 def _initial_focal_px(width: int, height: int, focal_35mm: float | None) -> float:
@@ -399,6 +401,7 @@ def fit_multiview(
             all_cameras={"front": fallback_cam},
             pivot=flame_pivot(v_temp),
             estimated_views=["front"],
+            used_template=True,
         )
 
     device = torch.device(device_str)

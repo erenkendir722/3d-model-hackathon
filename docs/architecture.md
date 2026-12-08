@@ -36,15 +36,17 @@ Aşama süreleri her merge'den sonra yine ölçülür (`scripts/benchmark_pipeli
 
 ## Yedek yollar ("Kişi 1'in modeli MUTLAKA çıkar" kuralı)
 
-| Aşama | Normal yol | Başarısız olursa |
-|---|---|---|
-| io | EXIF + HEIC + yeniden boyut | Dosya atlanır. Zorunlu bir alansa `MISSING_PHOTO` ya da `UNSUPPORTED_FILE` döner |
-| landmarks | MediaPipe her görünümde | Hata olursa oturtma o görünümü kendisi dener; yüz yoksa görünüm oturtmadan çıkar, profilde silüet kullanılır. Ön fotoğrafta yüz yoksa üretim sürer, `FACE_NOT_FOUND` uyarı olarak döner |
-| fitting | Çok açılı FLAME + iris ölçeği | Hiçbir görünümde yüz oturtulamazsa ortalama FLAME + varsayılan ön kamera. Oturtma çökerse, sonuç akla yatkın değilse (NaN, kafa boyu 10–45 cm dışında) ya da FLAME dosyası yoksa yer tutucu kafa. Acil durum anahtarı: `BURUN_ENABLE_FITTING=false` |
-| nose_refine | Silüet + yoğun burun noktaları | Başarısızsa ya da profil kontur hatasını 0,5 mm'den fazla büyütürse atlanır; oturtulmuş burun kalır. `BURUN_ENABLE_NOSE_REFINE=false` ile kapanır |
-| texture | Görünürlük × açı ağırlıklı ortalama + push-pull dolgu; isteğe bağlı renk eşitleme (L\*a\*b\*, `BURUN_TEXTURE_EQUALIZE`) ve çok bantlı harmanlama (UV Laplacian piramidi, `BURUN_TEXTURE_MULTIBAND`) | Eşitleme örtüşme azsa o görünümde atlanır; çok bantlı adım hata verirse ağırlıklı ortalama kalır; doku çökerse yalnız ön izdüşüm + dolgu. **Gri mesh asla çıkmaz** |
-| export | GLB + metadata + zip | zip atlanır; GLB ve metadata her zaman yazılır |
-| fotoğraf kontrolleri | MediaPipe + YOLO-seg (gözlük, burun kapalı, alın). Hepsi uyarıdır, üretimi durdurmaz | YOLO yoksa alın için MediaPipe saç maskesine bakılır, gözlük ve burun kontrolü atlanır. Model hiç yoksa `/validate` uyarısız döner; akış etkilenmez |
+Akış asla çökmez, ama **hiçbir yedek yol sessiz kalmaz** (benzerlik planı Faz 0.4): her biri işin `warnings` listesine bir kod ekler (`docs/api.md` → yalnız iş uyarıları). Kurulum eksikleri iş başlamadan `/api/health → components` ve `make doctor` ile görünür.
+
+| Aşama | Normal yol | Başarısız olursa | Uyarı |
+|---|---|---|---|
+| io | EXIF + HEIC + yeniden boyut | Dosya atlanır. Zorunlu bir alansa `MISSING_PHOTO` ya da `UNSUPPORTED_FILE` döner. Video okunamazsa akış videosuz sürer | `PROFILE_DROPPED`, `VIDEO_NOT_USED` |
+| landmarks | MediaPipe her görünümde; profilde YOLO-pose | Hata olursa oturtma o görünümü kendisi dener; yüz yoksa görünüm oturtmadan, dokudan ve bindirmeden çıkar, profilde silüet kullanılır. Ön fotoğrafta yüz yoksa üretim sürer | `FACE_NOT_FOUND`, `OBLIQUE_DROPPED`, `PROFILE_DROPPED` |
+| fitting | Çok açılı FLAME + iris ölçeği | Hiçbir görünümde yüz oturtulamazsa ortalama FLAME + varsayılan ön kamera. Oturtma çökerse, sonuç akla yatkın değilse (NaN, kafa boyu 10–45 cm dışında) ya da FLAME dosyası yoksa yer tutucu kafa. Acil durum anahtarı: `BURUN_ENABLE_FITTING=false` | `AVERAGE_FACE`, `PLACEHOLDER_HEAD` |
+| nose_refine | Silüet + yoğun burun noktaları | Başarısızsa, emniyet denetiminden geçemezse ya da profil kontur hatasını 0,5 mm'den fazla büyütürse atlanır; oturtulmuş burun kalır. Hizalanamayan profilin silüeti kullanılmaz. `BURUN_ENABLE_NOSE_REFINE=false` ile kapanır (uyarı değil, `make doctor` kırmızı yazar) | `NOSE_REFINE_REJECTED`, `PROFILE_MISALIGNED` |
+| texture | Görünürlük × açı ağırlıklı ortalama + push-pull dolgu; isteğe bağlı renk eşitleme (L\*a\*b\*, `BURUN_TEXTURE_EQUALIZE`) ve çok bantlı harmanlama (UV Laplacian piramidi, `BURUN_TEXTURE_MULTIBAND`) | Kişi maskesi yoksa maskesiz pişer. Eşitleme örtüşme azsa o görünümde atlanır (tasarım gereği, uyarı yok); çok bantlı adım ya da başka bir iç adım hata verirse o adım atlanır; doku çökerse yalnız ön izdüşüm + dolgu. **Gri mesh asla çıkmaz** | `SEGMENTATION_MISSING`, `TEXTURE_DEGRADED`, `TEXTURE_FALLBACK` |
+| export | GLB + metadata + zip | zip atlanır; GLB ve metadata her zaman yazılır | (günlük) |
+| fotoğraf kontrolleri | MediaPipe + YOLO-seg (gözlük, burun kapalı, alın). Hepsi uyarıdır, üretimi durdurmaz | YOLO yoksa alın için MediaPipe saç maskesine bakılır, gözlük ve burun kontrolü atlanır. Model hiç yoksa `/validate` uyarısız döner; akış etkilenmez | `/api/health → components` |
 
 ## Çalıştırma ortamları
 

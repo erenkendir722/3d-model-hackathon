@@ -21,6 +21,7 @@ cd 3d-model-hackathon
 make setup            # git kancaları, veri klasörleri, backend (temel) + frontend
 make setup-pipeline   # 3D akış: torch, mediapipe, open3d, opencv...
 make models           # MediaPipe model dosyaları
+make doctor           # kurulum denetimi: FLAME, MediaPipe, YOLO, cihaz; eksik varsa kırmızı
 # FLAME 2023 Open kayıt gerektirir: assets/flame/README.md
 cp .env.example .env  # isteğe bağlı ayarlar
 ```

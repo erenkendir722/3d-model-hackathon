@@ -1,6 +1,7 @@
 import { useEffect, useState, type ComponentType } from 'react';
 import { AppShell, Badge, Box, Button, Drawer, Group, Notification, SegmentedControl, Text, Title, Tooltip } from '@mantine/core';
 import { api, USE_MOCK_API } from '../api/client';
+import { missingComponents } from '../api/health';
 import type { HealthResponse } from '../api/types';
 import { CompareScreen } from '../features/compare/CompareScreen';
 import { EditorScreen } from '../features/editor/EditorScreen';
@@ -35,6 +36,15 @@ function HealthBadge() {
   if (USE_MOCK_API) return <Badge color="yellow">{tr.status.mockMode}</Badge>;
   if (failed) return <Badge color="red">{tr.status.healthDown}</Badge>;
   if (!health) return <Badge color="gray">{tr.status.connecting}</Badge>;
+  // Eksik bileşen (FLAME, YOLO-pose…) akışı sessizce yedeğe düşürüyordu: model üretilmeden söylenir (Faz 0.4).
+  const missing = missingComponents(health);
+  if (missing.length > 0) {
+    return (
+      <Tooltip label={tr.status.healthMissingHint} multiline w={300}>
+        <Badge color="orange">{tr.status.healthMissing(missing.map((key) => tr.status.components[key]))}</Badge>
+      </Tooltip>
+    );
+  }
   return <Badge color="green">{tr.status.healthOk(health.device)}</Badge>;
 }
 

@@ -4,13 +4,15 @@
 // sol alana geçince uyarı kalkar.
 // Uyar ama kilitleme (docs/api.md): fotoğraf uyarılarının hepsi warning; "Oluştur" kilitlenmez.
 // İş denemesi: ön fotoğrafın adında FACE_NOT_FOUND varsa iş yedek yolla biter ve uyarı `warnings` içinde döner;
-// herhangi bir fotoğrafın adında PIPELINE_FAILED varsa iş üretimin ortasında hatayla biter.
+// herhangi bir fotoğrafın adında yalnız iş uyarısı olan bir kod varsa (örn. "on_PLACEHOLDER_HEAD.jpg") o uyarı
+// döner; herhangi bir fotoğrafın adında PIPELINE_FAILED varsa iş üretimin ortasında hatayla biter.
 // Toplu bırakma (slot'suz kontrol): açı dosya adından tahmin edilir ("on.jpg", "x_sag45.jpg", "left90.png");
 // adda ipucu yoksa detected_view null döner ve fotoğraf sıradaki boş alana yerleşir.
 import { tr } from '../i18n/tr';
 import type { Api, JobMetadata } from './client';
 import { ApiError } from './errors';
-import type { Issue, IssueCode, JobStage, JobStatus, PhotoSlot, Severity } from './types';
+import { COMPONENT_KEYS } from './health';
+import type { HealthResponse, Issue, IssueCode, JobOnlyIssueCode, JobStage, JobStatus, PhotoSlot, Severity } from './types';
 
 const SLOT_YAW: Record<PhotoSlot, number> = { front: 0, right45: 45, left45: -45, right90: 90, left90: -90 };
 const REQUIRED_SLOTS: readonly PhotoSlot[] = ['front', 'right45', 'left45'];
@@ -32,10 +34,34 @@ export const ISSUE_SEVERITY: Record<IssueCode, Severity> = {
   GLASSES: 'warning',
   NOSE_OCCLUDED: 'warning',
   FOREHEAD_COVERED: 'warning',
+  PLACEHOLDER_HEAD: 'warning',
+  AVERAGE_FACE: 'warning',
+  PROFILE_DROPPED: 'warning',
+  OBLIQUE_DROPPED: 'warning',
+  PROFILE_MISALIGNED: 'warning',
+  NOSE_REFINE_REJECTED: 'warning',
+  SEGMENTATION_MISSING: 'warning',
+  TEXTURE_FALLBACK: 'warning',
+  TEXTURE_DEGRADED: 'warning',
+  VIDEO_NOT_USED: 'warning',
 };
-/** /validate'in döndürebildiği kodlar (MISSING_PHOTO ve PIPELINE_FAILED yalnız üretimde). */
+/** Yalnız işin `warnings` listesinde dönen kodlar (backend/app/core/errors.py JOB_ONLY_CODES). */
+export const JOB_ONLY_CODES: readonly JobOnlyIssueCode[] = [
+  'PLACEHOLDER_HEAD',
+  'AVERAGE_FACE',
+  'PROFILE_DROPPED',
+  'OBLIQUE_DROPPED',
+  'PROFILE_MISALIGNED',
+  'NOSE_REFINE_REJECTED',
+  'SEGMENTATION_MISSING',
+  'TEXTURE_FALLBACK',
+  'TEXTURE_DEGRADED',
+  'VIDEO_NOT_USED',
+];
+const isJobOnly = (code: IssueCode): code is JobOnlyIssueCode => (JOB_ONLY_CODES as readonly string[]).includes(code);
+/** /validate'in döndürebildiği kodlar (MISSING_PHOTO, PIPELINE_FAILED ve yedek yol uyarıları yalnız üretimde). */
 const VALIDATE_CODES = (Object.keys(ISSUE_SEVERITY) as IssueCode[]).filter(
-  (code) => code !== 'MISSING_PHOTO' && code !== 'PIPELINE_FAILED',
+  (code) => code !== 'MISSING_PHOTO' && code !== 'PIPELINE_FAILED' && !isJobOnly(code),
 );
 /** PIPELINE_FAILED denemesinde iş bu ilerlemede hatayla biter (fitting aşaması). */
 const FAIL_AT_PROGRESS = 0.4;
@@ -133,7 +159,10 @@ export function createMockApi({ latencyMs = 250, durationS = 8, now = Date.now }
   return {
     async getHealth() {
       await wait();
-      return { status: 'ok', device: 'mock', version: 'mock' };
+      const components: HealthResponse['components'] = Object.fromEntries(
+        COMPONENT_KEYS.map((key) => [key, { ok: true, detail: 'sahte' }]),
+      );
+      return { status: 'ok', device: 'mock', version: 'mock', components };
     },
 
     async validatePhoto(file, slot) {
@@ -156,11 +185,13 @@ export function createMockApi({ latencyMs = 250, durationS = 8, now = Date.now }
       counter += 1;
       const jobId = `mock-${counter}`;
       const named = (code: IssueCode, file: File | undefined) => file?.name.toUpperCase().includes(code) ?? false;
+      const files = Object.values(photos);
+      const fallbacks = JOB_ONLY_CODES.filter((code) => files.some((file) => named(code, file)));
       jobs.set(jobId, {
         startedAt: now(),
         videoFrames: video ? 9 : 0,
-        warnings: named('FACE_NOT_FOUND', photos.front) ? [issue('FACE_NOT_FOUND')] : [],
-        failed: Object.values(photos).some((file) => named('PIPELINE_FAILED', file)),
+        warnings: [...(named('FACE_NOT_FOUND', photos.front) ? ['FACE_NOT_FOUND' as const] : []), ...fallbacks].map(issue),
+        failed: files.some((file) => named('PIPELINE_FAILED', file)),
         photos: { ...photos },
       });
       return { job_id: jobId };

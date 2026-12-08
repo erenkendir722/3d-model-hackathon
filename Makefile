@@ -2,7 +2,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 .PHONY: help setup hooks dirs setup-backend setup-pipeline setup-ml setup-frontend models
-.PHONY: dev backend frontend check test-backend test-frontend build demo timing sync purge
+.PHONY: dev backend frontend check test-backend test-frontend build demo timing doctor sync purge
 .PHONY: docker-build docker-up docker-logs docker-down docker-purge docker-save
 
 IMAGE ?= burun3d:latest
@@ -85,6 +85,9 @@ docker-save: ## Taşınabilir kurulum dosyası: dist/burun3d-<mimari>.tar.gz (FL
 	docker save $(IMAGE) | gzip -1 > dist/burun3d-$$(docker image inspect -f '{{.Architecture}}' $(IMAGE)).tar.gz
 	@ls -lh dist/burun3d-*.tar.gz
 	@echo "Yeni makinede: docker load -i <dosya> && docker compose up -d   (docs/docker.md)"
+
+doctor: ## Kurulum denetimi: FLAME, MediaPipe, YOLO, paketler, cihaz, ayarlar; eksik varsa kırmızı, çıkış 1 [HAFIF=1]
+	cd backend && uv run python ../scripts/doctor.py $(if $(HAFIF),--hafif)
 
 sync: ## Güvenli senkron (main: pull --rebase · dal: origin/main üzerine rebase)
 	bash scripts/git_sync.sh

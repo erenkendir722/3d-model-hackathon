@@ -292,6 +292,159 @@ def test_oturtma_yoksa_ince_ayar_calismaz(monkeypatch):
     assert calls == []
 
 
+# ------------------------------------------------------------------ yedek yol uyarıları (Faz 0.4)
+
+
+def _codes(ctx: Context) -> list[str]:
+    return [w.code for w in ctx.warnings]
+
+
+def _no_bake(monkeypatch) -> None:
+    """Doku hesaplanmasın: yalnız geometri seçimi ve uyarılar sınanır."""
+    monkeypatch.setattr(orchestrator, "_bake", lambda ctx: None)
+
+
+def test_yer_tutucu_kafa_uyarisi(monkeypatch):
+    _install(monkeypatch)  # landmarks ve oturtma modülü yok
+    ctx = _context("front")
+    orchestrator._run_landmarks(ctx)
+    orchestrator._run_fitting(ctx)
+    _no_bake(monkeypatch)
+    orchestrator._stage_texture(ctx)
+    assert ctx.topology == "PLACEHOLDER" and _codes(ctx) == ["PLACEHOLDER_HEAD"]
+
+
+def test_ortalama_yuz_uyarisi_gorunum_dususunu_kapsar(monkeypatch):
+    _install(monkeypatch, fit=lambda *a: _fit(used_template=True, estimated_views=["front"]))
+    ctx = _context("front", "right45", "right90")
+    ctx.observations = {"front": None, "right45": None, "right90": None}
+    orchestrator._run_fitting(ctx)
+    assert ctx.topology == "FLAME2023" and _codes(ctx) == ["AVERAGE_FACE"]
+
+
+@pytest.mark.parametrize(
+    ("observations", "estimated", "expected"),
+    [
+        ({"front": "g", "right45": "g", "right90": None}, [], ["PROFILE_DROPPED"]),  # yüz noktası yok
+        ({"front": "g", "right45": "g", "right90": "g"}, ["right90"], ["PROFILE_DROPPED"]),  # kamera varsayım
+        ({"front": "g", "right45": None, "right90": "g"}, [], ["OBLIQUE_DROPPED"]),
+        ({"front": "g", "right45": "g", "right90": "g"}, [], []),
+    ],
+)
+def test_yuzu_bulunamayan_gorunum_uyarisi(monkeypatch, observations, estimated, expected):
+    _install(monkeypatch, fit=lambda *a: _fit(estimated_views=estimated))
+    ctx = _context("front", "right45", "right90")
+    ctx.observations = observations
+    orchestrator._run_fitting(ctx)
+    assert _codes(ctx) == expected
+
+
+def _jpeg(path: Path) -> Path:
+    from PIL import Image
+
+    Image.new("RGB", (64, 80), (150, 110, 95)).save(path)
+    return path
+
+
+def test_okunamayan_profil_ve_video_uyarisi(tmp_path):
+    ok = _jpeg(tmp_path / "front.jpg")
+    bad = tmp_path / "right90.jpg"
+    bad.write_bytes(b"fotograf degil")
+    video = tmp_path / "video.mp4"
+    video.write_bytes(b"video degil")
+    photos = {"front": ok, "right45": ok, "left45": ok, "right90": bad}
+    ctx = Context(inputs=JobInputs(photos=photos, video=video))
+    orchestrator._stage_io(ctx)
+    assert "right90" not in ctx.images and ctx.video_frames == []
+    assert _codes(ctx) == ["PROFILE_DROPPED", "VIDEO_NOT_USED"]
+
+
+@pytest.mark.parametrize(("video_cameras", "expected"), [(False, ["VIDEO_NOT_USED"]), (True, [])])
+def test_karesi_kullanilmayan_video_uyarisi(monkeypatch, video_cameras, expected):
+    all_cameras = {"front": _camera("front"), **({"video_3": _camera("video_3")} if video_cameras else {})}
+    _install(monkeypatch, fit=lambda *a: _fit(all_cameras=all_cameras))
+    ctx = _context("front")
+    ctx.inputs.video = Path("video.mp4")
+    ctx.observations = {"front": "gözlem"}
+    orchestrator._run_fitting(ctx)
+    _no_bake(monkeypatch)
+    orchestrator._stage_texture(ctx)
+    assert _codes(ctx) == expected
+
+
+def test_ince_ayar_reddi_ve_basarisi_uyarisi(monkeypatch):
+    base = _head()[0]
+    rejected = _fitted(monkeypatch, refine=lambda *a: SimpleNamespace(**vars(_refined(base)), accepted=False))
+    orchestrator._run_nose_refine(rejected)
+    assert "NOSE_REFINE_REJECTED" in _codes(rejected)
+    accepted = _fitted(monkeypatch, refine=lambda *a: _refined(base + [0, 0, 0.001]))
+    orchestrator._run_nose_refine(accepted)
+    assert "NOSE_REFINE_REJECTED" not in _codes(accepted)
+
+
+@pytest.mark.parametrize(("used", "expected"), [(["right90"], False), ([], True), (None, False)])
+def test_silueti_kullanilmayan_profil_uyarisi(monkeypatch, used, expected):
+    """profiles_used'da olmayan yüklü profil: hiza tutmadı. Alan yoksa (eski sonuç) denetim atlanır."""
+
+    def refine(*_):
+        result = _refined(_head()[0] + [0, 0, 0.001])
+        if used is not None:
+            result.profiles_used = used
+        return result
+
+    ctx = _fitted(monkeypatch, refine=refine)
+    orchestrator._run_nose_refine(ctx)
+    assert ("PROFILE_MISALIGNED" in _codes(ctx)) is expected
+
+
+def test_doku_yedegi_uyarisi(monkeypatch):
+    ctx = _context("front")
+    monkeypatch.setattr(orchestrator, "_bake", _boom)
+    used: list[str] = []
+    monkeypatch.setattr(orchestrator, "_front_projection_texture", lambda c: used.append("ön izdüşüm"))
+    orchestrator._stage_texture(ctx)
+    assert used == ["ön izdüşüm"] and _codes(ctx) == ["PLACEHOLDER_HEAD", "TEXTURE_FALLBACK"]
+
+
+@pytest.mark.parametrize(
+    ("segment_fails", "degraded", "expected"),
+    [(True, [], ["SEGMENTATION_MISSING"]), (False, ["multiband"], ["TEXTURE_DEGRADED"]), (False, [], [])],
+)
+def test_maske_ve_doku_ic_adim_uyarisi(monkeypatch, segment_fails, degraded, expected):
+    pytest.importorskip("xatlas")
+    monkeypatch.setenv("BURUN_TEXTURE_SIZE", "2048")  # yüksek çözünürlüklü kaynak aranmasın
+    get_settings.cache_clear()
+
+    def segment(image, use_yolo=True):
+        if segment_fails:
+            raise RuntimeError("maske (sahte)")
+        return SimpleNamespace(person=None)
+
+    monkeypatch.setattr("app.pipeline.segmentation.segment", segment)
+    baked = SimpleNamespace(jpeg=b"j", degraded=degraded)
+    monkeypatch.setattr(orchestrator, "bake_texture", lambda *a, **k: baked)
+    ctx = _context("front")
+    orchestrator._placeholder_geometry(ctx)
+    ctx.warnings.clear()
+    orchestrator._bake(ctx)
+    assert _codes(ctx) == expected
+
+
+def test_orkestratorun_uyarilari_sozlesmede_var():
+    """Orkestratörün ürettiği her uyarı kodu errors.py'de: FACE_NOT_FOUND ve yalnız-iş kodlarının hepsi."""
+    import inspect
+    import re
+
+    from app.core.errors import JOB_ONLY_CODES, MESSAGES
+
+    source = inspect.getsource(orchestrator)
+    used = set(re.findall(r'_warn\(ctx, "([A-Z_]+)"\)', source))
+    used |= set(re.findall(r'"([A-Z_]+)" if slot in OPTIONAL_SLOTS else "([A-Z_]+)"', source)[0])
+    assert used - {"FACE_NOT_FOUND"} == set(JOB_ONLY_CODES)
+    assert JOB_ONLY_CODES <= MESSAGES.keys()
+    assert all(MESSAGES[code][0] == "warning" for code in JOB_ONLY_CODES)
+
+
 # ------------------------------------------------------------------ hata kodu
 
 

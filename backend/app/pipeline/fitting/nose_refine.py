@@ -74,6 +74,9 @@ class NoseRefineResult:
     accepted: bool = True  # False: ince ayar emniyet denetiminden geçemedi, oturtma vertex'leri döndü
     # FitResult.estimated_views: kamerası varsayım olan görünümler (silüete hizalansa da doku için güvenilmez)
     estimated_views: list[str] = field(default_factory=list)
+    # Silüeti hedef olarak kullanılan ±90° profiller. Yüklenip burada olmayan profil hizalanamadı ya da
+    # silüeti çıkmadı: orkestratör PROFILE_MISALIGNED uyarısı verir.
+    profiles_used: list[str] = field(default_factory=list)
 
 
 def _nasolabial_deg(vertices: np.ndarray, lms_idx: dict[str, int]) -> float:
@@ -484,6 +487,8 @@ def refine_nose(
         except Exception:
             log.exception("profil silüeti çıkarılamadı: %s", p_slot)
 
+    profiles_used = [slot for slot, *_ in profile_targets]
+
     # 2. Ön görünüm YOLO-seg burun kanadı genişliği hedefi (varsa)
     front_alar_span_px: tuple[float, float] | None = None
     if "front" in images and "front" in cam_by_view:
@@ -517,6 +522,7 @@ def refine_nose(
             cameras=updated_photo_cams,
             all_cameras={k: cam_by_view.get(k, c) for k, c in fit.all_cameras.items()},
             estimated_views=list(fit.estimated_views),
+            profiles_used=profiles_used,
         )
 
     v_base_t = torch.tensor(v_base_np, dtype=torch.float32, device=device)
@@ -705,6 +711,7 @@ def refine_nose(
             all_cameras={k: dict(c) for k, c in fit.all_cameras.items()},
             estimated_views=list(fit.estimated_views),
             accepted=False,
+            profiles_used=profiles_used,
         )
 
     updated_photo_cams = [cam_by_view[c["view"]] for c in fit.cameras]
@@ -721,4 +728,5 @@ def refine_nose(
         contour_error_after_mm=err_after,
         all_cameras={k: cam_by_view.get(k, c) for k, c in fit.all_cameras.items()},
         estimated_views=list(fit.estimated_views),
+        profiles_used=profiles_used,
     )

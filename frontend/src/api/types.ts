@@ -20,12 +20,37 @@ export type IssueCode =
   | 'NOT_NEUTRAL'
   | 'GLASSES'
   | 'NOSE_OCCLUDED'
-  | 'FOREHEAD_COVERED';
+  | 'FOREHEAD_COVERED'
+  | JobOnlyIssueCode;
+
+/** Yalnız işin `warnings` listesinde dönen kodlar: akış bir yedek yola düştü (errors.py JOB_ONLY_CODES). */
+export type JobOnlyIssueCode =
+  | 'PLACEHOLDER_HEAD'
+  | 'AVERAGE_FACE'
+  | 'PROFILE_DROPPED'
+  | 'OBLIQUE_DROPPED'
+  | 'PROFILE_MISALIGNED'
+  | 'NOSE_REFINE_REJECTED'
+  | 'SEGMENTATION_MISSING'
+  | 'TEXTURE_FALLBACK'
+  | 'TEXTURE_DEGRADED'
+  | 'VIDEO_NOT_USED';
+
+/** Akışın yedeğe düşmemesi için gereken bileşenler (backend/app/core/components.py COMPONENT_KEYS). */
+export type ComponentKey = 'pipeline' | 'flame' | 'mediapipe' | 'ultralytics' | 'yolo_pose' | 'yolo_seg';
+
+export interface ComponentStatus {
+  ok: boolean;
+  /** Kullanılan dosya; eksikse neden ve çözüm (Türkçe, teknik). Arayüz tr.ts metnini gösterir. */
+  detail: string;
+}
 
 export interface HealthResponse {
   status: 'ok';
   device: string; // cuda | mps | cpu
   version: string;
+  /** ok=false olan bileşen varsa model kişiye daha az benzer; ayrıntı: make doctor. */
+  components: Partial<Record<ComponentKey, ComponentStatus>>;
 }
 
 export interface Issue {
