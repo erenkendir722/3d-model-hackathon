@@ -6,7 +6,7 @@ Marmara Bölgesi Yapay Zekâ Hackathonu × Pro Sicht, 5–6 Aralık 2026. Takım
 
 ## 1. Özet
 
-Telefonla çekilmiş üç fotoğraftan (ön, sağ ~45°, sol ~45°) kişiye özgü, dokulu bir 3D kafa modeli üreten ve burnun 12 araçla mm ya da derece cinsinden düzenlenmesini sağlayan bir web uygulaması geliştirdik. ±90° profil fotoğrafları ve kısa bir video isteğe bağlıdır; verildiklerinde burun şekline ve dokuya katkı verirler. Yöntem, MediaPipe yüz noktalarını FLAME 2023 parametrik kafa modeline tüm görünümlerde birlikte oturtmaya dayanır. Metrik ölçek iris çapından gelir. Burun bölgesi profil silüeti ve yoğun burun noktalarıyla vertex düzeyinde inceltilir. Doku, fotoğrafların görünürlük ve açıya göre ağırlıklandırılmış izdüşümüyle UV atlasına pişirilir. Öncesi ve sonrası 6 standart görünümde yan yana, perde, ölçüm çizgileri, mm fark haritası ve fotoğraf–model bindirmesiyle karşılaştırılır. Sonuç GLB/OBJ, değişiklik JSON'u ve tek sayfalık pafta olarak dışa aktarılır. Tüm işlem yerel makinede yapılır; ücretli ya da kapalı bir 3D üretim API'si kullanılmaz. Demo makinesinde (_X_) Kişi 1 için yüklemeden düzenlenebilir modele geçen süre _X_ sn'dir.
+Telefonla çekilmiş üç fotoğraftan (ön, sağ ~45°, sol ~45°) kişiye özgü, dokulu bir 3D kafa modeli üreten ve burnun 12 araçla mm ya da derece cinsinden düzenlenmesini sağlayan bir web uygulaması geliştirdik. ±90° profil fotoğrafları ve kısa bir video isteğe bağlıdır; verildiklerinde burun şekline ve dokuya katkı verirler. Yöntem, MediaPipe yüz noktalarını FLAME 2023 parametrik kafa modeline tüm görünümlerde birlikte oturtmaya dayanır. Metrik ölçek iris çapından gelir. Burun bölgesi profil silüeti ve yoğun burun noktalarıyla vertex düzeyinde inceltilir. Doku, fotoğrafların görünürlük ve açıya göre ağırlıklandırılmış izdüşümüyle UV atlasına pişirilir. Öncesi ve sonrası 6 standart görünümde yan yana, perde, ölçüm çizgileri, mm fark haritası ve fotoğraf–model bindirmesiyle karşılaştırılır. Sonuç GLB/OBJ, değişiklik JSON'u ve tek sayfalık pafta olarak dışa aktarılır. Tüm işlem yerel makinede yapılır; ücretli ya da kapalı bir 3D üretim API'si kullanılmaz. Demo makinesinde (Windows dizüstü, yalnız CPU) Kişi 1 için yüklemeden düzenlenebilir modele geçen süre 13,8 sn'dir; üç kişide dokuz ölçüm turunun en kötüsü 22,8 sn'dir.
 
 ## 2. Problem ve hedefler
 
@@ -180,28 +180,33 @@ Yarışma kuralı gereği Kişi 1'in modeli çıkmazsa takım puan alamaz. Bu y�
 
 ### 5.1 Test kişileri
 
-| Kişi | Girdi | Süre (sn) | Gözlem |
+Ölçüm: Prova R1 (6 Aralık), geliştirme setinden 3 kişi, kişi başına 3 tur, demo makinesinde. Hiçbir tur başarısız olmadı.
+
+| Kişi | Girdi | Süre (sn): medyan (en kötü) | Gözlem |
 |---|---|---|---|
-| Kişi 1 | _X_ | _X_ | _X_ |
-| Kişi 2 | _X_ | _X_ | _X_ |
-| Kişi 3 | _X_ | _X_ | _X_ |
+| Kişi 1 | 3 foto + 2 profil + video (8,3 sn) | 19,2 (19,8) | topoloji FLAME2023 · video karesi 3 · uyarılar: yok |
+| Kişi 2 | 3 foto + 2 profil + video (7,7 sn) | 16,6 (20,9) | topoloji FLAME2023 · video karesi 6 · uyarılar: yok |
+| Kişi 3 | 3 foto + 2 profil + video (7,3 sn) | 17,3 (22,8) | topoloji FLAME2023 · video karesi 5 · uyarılar: yok |
 
 Ekran görüntüleri: _X_ (yalnız izinli görseller).
 
 ### 5.2 Aşama süreleri ve donanım
 
-| Aşama | Süre (sn) |
+| Aşama | Süre (sn): medyan (en kötü) |
 |---|---|
-| io | _X_ |
-| landmarks | _X_ |
-| fitting | _X_ |
-| nose_refine | _X_ |
-| texture | _X_ |
-| export | _X_ |
-| **Toplam** | **_X_** |
+| io | 0,72 (0,88) |
+| landmarks | 0,25 (0,28) |
+| fitting | 5,42 (5,81) |
+| nose_refine | 1,94 (2,55) |
+| texture | 8,87 (13,36) |
+| export | 0,59 (0,68) |
+| **Toplam** | **17,9 (22,8)** |
 
-- **Donanım:** _X_ (işlemci / GPU / RAM).
-- **Ön hazırlık (süreye dahil değil):** sunucu açılışında ısınma _X_ sn.
+Tablo §5.1'deki 9 turun birleşimidir. Medyanlar aşama başına ayrı alındığından toplam, satırların toplamına tam eşit değildir. En uzun aşama doku pişirmedir. Ölçümde doku 2048 px'ti; renk eşitleme ve çok bantlı harmanlama kapalıydı.
+
+- **Uçtan uca (sunucu üzerinden, Kişi 1, 1 tur):** yükleme 0,03 + işlem 13,48 + indirme 0,07 = 13,8 sn.
+- **Donanım:** Windows dizüstü, _X_ işlemci (28 mantıksal çekirdek), 13,7 GB RAM. GPU gerekmez: oturtma ve burun ince ayarı binlerce küçük işlemden oluştuğu için CPU'da GPU'dan hızlı koşar.
+- **Ön hazırlık (süreye dahil değil):** sunucu açılışında ısınma en çok 7,1 sn.
 
 ### 5.3 Doğruluk
 

@@ -8,16 +8,20 @@
 
 - [ ] **Kurulum:**
   - [ ] Repo klonlandı.
-  - [ ] `make setup`, `make setup-pipeline` ve `make models` çalıştırıldı. `make setup-pipeline` şarttır; temel kurulum yalnız yedek yolu çalıştırır.
+  - [ ] `make setup`, `make setup-pipeline`, `make setup-ml` ve `make models` çalıştırıldı. `make setup-pipeline` şarttır; temel kurulum yalnız yedek yolu çalıştırır. `make setup-ml` de demo ve yedek makinede şarttır: YOLO-pose ultralytics ister.
   - [ ] Windows'ta `make` yoksa aynı komutlar Git Bash'te elle çalıştırılır (Makefile'daki satırlar).
 - [ ] **Model dosyaları:**
   - [ ] FLAME 2023 Open dosyaları `assets/flame/` altında. Dosya resmi siteden indirilmiş olmalı; Hugging Face aynalarındaki `generic_model.pkl` kullanılmaz (`PLAN.md` §12).
-  - [ ] YOLO ağırlıkları `assets/weights/` altında. Bunlar isteğe bağlıdır; yoksa akış yine çalışır.
+  - [ ] **Zorunlu:** `assets/weights/best_pose.pt` yerinde (Ayhan elden paylaşır) ve `.env`'de `BURUN_ENABLE_CLASSIFIERS=false` yok. Gerçek ±90° profilde MediaPipe yüz bulamaz; profil noktalarını yalnız YOLO-pose verir. Dosya yoksa profiller oturtmaya girmez, burun ince ayarı tahmini kameraya kalır (A3). Bu sessizdir: uyarı çıkmaz, akış yine çalışır. Kontrol:
+    ```bash
+    cd backend && uv run python -c "from app.pipeline.landmarks import _get_yolo_pose as g; print('YOLO-pose', 'hazır' if g() else 'YOK')"
+    ```
+  - [ ] `best_seg.pt` isteğe bağlıdır; yoksa akış yine çalışır.
 - [ ] **Sunucu:**
   - [ ] `make demo` → http://localhost:8000 açılıyor.
   - [ ] `/api/health` yanıtında `device` beklenen cihaz: NVIDIA'da `cuda`, Mac'te `mps`.
-  - [ ] Windows + NVIDIA'da `cpu` görünüyorsa CUDA'lı torch kurulmamıştır (`PLAN.md` §13).
-- [ ] **Süre ölçümü:** dev setinden en az 3 kişiyle ölçülür. Çıktı yalnız sayıdır; gruba olduğu gibi yapıştırılabilir.
+  - [ ] Windows + NVIDIA'da `cpu` görünüyorsa CUDA'lı torch kurulmamıştır (`PLAN.md` §13). Bu tek başına sorun değildir: oturtma ve ince ayar `device`'tan bağımsız CPU'da koşar (`multiview_fit.py`, `FITTING_DEVICE`); R1'in 9 turu `cpu` ile geçti. Test günü torch yeniden kurulmaz.
+- [x] **Süre ölçümü:** dev setinden en az 3 kişiyle ölçülür. Çıktı yalnız sayıdır; gruba olduğu gibi yapıştırılabilir.
   ```bash
   make timing GIRDI=data/dev/<kisi>                              # aşama süreleri
   make demo   # ayrı terminalde, sonra:
@@ -46,7 +50,7 @@
   - [ ] `git switch main && git pull --rebase origin main`; bağımlılık değiştiyse `make setup-pipeline`.
   - [ ] `make check` geçti. FLAME'li makinede `test_full_flow` da geçmeli (#54).
   - [ ] `.env`'de doku ayarları varsayılanda: `BURUN_TEXTURE_SIZE=2048`, `BURUN_TEXTURE_EQUALIZE` ve `BURUN_TEXTURE_MULTIBAND` silinmiş ya da `false`.
-- [ ] **Süre ölçümü (her dev kişisi için; yalnız sayı yazar, dosya adı ya da görüntü yazmaz):**
+- [x] **Süre ölçümü (her dev kişisi için; yalnız sayı yazar, dosya adı ya da görüntü yazmaz):**
   ```bash
   cd backend
   mkdir -p ../docs/report/olcum
@@ -60,7 +64,7 @@
 - [ ] **Doku bayrakları (A/B, Kişi 1):** aynı komut, önce `BURUN_TEXTURE_EQUALIZE=true`, sonra buna ek olarak `BURUN_TEXTURE_MULTIBAND=true` ile (`--runs 1`). `texture` aşamasının süresi not edilir. Görsele yalnız Eren bakar; varsayılanlara o karar verir.
 - [ ] **Tam protokol (arayüzle, §4'teki adımlar):** OBS kaydı 1 dk denenir (saniyeli saat görünüyor mu?). Kişi 1–3 için toplu bırak → Oluştur → 2–3 araç → dışa aktar (GLB, OBJ zip, JSON, pafta). Dosyalar açılıyor mu? Ardından deneme çıktıları ve kaydı silinir.
 - [ ] **Karar:** en kötü toplam 300 sn'yi geçerse §1'deki sıra uygulanır (1024 doku, video 12 kare, iterasyon). Hiçbir tur başarısız olmamalı; olursa hata kodu gruba yazılır.
-- [ ] **Kayıt:** sayılar rapor §1, §5.1, §5.2'ye (`_X_`) ve sunum slayt 2/6'ya işlenir; bu listede §1 "Süre ölçümü" kutusu işaretlenir.
+- [x] **Kayıt:** sayılar rapor §1, §5.1, §5.2'ye (`_X_`) ve sunum slayt 2/6'ya işlenir; bu listede §1 "Süre ölçümü" kutusu işaretlenir.
 
 ## 3. Test öncesi (12:00–12:25)
 
