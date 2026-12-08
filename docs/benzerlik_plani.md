@@ -147,7 +147,7 @@ Video + 5 foto ─┬─ Yol 2 (asıl): kare seçimi → maskeler → COLMAP poz
 ## 5. Fazlar
 
 Her fazın sonunda yapılacaklar:
-- main'e merge edilir ve etiket atılır.
+- main'e push edilir ve etiket atılır.
 - Durum bölümü ve `docs/sonuclar/` güncellenir.
 
 Bir faz, çıkış kapısındaki sayılar ve puan kartı yazılmadan bitmiş sayılmaz.
@@ -158,12 +158,15 @@ Amaç: hackathondan kalanları toparlamak, her değişikliği ölçebilen altyap
 
 - [ ] 0.1 Hackathon durumunu etiketle: `v1.0.0-hackathon` → `4f09ab6`. Portföydeki "önce" bu olacak.
 - [ ] 0.2 Bekleyenleri bitir:
-  - Çalışma ağacındaki 5 dosyayı `docs/infra-rapor-r1-sureler` dalında commit et. cp1254 düzeltmesi Windows'ta gerekir; rapor rakamları tarihçe olarak kalır.
-  - `feat/texture-kalite` worktree'sini gözden geçir, testleri çalıştır; commit, PR ve merge.
-  - PR #68'i güncel main üzerinde test edip merge et.
+  - Çalışma ağacındaki 5 dosyayı main'de commit et. cp1254 düzeltmesi Windows'ta gerekir; rapor rakamları tarihçe olarak kalır.
+  - `feat/texture-kalite` worktree'sini gözden geçir ve testleri çalıştır. Worktree'de commit et, main'de `git merge feat/texture-kalite` ile birleştir.
+  - PR #68'in dalını (`fix/fitting-burun-simetri`) main'de `git merge` ile birleştir, test et ve push et. GitHub PR'ı kendiliğinden birleşmiş sayar.
   - ✔ 8 Aralık: hackathonun 17 tanı betiği geçici klasörden `scripts/arsiv/`'e alındı. Sabit yolları ve içerikleri `scripts/arsiv/README.md`'de.
   - Ardından eski geçici klasördeki (`/private/tmp/claude-501/s/505830042782/scratchpad/`) `fit_cache.pkl`'yi ve log'ları sil; yüz verisinden türetilmişlerdir.
-- [ ] 0.3 CLAUDE.md'yi tek kişilik portföy projesine uyarla. Sahiplik tablosu, dondurma saatleri ve dört kişilik merge kuralları kalkar. §3 (kişisel veri) aynen kalır.
+- [x] 0.3 CLAUDE.md tek kişilik portföy projesine uyarlandı (8 Aralık).
+  - İş doğrudan main'de yapılır; dal ve PR yok.
+  - Sahiplik tablosu, dondurma saatleri ve dört kişilik merge kuralları kalktı. §3 (kişisel veri) aynen kaldı.
+  - Oturum kancası (`scripts/git_guard.sh`) da buna göre uyarıyor.
 - [ ] 0.4 Yedek yolları görünür yap:
   - `/api/health` şunları listelesin: FLAME, YOLO-pose, YOLO-seg, ultralytics, cihaz (cuda/mps/cpu).
   - Her yedek yol işe `_warn` ile uyarı eklesin. Bugün `_warn` yalnız `FACE_NOT_FOUND` için çağrılıyor. Eklenecek durumlar:
@@ -213,7 +216,7 @@ Amaç: Yol 2'ye de taşınacak iyileştirmeleri yapmak ve Yol 2 başarısız olu
 **Çıkış kapısı:**
 - Set B'de renk farkı, keskinlik, profil kontur hatası ve simetri Faz 0'a göre iyileşmiş.
 - Puan kartında A2 ≥ 3 ve A5 ≥ 3.
-- Merge ve `v1.1` etiketi.
+- main'e push ve `v1.1` etiketi.
 
 ### Faz 2: Videodan tarama ve FLAME kaydı [3090, 7–12 gün]
 
@@ -257,7 +260,7 @@ Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
 - Set B'de burun profil kontur hatası ≤ 1 mm ya da Faz 1'dekinin yarısı.
 - Yüz noktası hatası ve renk farkı Faz 1'den iyi.
 - Puan kartında A3 ≥ 3 ve A4 ≥ 3.
-- Merge ve `v1.2` etiketi. Kapı geçilemezse §6'daki B planı uygulanır.
+- main'e push ve `v1.2` etiketi. Kapı geçilemezse §6'daki B planı uygulanır.
 
 ### Faz 3: Fotometrik ince ayar ve ayrıntı [3090, 4–7 gün]
 
@@ -271,7 +274,7 @@ Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
 **Çıkış kapısı:**
 - Set B'de renk farkı ve keskinlik Faz 2'den iyi.
 - Puan kartında A1 ≥ 3,5 ve A2 ≥ 3,5.
-- Merge ve `v1.3` etiketi.
+- main'e push ve `v1.3` etiketi.
 
 ### Faz 4: Uygulamaya bağlama [Mac ya da 3090, 4–6 gün]
 
@@ -288,7 +291,7 @@ Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
 - Yol 2 modeli arayüzde açılıyor.
 - 12 araç, ölçümler, karşılaştırma, bindirme ve dışa aktarma çalışıyor.
 - `make check` yeşil.
-- Merge ve `v2.0` etiketi.
+- main'e push ve `v2.0` etiketi.
 
 ### Faz 5: Portföy paketi [Mac, 2–3 gün]
 
@@ -355,7 +358,7 @@ Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
 **Makine:** üniversite laboratuvarındaki Linux bilgisayar, RTX 3090 (24 GB).
 
 **Mac'te, geçmeden önce:**
-- [ ] Bütün iş main'e merge edildi ve push edildi; bu dosyanın Durum bölümü güncel.
+- [ ] Bütün iş main'de commit edildi ve push edildi; bu dosyanın Durum bölümü güncel.
 - [ ] Şifreli bir USB'ye git'te olmayan dosyalar kopyalandı:
   - `assets/flame/`: FLAME modeli `flame2023_Open.pkl`.
   - `assets/precomputed/`: MediaPipe→FLAME gömmesi `mp_to_flame_embedding.npz`.
@@ -385,8 +388,8 @@ Bu makine RTX 3090'lı laboratuvar bilgisayarı. Faz 2'nin ilk açık maddesinde
 ## 10. Çalışma kuralları (hackathon dersleri)
 
 1. Bir faz, kapısındaki sayılar ve puan kartı yazılmadan bitmiş sayılmaz.
-2. Her PR açıklamasına Set B'deki fark yazılır: önce → sonra.
+2. Benzerliği etkileyen her commit'in mesajına Set B'deki fark yazılır: önce → sonra.
 3. Eren her çalışma gününde en az bir modele, Set B fotoğraflarının yanında kendi gözüyle bakar.
 4. Hiçbir yedek yol sessiz kalmaz.
 5. Aynı checkout'ta tek bir Claude oturumu çalışır; paralel iş için worktree kullanılır.
-6. Commit'ler küçük tutulur ve sık merge edilir; her fazın sonunda etiket atılır.
+6. Dal ve PR yok: küçük commit'ler doğrudan main'e gider; her fazın sonunda etiket atılır.

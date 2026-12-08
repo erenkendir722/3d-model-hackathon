@@ -68,9 +68,9 @@ if [ "$MODE" = "start" ]; then
     add "⚠️ git fetch başarısız (ağ ya da kimlik doğrulama?). Uzak değişiklikler kontrol edilemedi; işe başlamadan elle: git pull --rebase"
   fi
   [ "$dirty" -gt 0 ] && add "📝 $dirty dosyada commit edilmemiş değişiklik var (önceki işten kalmış olabilir)."
-  [ "$branch" = "main" ] && add "🌿 main dalındasın. İşe başlamadan dal aç: git switch -c feat/<alan>-<is>"
+  [ "$branch" != "main" ] && add "🌿 '$branch' dalındasın; iş doğrudan main'de yapılır (CLAUDE.md §1) → git switch main"
 
-  ctx="Takım git kuralı (CLAUDE.md §1): her görevden ÖNCE senkron (git pull --rebase / make sync), SONRA yalnız kendi dosyalarını commit + push (+PR). main'e doğrudan push yok. Aktif dal: $branch."
+  ctx="Git kuralı (CLAUDE.md §1): iş doğrudan main'de yapılır; dal ya da PR açılmaz. Görevden ÖNCE git pull --rebase origin main; SONRA, kullanıcı isteyince, yalnız bu görevin dosyaları commit edilir ve git push origin main. Aktif dal: $branch."
   if [ -n "$warnings" ]; then
     emit "Git senkron uyarısı:${NL}${warnings}" "${ctx}${NL}Oturum başı durum:${NL}${warnings}${NL}Dosya düzenlemeden önce kullanıcıya bu durumu bildir ve senkronu öner."
   else
@@ -89,7 +89,7 @@ if [ "$MODE" = "end" ]; then
   [ "$dirty" -gt 0 ] && parts="$dirty dosya commit edilmedi"
   [ "${unpushed:-0}" -gt 0 ] && parts="${parts:+$parts; }$unpushed commit push edilmedi"
   if [ -n "$parts" ]; then
-    emit "⬆️ Push hatırlatması ($branch): $parts → git add <kendi dosyaların> && git commit -m \"...\" && git push -u origin HEAD  (sonra PR)" ""
+    emit "⬆️ Push hatırlatması ($branch): $parts → git add <dosyalar> && git commit -m \"...\" && git push origin main" ""
   else
     emit "" ""
   fi

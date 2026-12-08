@@ -21,10 +21,9 @@ else
 
 ⚠️  Rebase çakışması. Şöyle çöz:
   1) git status                     → çakışan dosyaları gör
-  2) Dosyada <<<<<<< ======= >>>>>>> işaretlerini temizle (iki tarafı da koru, gerekirse sahibine sor)
+  2) Dosyada <<<<<<< ======= >>>>>>> işaretlerini temizle (iki tarafı da koru)
   3) git add <dosya> && git rebase --continue
   Vazgeçmek için: git rebase --abort
-  Dosya başkasınınsa (CLAUDE.md §2) önce sahibine yaz.
 EOF
     exit 1
   fi

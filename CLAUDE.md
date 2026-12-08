@@ -1,61 +1,40 @@
 # CLAUDE.md: Burun 3D asistan kuralları
 
-Bu repo 4 kişilik bir hackathon takımına ait: Eren (kaptan), Ayhan, Arda, Anıl. Herkes Claude Code kullanıyor. Bu kurallar her oturumda geçerlidir.
+Hackathon 6 Aralık 2026'da bitti. Proje artık Eren'in tek kişilik portföy çalışması; hedef en yüksek benzerlik. Bu kurallar her oturumda geçerlidir.
 
-- **Kod dondurma:** 6 Aralık 2026 **12:30**.
-- **Plan:** `PLAN.md`.
+- **Aktif plan:** `docs/benzerlik_plani.md`. Oturum başında Durum bölümünü oku; faz bitince güncelle.
+- **Hackathon planı (tarihçe):** `PLAN.md`.
 - **Sözleşmeler:** `docs/api.md`, `docs/conventions.md`, `docs/change_json_schema.md`.
 
-## 1. Git senkronu: HER görevde zorunlu
+## 1. Git: doğrudan main'de çalışılır
 
-Amaç: 4 kişi aynı anda çalışırken çakışma yaşamamak. `.claude/settings.json` kancaları oturum başında ve her tur sonunda ayrıca hatırlatır.
+Dal ve PR kullanılmaz (Eren, 8 Aralık). İş main'de yapılır ve main'e push edilir. `.claude/settings.json` kancaları oturum başında ve her tur sonunda ayrıca hatırlatır.
 
 **Görev başında (herhangi bir dosyaya dokunmadan önce):**
-1. `git fetch origin && git status -sb` çalıştır.
-2. Geride ya da ayrışmışsa kullanıcıyı uyar ve senkron et:
-   - main'de: `git pull --rebase origin main`
-   - kendi dalında: `make sync` (= origin/main üzerine rebase)
-   - Commit edilmemiş değişiklik varsa önce ne yapılacağını kullanıcıya sor.
-3. main'deysen işe başlamadan dal aç: `git switch -c feat/<alan>-<is>`.
-   - Alanlar: api, fitting, texture, quality, ml, ui, viewer, deform, measure, compare, export, infra.
+1. `git fetch origin && git status -sb` çalıştır. main'de değilsen kullanıcıya söyle.
+2. Gerideysen `git pull --rebase origin main` çalıştır (`make sync` aynısını yapar).
+3. Commit edilmemiş değişiklik varsa önce ne yapılacağını kullanıcıya sor.
 
 **Görev sonunda:**
-1. İlgili testleri çalıştır. PR öncesi `make check` zorunlu.
+1. İlgili testleri çalıştır. Push öncesi `make check` zorunlu.
 2. Yalnız bu görevde değişen dosyaları ekle: `git add <dosyalar>`. **Asla** `git add -A` ya da `git add .` kullanma.
 3. Commit mesajı Conventional Commits biçiminde, açıklaması Türkçe olsun. Örnek: `feat(deform): burun ucu çıkıklığı aracı`.
+   - Benzerliği etkileyen bir değişiklikte Set B'deki fark (önce → sonra) commit mesajına yazılır.
    - Commit mesajlarına ve PR açıklamalarına **Claude imzası eklenmez**: `Co-Authored-By: Claude…` ya da `🤖 Generated with Claude Code` satırı olmaz. `.claude/settings.json` (attribution ayarı) ve `scripts/hooks/commit-msg` kancası bunu ayrıca garanti eder.
-4. `git push -u origin HEAD` çalıştır. Ardından PR açılmasını hatırlat (gh varsa `gh pr create`) ve gruba "PR #N hazır" yazılmasını öner.
+4. `git push origin main` çalıştır.
 5. Kullanıcı istemedikçe commit ya da push yapma. Ama her görev sonunda **mutlaka hatırlat**.
 
 **Yasaklar:**
-- main'e doğrudan push.
-- `--force`. Yalnız `--force-with-lease`, yalnız kendi dalında.
-- Başkasının dalını rebase etmek.
+- Kullanıcı açıkça istemedikçe dal ya da PR açmak.
+- main'de `--force` ya da `--force-with-lease`. Push edilmiş geçmiş yeniden yazılmaz.
 - Eren'in onayı olmadan `--no-verify`.
-- Lockfile'ı sahibinden habersiz değiştirmek.
 
-**Merge kuralları:**
-- PR'ları Eren squash ile merge eder. 05:00–07:30 arası Ayhan merge eder.
-- 10:30 özellik dondurmasından sonra yalnız hata düzeltmesi yapılır.
+## 2. Tek geliştirici
 
-## 2. Sahiplik
-
-Kullanıcıyı `git config user.name` ile tanı. Başkasının alanındaki bir dosyayı değiştirmeden önce uyar ve sahibine sorulmasını öner.
-
-| Sahip | Alan |
-|---|---|
-| **Eren** | `backend/app/{main,config}.py`, `backend/app/api/`, `backend/app/core/`, `backend/app/pipeline/{orchestrator,io,export}.py`, `backend/app/pipeline/texture/`, `notebooks/`, `scripts/` (benchmark hariç), `docs/`, `README.md`, `PLAN.md`, `THIRD_PARTY_LICENSES.md`, `backend/pyproject.toml`, `backend/uv.lock` |
-| **Ayhan** | `backend/app/pipeline/{landmarks,quality,segmentation}.py`, `backend/app/pipeline/flame/`, `backend/app/pipeline/fitting/`, `ml/`, `scripts/benchmark_pipeline.py` |
-| **Arda** | `frontend/{package.json,package-lock.json,vite.config.ts,index.html}`, `frontend/public/`, `frontend/src/{app,api,state,i18n,styles,components}/`, `frontend/src/features/{upload,editor,compare,export,pafta}/` |
-| **Anıl** | `frontend/src/three/`, `frontend/src/config/tools.ts`, `frontend/src/features/{deform,measure,heatmap,overlay}/`, `frontend/src/dev/`, `shared/flame_regions.json` |
-
-**Paylaşılan sözleşmeler.** Değiştirmeden önce gruba duyurulur.
-- `docs/api.md`, `backend/app/api/schemas.py` ve `frontend/src/api/types.ts` **aynı PR'da** birlikte güncellenir.
-- `docs/conventions.md`, `docs/change_json_schema.md`, `shared/flame_regions.json`, `frontend/src/config/tools.ts`.
-
-**Yeni bağımlılık:**
-- Python paketleri için Eren'e söylenir; `uv add` yalnız Eren'de.
-- npm paketleri için Arda'ya söylenir; `npm install <paket>` yalnız Arda'da.
+Hackathondaki sahiplik tablosu kalktı; bütün dosyalar Eren'in. Sözleşmeler yine birlikte tutulur:
+- `docs/api.md`, `backend/app/api/schemas.py` ve `frontend/src/api/types.ts` **aynı commit'te** birlikte güncellenir.
+- `docs/conventions.md`, `docs/change_json_schema.md`, `shared/flame_regions.json` ya da `frontend/src/config/tools.ts` değişince `make check` çalıştırılır.
+- Yeni bir Python ya da npm bağımlılığı eklemeden önce kullanıcıya sorulur. Lockfile (`backend/uv.lock`, `frontend/package-lock.json`) aynı commit'e girer.
 
 ## 3. Kişisel veri: KESİN kural
 
@@ -74,11 +53,11 @@ Yüz fotoğrafları kişisel veridir (Yarışma Raporu §10.4).
   - Yaw + = kamera kişinin sağında.
   - Ayrıntı: `docs/conventions.md`.
 - **Arayüz metinleri** Türkçedir ve yalnız `frontend/src/i18n/tr.ts` içinde durur. Bileşene metin gömülmez.
-- **Akış asla çökmemeli.** Kişi 1'in modeli çıkmazsa takım puan alamaz.
+- **Akış asla çökmemeli.**
   - Her aşamada try/except ve bir yedek yol olur (`docs/architecture.md`).
   - Hatalar kullanıcıya Türkçe `Issue` olarak döner (`backend/app/core/errors.py`).
-- **Süre:** hız bütçesi yok (6 Aralık 02:00 kararı), kalite önceliklidir. Tek kesin sınır yarışma kuralıdır: her kişinin modeli 10 dk içinde çıkmalı. Ağır bir model ya da iterasyon eklerken süreyi yine ölç ve PR açıklamasına yaz; bu yalnız bilgi içindir.
-- **Yasak:** ücretli ya da kapalı 3D üretim/rekonstrüksiyon API'si. Bu yarışma kuralıdır.
+- **Süre:** sınır yok, kalite önceliklidir. Ağır bir model ya da iterasyon eklerken süreyi yine ölç ve commit mesajına yaz; bu yalnız bilgi içindir.
+- **Yasak:** ücretli ya da kapalı 3D üretim/rekonstrüksiyon API'si. Hackathonda yarışma kuralıydı; portföyde de geçerli.
 - **Lisans:** yeni bir model ya da kütüphane eklenince `THIRD_PARTY_LICENSES.md` ve README'deki lisans tablosu güncellenir. Ticari kullanıma kapalıysa ✖ ile işaretlenir.
 - **Kod stili:**
   - Python 3.11, ruff (satır 110), tip ipuçları. Ağır paketler (torch, mediapipe, open3d) fonksiyon içinde içe aktarılır.
