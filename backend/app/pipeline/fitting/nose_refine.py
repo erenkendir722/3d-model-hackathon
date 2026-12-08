@@ -25,6 +25,7 @@ from app.pipeline.fitting.multiview_fit import FITTING_DEVICE, FitResult
 from app.pipeline.flame.embedding import (
     NOSE_MP_SET,
     build_nose_regions_proposal,
+    compute_mirror_map,
     find_anatomical_flame_vertices,
     is_oblique_observation,
     load_mp_flame_embedding,
@@ -533,6 +534,14 @@ def refine_nose(
     lip_f_t = torch.as_tensor(lip_w_np[lip_ids_np], dtype=torch.float32, device=device).view(-1, 1)
     raw_delta = torch.zeros((n_verts, 3), dtype=torch.float32, device=device, requires_grad=True)
     opt = torch.optim.Adam([raw_delta], lr=0.0015)
+    # Sol-sağ simetrik ofset: profil silüeti yanal (X) bilgi taşımaz; serbest ofset burun sırtını yana eğiyordu
+    # (ölçüm: rhinion 4 mm, nasion 11 mm). Ofset her adımda aynalanır: optimizasyon simetrik çözümü arar.
+    mirror_t = torch.as_tensor(compute_mirror_map(), dtype=torch.long, device=device)
+    flip_x = torch.tensor([-1.0, 1.0, 1.0], dtype=torch.float32, device=device)
+
+    def offset(raw: Any) -> Any:
+        d = MAX_OFFSET_M * torch.tanh(raw / MAX_OFFSET_M) * env_t
+        return 0.5 * (d + d[mirror_t] * flip_x)
 
     emb_obl = emb.for_view(oblique=True)
     nose_mp_idx = emb.mp_indices[nose_emb_mask]
@@ -586,7 +595,7 @@ def refine_nose(
     for _ in range(iters):
         opt.zero_grad()
         # tanh ile yumuşak ±15 mm sınırı + 2-halka sıfır kenar zarfı
-        delta = MAX_OFFSET_M * torch.tanh(raw_delta / MAX_OFFSET_M) * env_t
+        delta = offset(raw_delta)
         v_cur = v_base_t + delta
 
         loss = torch.zeros((), dtype=torch.float32, device=device)
@@ -662,7 +671,7 @@ def refine_nose(
         opt.step()
 
     with torch.no_grad():
-        delta_final = MAX_OFFSET_M * torch.tanh(raw_delta / MAX_OFFSET_M) * env_t
+        delta_final = offset(raw_delta)
         v_refined = (v_base_t + delta_final).detach().cpu().numpy().astype(np.float32)
     if UNFOLD_MAX_ITER > 0:
         v_refined, n_left, n_iter = _unfold_flipped(
