@@ -1,0 +1,392 @@
+# Benzerlik planı: Burun 3D için en yüksek benzerlik
+
+- **Sahip:** Eren (tek kişi).
+- **Amaç:** portföy, ürün değil.
+- **Başlangıç:** 8 Aralık 2026.
+- **Ortak hafıza:** bu dosya, Mac ile laboratuvardaki RTX 3090'lı makine arasındaki ortak hafızadır. Claude'un belleği makineler arasında taşınmaz. Her faz sonunda **Durum** bölümü ve `docs/sonuclar/` güncellenir.
+
+## Bir bakışta
+
+| Faz | Ne | Makine | İş günü | Çıkış |
+|---|---|---|---|---|
+| 0 | Toparlama ve ölçüm altyapısı | Mac | 2–3 | Başlangıç sayıları ve puan kartı |
+| 1 | Kalıcı kazançlar ve güvenlik ağı | Mac | 3–5 | `v1.1` |
+| 2 | Videodan tarama ve FLAME kaydı | **3090** | 7–12 | `v1.2` |
+| 3 | Fotometrik ince ayar ve ayrıntı | **3090** | 4–7 | `v1.3` |
+| 4 | Uygulamaya bağlama | Mac ya da 3090 | 4–6 | `v2.0` |
+| 5 | Portföy paketi | Mac | 2–3 | README, demo videosu |
+| | **Toplam** | | **22–36** | |
+
+**3090'a geçiş Faz 2'nin başında** (§9). Faz 0 ve Faz 1 Mac'te yapılır.
+
+## Durum
+
+- [ ] Faz 0: Toparlama ve ölçüm altyapısı
+- [ ] Faz 1: Kalıcı kazançlar ve güvenlik ağı
+- [ ] Faz 2: Videodan tarama ve FLAME kaydı
+- [ ] Faz 3: Fotometrik ince ayar ve ayrıntı
+- [ ] Faz 4: Uygulamaya bağlama
+- [ ] Faz 5: Portföy paketi
+
+**Son ölçüm:** henüz yok; Faz 0'da alınır.
+
+**Başlangıçtaki repo durumu (8 Aralık):**
+- `main` = `4f09ab6`, hackathonun dondurma durumu.
+- `../3d-model-hackathon-doku` worktree'sinde (`feat/texture-kalite`) commit edilmemiş doku düzeltmeleri var.
+- PR #68 (burun ofseti sol-sağ simetrik) açık.
+- Çalışma ağacında 5 dosyada commit edilmemiş değişiklik var: R1 süreleri, "YOLO-pose zorunlu" notu ve Windows cp1254 düzeltmesi. Bu iş `docs/infra-rapor-r1-sureler` dalında başlamıştı.
+
+## 1. Neden bu plan
+
+Hackathon sonrası incelemenin (8 Aralık) özeti:
+
+- **Benzerliği hiç ölçmedik.** Jüri benzerliği göz kararıyla puanladı: A kriteri 135 puanın 40'ı. İlerlemeyi ise birleşen özellik sayısı, süre ve `status: done` ile ölçtük.
+- **Gerçek bir yüzle üretilen modele ilk kez 6 Aralık 06:00'da bakıldı ve model kötüydü:**
+  - Ton eşlemesiz HDR video alında ve göz çevresinde bir blok bıraktı.
+  - Kıyafet maskesi yüzünden boyna tişört boyandı.
+  - Birbirine tam oturmayan 8–12 görünümün ortalaması dokuyu bulanıklaştırdı.
+  - Göz kapağı boşluğu irisin üstünde beyaz bir bant bıraktı.
+  - Burun ince ayarında simetri yoktu; nasion 11,2 mm yana kaydı.
+- **Yedek yollar sessizdi.** FLAME yoksa elipsoit kafa çıkıyor, YOLO-pose yoksa profiller sessizce düşüyordu. Kullanıcıya dönen tek uyarı `FACE_NOT_FOUND` idi.
+- **Yöntem hız bonusu için seçildi:** seyrek yüz noktaları ve FLAME. Yalnız 3 fotoğrafla burun kamburu kişiye özgü çıkmıyor (r ≤ 0,15, PR #65).
+- **Düzeltmeler main'e girmedi.** Worktree'deki doku işi ve #68 yazılmıştı ama birleştirilmedi.
+
+Bu planın üç ilkesi:
+
+1. **Önce ölç.** Değerlendirme altyapısı ilk iştir. Her değişiklik, girdiye hiç girmeyen fotoğraflarda (Set B) ölçülür.
+2. **Geometriyi ölçümden al.** Burun ve kafa şekli bir önselden değil, videodan elde edilen taramadan gelir.
+3. **Topolojiyi koru.** Düzenlenebilir kafa FLAME 2023 olarak kalır (5023 vertex). Böylece 12 araç, ölçümler, `shared/flame_regions.json`, fark haritası, karşılaştırma ve dışa aktarma değişmeden çalışır.
+
+## 2. Hedef ve başarı ölçütü
+
+**Hedef:** kişiyi tanıyan biri, modeli ve fotoğrafı aynı açıdan yan yana gördüğünde onu ilk bakışta tanır. Burun da profilden ve önden fotoğrafla örtüşür.
+
+### 2.1 İnsan puan kartı (asıl ölçüt)
+
+- **Maddeler:** jürinin maddeleri kullanılır, her biri 0–4 arası puanlanır.
+  - A1: tanınırlık
+  - A2: ten dokusu
+  - A3: profilde burun (±90°)
+  - A4: önden ve alttan burun
+  - A5: bütünlük
+- **Nasıl bakılır:** model, Set B fotoğraflarıyla (§3) aynı açılardan, bindirme aracıyla yan yana görülür.
+- **Kim puanlar:** en az iki kişi. Biri Eren dışında, kişiyi tanıyan biri olmalı; Eren'in puanı tek başına yetmez.
+- **Şablon:** `docs/sonuclar/puan_karti.md`, Faz 0'da yazılır.
+
+### 2.2 Sayısal ölçüler
+
+Bu ölçüler yalnız Set B'de alınır. Set B hiçbir zaman oturtmaya ya da dokuya girmez.
+
+| Ölçü | Temsil ettiği madde | İlk hedef (Faz 0'dan sonra güncellenir) |
+|---|---|---|
+| Burun bölgesinde profil kontur hatası (mm) | A3 | ≤ 1,0 |
+| ±90° silüet örtüşmesi (IoU) | A3, A1 | ≥ 0,97 |
+| Önden ve alttan burun genişliği ve kanat konumu hatası (mm) | A4 | ≤ 1,0 |
+| Bölge bölge renk farkı ΔE2000 (alın, yanak, burun, dudak, göz çevresi, kulak, boyun) | A2 | medyan ≤ 4 |
+| Keskinlik oranı (model / fotoğraf) | A2 | ≥ 0,9 |
+| Yüz noktası hatası, Set B görünümleri (mm) | A1 | ≤ 1,5 |
+| Burun sırtının yanal sapması, gerçek burna göre (mm) | A4, A5 | ≤ 1,0 |
+| Ters üçgen, delik, sivri çıkıntı sayısı | A5 | 0 |
+
+- **Hedefler:** başlangıç ölçümünden sonra gerçekçi hâle getirilir.
+- **Kural:** bir değişiklik Set B'de bir ölçüyü belirgin biçimde kötüleştiriyorsa, ne kadar doğru görünürse görünsün geri alınır.
+- **İsteğe bağlı referans:** buluta yüklemeden, cihaz üzerinde çalışan bir uygulamayla iPhone'un ön (TrueDepth) kamerasından yüz taraması alınabilirse burun bölgesinin mm hatası (RMS) da ölçülür.
+
+## 3. Çekim protokolü
+
+Video ve ±90° fotoğraflar artık zorunlu girdi. En yüksek benzerlik için ikisi birden çekilir.
+
+**Kişiler:**
+- Eren.
+- İsteğe bağlı 1–2 gönüllü, yazılı onayla.
+- Portföyde yalnız Eren'in yüzü görünür.
+
+**Ortam:**
+- Eşit ve yumuşak ışık: pencereye dönük ya da iki yandan aydınlatma; flaş yok.
+- Sade arka plan, gözlük yok.
+- Nötr ifade, ağız kapalı.
+- Saç her zamanki gibi; alın mümkünse açık.
+
+**Telefon:**
+- HDR video kapalı (SDR), 4K 30 fps.
+- Pozlama ve odak kilitli (AE/AF kilidi).
+- 1× lens.
+
+**Set A: girdi**
+1. **Beş fotoğraf:** ön, sağ 45°, sol 45°, sağ 90°, sol 90°.
+   - Kamera göz hizasında ve ~1 m uzakta; yüz kadrajın ~%40'ını kaplar.
+2. **Video (asıl girdi):**
+   - Kişi sandalyede **hareketsiz** oturur ve bakışını sabit bir noktaya diker.
+   - Çekimi başka biri yapar: telefonu yüze dönük tutarak sol kulaktan sağ kulağa ~180°'lik bir yayı ~20 sn'de yavaşça gezer.
+   - Aynı yay bir kez de ~20° yukarıdan gezilir. Toplam ~40–50 sn.
+   - **Yardımcı yoksa:** kişi döner sandalyede yavaşça döner, telefon sehpada sabit durur. Işık tutarlılığı daha kötüdür; yalnız yedek olarak kullanılır.
+
+**Set B: değerlendirme (hiçbir zaman girdi olmaz)**
+- Aynı beş açının ikinci fotoğrafları.
+- Bir alttan çekim (A4 için) ve bir ~30° yukarıdan çekim.
+- Set A'dan birkaç dakika sonra, aynı ortamda çekilir.
+
+**Klasör:** `data/capture/<kisi>/A/` ve `data/capture/<kisi>/B/`. `data/` git'in yok saydığı klasörlerdendir. Dosya adları: `front`, `right45`, `left45`, `right90`, `left90`, `video`, uzantı olduğu gibi kalır.
+
+## 4. Mimari
+
+```
+Video + 5 foto ─┬─ Yol 2 (asıl): kare seçimi → maskeler → COLMAP pozları → yoğun yüzey (COLMAP MVS ya da 2DGS)
+                │                 → FLAME kaydı (5023 vertex + ofset) → saç mesh'i → doku (4096) → normal haritası
+                └─ Yol 1 (yedek): MediaPipe + FLAME oturtma + burun ince ayarı → doku
+```
+
+- **Yollar:** Yol 2 video varken çalışır. Başarısız olursa Yol 1'e düşer ve **görünür bir uyarı** verir.
+- **Çıktı GLB:**
+  - `head` düğümü: FLAME topolojisi, düzenlenebilir.
+  - `hair` düğümü: taramadan gelir, düzenlenmez.
+  - Doku ve normal haritası.
+- **Makineler:** ağır kısım (yoğun yüzey) 3090'da çalışır ve dakikalar sürer. Kayıt, doku ve arayüz Mac'te de çalışır.
+- **Neden Gaussian ya da sinirsel avatar değil:** 12 araç düzenlenebilir bir mesh istiyor. Gaussian görünüm Faz 6'da deney olarak denenir.
+
+## 5. Fazlar
+
+Her fazın sonunda yapılacaklar:
+- main'e merge edilir ve etiket atılır.
+- Durum bölümü ve `docs/sonuclar/` güncellenir.
+
+Bir faz, çıkış kapısındaki sayılar ve puan kartı yazılmadan bitmiş sayılmaz.
+
+### Faz 0: Toparlama ve ölçüm altyapısı [Mac, 2–3 gün]
+
+Amaç: hackathondan kalanları toparlamak, her değişikliği ölçebilen altyapıyı kurmak ve başlangıç çizgisini çekmek.
+
+- [ ] 0.1 Hackathon durumunu etiketle: `v1.0.0-hackathon` → `4f09ab6`. Portföydeki "önce" bu olacak.
+- [ ] 0.2 Bekleyenleri bitir:
+  - Çalışma ağacındaki 5 dosyayı `docs/infra-rapor-r1-sureler` dalında commit et. cp1254 düzeltmesi Windows'ta gerekir; rapor rakamları tarihçe olarak kalır.
+  - `feat/texture-kalite` worktree'sini gözden geçir, testleri çalıştır; commit, PR ve merge.
+  - PR #68'i güncel main üzerinde test edip merge et.
+  - ✔ 8 Aralık: hackathonun 17 tanı betiği geçici klasörden `scripts/arsiv/`'e alındı. Sabit yolları ve içerikleri `scripts/arsiv/README.md`'de.
+  - Ardından eski geçici klasördeki (`/private/tmp/claude-501/s/505830042782/scratchpad/`) `fit_cache.pkl`'yi ve log'ları sil; yüz verisinden türetilmişlerdir.
+- [ ] 0.3 CLAUDE.md'yi tek kişilik portföy projesine uyarla. Sahiplik tablosu, dondurma saatleri ve dört kişilik merge kuralları kalkar. §3 (kişisel veri) aynen kalır.
+- [ ] 0.4 Yedek yolları görünür yap:
+  - `/api/health` şunları listelesin: FLAME, YOLO-pose, YOLO-seg, ultralytics, cihaz (cuda/mps/cpu).
+  - Her yedek yol işe `_warn` ile uyarı eklesin. Bugün `_warn` yalnız `FACE_NOT_FOUND` için çağrılıyor. Eklenecek durumlar:
+    - FLAME yok
+    - profil düştü
+    - hiza tutmadı
+    - ince ayar reddedildi
+    - segmentasyon yok
+    - doku yedeğe düştü
+    - video okunamadı
+  - Arayüz yer tutucu kafada ve düşen profilde görünür bir uyarı göstersin; metinler `tr.ts`'e eklenir.
+  - `make doctor` hedefi yaz: varlıkları, paketleri ve cihazı denetler; bir şey eksikse kırmızı yazar ve sıfır olmayan kodla çıkar.
+- [ ] 0.5 Değerlendirme betiği: `scripts/eval_likeness.py` ve `make eval KISI=<kisi>`.
+  - **Girdi:** iş çıktısı (`model.glb`, `metadata.json`) ve `data/capture/<kisi>/B/`.
+  - **Set B kameraları:** modelden değil, fotoğraftan bulunur. Fotoğraftaki yüz noktaları, modelin noktalarına PnP ile eşlenir. Böylece akış kendi kendini notlamaz.
+  - **Çıktı:** yalnız sayı (JSON), §2.2'deki ölçüler; görüntü yazılmaz.
+  - **Tutarlılık:** aynı girdide iki çalıştırma aynı sayıları vermeli.
+- [ ] 0.6 Çekim: Eren için Set A ve Set B (§3).
+- [ ] 0.7 Başlangıç ölçümü: 0.2'den sonraki main ile `make eval` çalıştır ve puan kartını doldur. Sonuçlar yalnız sayı olarak `docs/sonuclar/` altına yazılır.
+
+**Çıkış kapısı:**
+- `make doctor` yeşil.
+- Başlangıç sayıları ve puan kartı kayıtlı.
+- §2.2'deki hedefler bu sayılara göre güncellenmiş.
+
+### Faz 1: Kalıcı kazançlar ve güvenlik ağı [Mac, 3–5 gün]
+
+Amaç: Yol 2'ye de taşınacak iyileştirmeleri yapmak ve Yol 2 başarısız olursa gösterilebilecek bir `v1.1` çıkarmak.
+
+- [ ] 1.1 Gözler:
+  - Göz küresinin yönü MediaPipe iris noktalarından gelsin.
+  - Göz kapağı açıklığı ifade bileşenleriyle fotoğrafa uydurulsun.
+  - Kapak dışında kalan göz küresinin kapak rengini alması 0.2'de worktree ile gelir; bu iki madde onun üstüne kurulur.
+- [ ] 1.2 Doku kaynağı:
+  - Fotoğraflar 1600 px yerine tam çözünürlükten (≥3000 px) okunsun; atlas 4096 olsun.
+  - Kulak arkası ve ense, sentetik saç deseni yerine en yakın gerçek saç piksellerinden doldurulsun.
+- [ ] 1.3 Yol 1'de burun:
+  - 0.2'de worktree ile gelen dönmeli profil hizası (`profile_align.register_profile`) bugün yalnız dokuda kullanılıyor; burun ince ayarına da bağlansın.
+  - Hiza tutmazsa silüet kullanılmasın ve uyarı verilsin.
+  - Mutlak bir kontur hatası sınırı konsun.
+  - Profil kamerası oturtmada ön görünümle aynı ağırlığı almasın; çapraz kalibre gömme kullanılsın.
+- [ ] 1.4 Yol 1'de şekil:
+  - FLAME'in ilk 100 şekil bileşeni yerine hepsi, uygun bir öncülle kullanılsın.
+  - Çıktı nötr ifadede kalsın, ama kameralar nötr mesh'e göre yeniden çözülsün; bu, doku kaymasını önler.
+- [ ] 1.5 Her maddeyi ölç; Set B'de kötüleştireni geri al.
+
+**Çıkış kapısı:**
+- Set B'de renk farkı, keskinlik, profil kontur hatası ve simetri Faz 0'a göre iyileşmiş.
+- Puan kartında A2 ≥ 3 ve A5 ≥ 3.
+- Merge ve `v1.1` etiketi.
+
+### Faz 2: Videodan tarama ve FLAME kaydı [3090, 7–12 gün]
+
+**Bu fazın başında 3090'a geç (§9).**
+
+Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
+
+- [ ] 2.1 3090 kurulumu (laboratuvar bilgisayarı Linux):
+  - CUDA'lı torch, CUDA'lı COLMAP, gsplat ve ffmpeg kurulur.
+  - `make doctor` yeşil olmalı.
+- [ ] 2.2 Kare seçimi:
+  - Videodan 120–200 net kare seçilir: tam çözünürlükte ve açıya göre eşit dağılmış.
+  - `config.py`'deki 24 kare sınırı (`video_max_frames`) ve `io.py`'deki 1280 px sınırı bu yolda kullanılmaz.
+  - Video yanlışlıkla HDR çekildiyse 0.2'de gelen ton eşleme (`texture_video_tone`) uygulanır.
+- [ ] 2.3 Maskeler: kafa ve boyun dahil; kıyafet ve arka plan dışarıda. Mevcut segmentasyon kullanılır.
+- [ ] 2.4 Kamera pozları (COLMAP, sıralı eşleme):
+  - Kişi sabitse arka plan poz bulmaya yardım eder. Bu yüzden maskeler yalnız yoğun yüzeyde kullanılır.
+  - Döner sandalye çekiminde arka plan maskelenmek zorundadır.
+  - Kayıtlı kare oranı ve yeniden izdüşüm hatası raporlanır.
+  - Başarısız olursa Yol 1 kameraları başlangıç olarak verilir.
+- [ ] 2.5 Yoğun yüzey:
+  - Önce en az hareketli parçası olan yol denenir: COLMAP MVS ve Poisson.
+  - Yüzde gürültü ya da delik çoksa 2DGS (gsplat) ve TSDF ile mesh çıkarılır.
+  - İkisi Set B'de karşılaştırılır.
+- [ ] 2.6 Hizalama:
+  - Karelerdeki MediaPipe noktaları COLMAP çerçevesinde üçgenlenir.
+  - Bunlar FLAME noktalarına benzerlik dönüşümüyle (Procrustes) oturtulur.
+  - Metrik ölçek iris çapından (11,7 mm) ve Yol 1 oturtmasından alınır; ikisi karşılaştırılır.
+- [ ] 2.7 FLAME kaydı (CPU'da da çalışır):
+  - **Başlangıç:** Yol 1 oturtması.
+  - **Kayıp terimleri:** taramaya nokta–yüzey uzaklığı (yüz, kulak ve boyun; saç hariç), yüz noktaları, Laplacian düzenleme ve burunda yumuşak simetri (#68'deki `compute_mirror_map`).
+  - **Kademeli serbestlik:** önce şekil bileşenleri, sonra vertex ofsetleri.
+  - **Çıktı:** 5023 vertex. Bölgeler ve ölçüm noktaları değişmeden çalışır.
+- [ ] 2.8 Saç: taramanın saç bölgesi ayrı bir mesh olarak kesilir, sadeleştirilir ve `hair` düğümü olur. Saç bölgesi, saç maskelerinin karelere izdüşümüyle oylanarak bulunur.
+- [ ] 2.9 Doku: COLMAP kameraları, tam çözünürlüklü kareler ve fotoğraflar kullanılır. Pişirme Faz 1'deki gibidir; atlas 4096.
+- [ ] 2.10 Orkestratöre `scan` aşaması eklenir:
+  - Video varsa Yol 2 çalışır; başarısız olursa Yol 1'e düşer ve uyarı verir.
+  - Süre yalnız bilgi için ölçülür.
+
+**Çıkış kapısı:**
+- Set B'de burun profil kontur hatası ≤ 1 mm ya da Faz 1'dekinin yarısı.
+- Yüz noktası hatası ve renk farkı Faz 1'den iyi.
+- Puan kartında A3 ≥ 3 ve A4 ≥ 3.
+- Merge ve `v1.2` etiketi. Kapı geçilemezse §6'daki B planı uygulanır.
+
+### Faz 3: Fotometrik ince ayar ve ayrıntı [3090, 4–7 gün]
+
+- [ ] 3.1 Çok görünümlü fotometrik ince ayar (nvdiffrast ya da PyTorch3D):
+  - FLAME ve ofsetler, kameralar, doku ve küresel harmonik ışık birlikte iyileştirilir.
+  - Set B dışarıda tutulur.
+- [ ] 3.2 Normal haritası: tarama ile kayıtlı mesh arasındaki ince ayrıntı (kıvrım ve kırışık ölçeği) teğet uzayında pişirilir; GLB'de `normalTexture` olarak taşınır.
+- [ ] 3.3 Işık: dokudaki gölge ve parlama dengelenir ya da bilerek bırakılır; karar puan kartına göre verilir.
+- [ ] 3.4 Gözler: göz küresi dokusu en net ön kareden alınır. İsteğe bağlı olarak kornea için basit, parlak bir malzeme eklenir.
+
+**Çıkış kapısı:**
+- Set B'de renk farkı ve keskinlik Faz 2'den iyi.
+- Puan kartında A1 ≥ 3,5 ve A2 ≥ 3,5.
+- Merge ve `v1.3` etiketi.
+
+### Faz 4: Uygulamaya bağlama [Mac ya da 3090, 4–6 gün]
+
+- [ ] 4.1 Görüntüleyici:
+  - `findHeadMesh` (`frontend/src/three/headModel.ts`) en çok vertex'i olan mesh'i kafa sayıyor. Saç mesh'i eklenince yanlış mesh seçilir.
+  - Kafa adıyla (`head`) seçilsin; diğer düğümler deforme olmadan çizilsin.
+- [ ] 4.2 Malzeme: doku ve kil modunda normal haritası desteklensin.
+- [ ] 4.3 Düzenlenmiş GLB (`buildEditedGlb`) saç düğümünü ve normal haritasını korusun.
+- [ ] 4.4 Yükleme ekranı: video ya da ±90° fotoğraflar zorunlu olsun; kısa bir çekim kılavuzu eklensin (`tr.ts`).
+- [ ] 4.5 İlerleme göstergesi dakikalar süren tarama aşamalarını doğru göstersin; arayüz zaman aşımı buna göre ayarlansın.
+- [ ] 4.6 Testler: Yol 2 için uçtan uca bir test yazılsın. Girdi, sentetik bir kafanın render'ından üretilen video olur; yüz verisi kullanılmaz.
+
+**Çıkış kapısı:**
+- Yol 2 modeli arayüzde açılıyor.
+- 12 araç, ölçümler, karşılaştırma, bindirme ve dışa aktarma çalışıyor.
+- `make check` yeşil.
+- Merge ve `v2.0` etiketi.
+
+### Faz 5: Portföy paketi [Mac, 2–3 gün]
+
+- [ ] README: problem, yöntem, önce/sonra sayıları (`v1.0.0-hackathon` → `v2.0`) ve sınırlamalar.
+- [ ] Görseller yalnız Eren'in yüzüyle; gönüllülerinkiler kullanılmaz.
+- [ ] Demo videosu (ekran kaydı).
+- [ ] `THIRD_PARTY_LICENSES.md` ve README'deki lisans tablosu güncel.
+- [ ] Kişisel veri temizliği: geçici klasörler, önbellekler ve 3090'daki kopyalar.
+
+### Faz 6 (isteğe bağlı, deneysel): Gaussian görünüm
+
+- FLAME üçgenlerine bağlı 3D Gaussian'larla fotogerçekçi görünüm denenir. Burun araçları mesh'i deforme ettikçe Gaussian'lar da onunla taşınır.
+- Web'de Gaussian çizimi ve yeni bir npm paketi gerekir.
+- Yalnız Faz 5'ten sonra başlanır.
+
+## 6. B planları ve durma noktaları
+
+- **Tarama kötü çıkarsa (yüzde delik ya da gürültü):**
+  1. Önce çekimi iyileştir: ışık, daha net kareler, ek bir yay.
+  2. Sonra 2DGS'i dene.
+  3. O da yetmezse taramasız bir yola geç: MICA kimlik önseli, çok görünümlü fotometrik FLAME oturtma ve vertex ofsetleri.
+- **Kayıt yanlış eşleşirse:** yüz noktası teriminin ağırlığı artırılır, ofset serbestliği bölge bölge açılır.
+- **FLAME çözünürlüğü burunda yetmezse:** burun bölgesi alt bölümlenir, yani üçgenleri bölünerek sıklaştırılır. Bu durumda `flame_regions.json` ve ölçüm noktaları yeni indekslere taşınmalı. Büyük bir iş; yalnız ölçümler gerekli gösterirse yapılır.
+- **Zaman biterse:** her fazın sonu gösterilebilir bir sürümdür. Faz 1 ve Faz 5 bile "hackathon → düzeltme" hikâyesini sayılarla anlatır.
+
+## 7. Riskler
+
+| Risk | Belirti | Önlem |
+|---|---|---|
+| Kişi çekim sırasında kıpırdar ya da ifadesi değişir | COLMAP kayıt oranı düşük, yüzey çift | Kişi sabit kalır, çekimi başkası yapar; kötü kareler atılır |
+| Ciltte doku az, MVS gürültülü | Yanakta delik ya da pütür | İyi ışık, 4K, 2DGS |
+| Pozlama değişir | Dokuda yamalar | HDR kapalı, AE kilidi, ton eşleme |
+| Saç ve kulak taramada bozuk çıkar | Saçta kabarcık, kulakta delik | Saç ayrı mesh; kulakta FLAME önselinin ağırlığı yüksek |
+| 3090'a erişim kısıtlı | Bekleme | Ağır işler toplu yapılır; kayıt ve doku Mac'te çalışır |
+| Kapsam kayar | Faz kapısı atlanır | Kapı geçilmeden sonraki faza geçilmez; Faz 6 en sona kalır |
+
+## 8. Kişisel veri ve lisans
+
+- **CLAUDE.md §3 aynen geçerli:**
+  - Claude yüz fotoğrafı, video ya da dokulu model görüntüsü açmaz; görsele Eren bakar.
+  - Hata ayıklama sayılarla yapılır.
+- **Gönüllüler:** yazılı onayları alınır; verileri yalnız yerelde kalır.
+- **3090 paylaşımlı bir laboratuvar makinesi:**
+  - Veriler şifreli bir klasörde ya da harici diskte durur.
+  - Bulut eşitleme kapalı olmalı.
+  - Veri her oturumun sonunda makinede bırakılmaz.
+- **Commit edilen ölçüm dosyaları:** yalnız sayı içerir; dosya adı ya da görüntü olmaz.
+- **İlke:** her şey yerel ve açık kaynak kalır. Ücretli ya da kapalı bir 3D üretim API'si kullanılmaz.
+- **Lisanslar:**
+  - Yeni bileşenler `THIRD_PARTY_LICENSES.md`'ye eklenir.
+  - Beklenen lisanslar:
+    - COLMAP: BSD
+    - gsplat: Apache-2.0
+    - PyTorch3D: BSD
+    - nvdiffrast: NVIDIA, ticari olmayan
+    - MICA: MPI, ticari olmayan
+  - Her birinin güncel lisansı eklenirken kaynağından doğrulanır.
+  - Portföy ticari olmadığı için ✖ işaretli lisanslar engel değil.
+
+## 9. 3090'a geçiş
+
+**Ne zaman:** Faz 2'nin başında.
+
+**Makine:** üniversite laboratuvarındaki Linux bilgisayar, RTX 3090 (24 GB).
+
+**Mac'te, geçmeden önce:**
+- [ ] Bütün iş main'e merge edildi ve push edildi; bu dosyanın Durum bölümü güncel.
+- [ ] Şifreli bir USB'ye git'te olmayan dosyalar kopyalandı:
+  - `assets/flame/`: FLAME modeli `flame2023_Open.pkl`.
+  - `assets/precomputed/`: MediaPipe→FLAME gömmesi `mp_to_flame_embedding.npz`.
+  - `assets/weights/`: YOLO ağırlıkları `best_pose.pt` ve `best_seg.pt`.
+  - `data/capture/<kisi>/`.
+  - MediaPipe dosyalarını `make models` indirir.
+
+**3090'da:**
+- [ ] Repoyu klonla:
+  ```bash
+  git clone https://github.com/erenkendir722/3d-model-hackathon.git
+  cd 3d-model-hackathon
+  ```
+- [ ] Kurulum: `make setup setup-pipeline setup-ml models`.
+  - `uv.lock`'taki torch 2.15, Linux'ta PyPI'den CUDA 13 ile gelir (`nvidia-cuda-runtime` 13.2). NVIDIA sürücüsü ≥ 580 olmalı; sürüm `nvidia-smi` ile görülür.
+  - Sürücü eskiyse torch cu128 indeksinden kurulur (sürücü ≥ 570). `pyproject.toml`'da henüz CUDA indeksi yok. `PLAN.md` §13'teki örnek Windows içindi; Linux için `marker` değiştirilir.
+- [ ] Varlıkları ve veriyi USB'den yerine koy. `make doctor` yeşil olmalı ve cihaz `cuda` görünmeli.
+- [ ] Claude Code'u aç ve ilk mesaj olarak aşağıdakini olduğu gibi yapıştır:
+
+```
+Ben Eren. Burun 3D'yi portföy için en yüksek benzerliğe taşıyoruz; tek başıma çalışıyorum.
+docs/benzerlik_plani.md ve CLAUDE.md'yi oku. Durum bölümünde biten fazlar ve son ölçümler var.
+Bu makine RTX 3090'lı laboratuvar bilgisayarı. Faz 2'nin ilk açık maddesinden devam et.
+Önce git senkronu ve make doctor. Yüz verisine bakma; sayılarla çalış.
+```
+
+## 10. Çalışma kuralları (hackathon dersleri)
+
+1. Bir faz, kapısındaki sayılar ve puan kartı yazılmadan bitmiş sayılmaz.
+2. Her PR açıklamasına Set B'deki fark yazılır: önce → sonra.
+3. Eren her çalışma gününde en az bir modele, Set B fotoğraflarının yanında kendi gözüyle bakar.
+4. Hiçbir yedek yol sessiz kalmaz.
+5. Aynı checkout'ta tek bir Claude oturumu çalışır; paralel iş için worktree kullanılır.
+6. Commit'ler küçük tutulur ve sık merge edilir; her fazın sonunda etiket atılır.
