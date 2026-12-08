@@ -59,6 +59,14 @@ _NOSE_MIDLINE_MP = {9, 168, 6, 197, 195, 5, 4, 1, 19, 94, 2, 98, 327}
 # kendi profiline kontur 2,51 -> 2,29 mm, silüet kemeri fotoğrafla r +0,08 -> +0,49; 3 foto kont/sıra değişmedi.
 # Optimizasyona normal menteşe cezası eklemek Adam ile salındı (kont 3,74 -> 4,86), elendi.
 UNFOLD_MAX_ITER = 60
+# Ofset alanının burun zarfında düzleştirilmesi (Faz 1.3): silüet terimi her bantta tek vertex'i çektiği için
+# ofset alanında tek vertex'lik iğneler kalıyordu. 8 Aralık, Set B (0 / 3 / 5 tur):
+# - sivri çıkıntı 28 / 8 / 6;
+# - profil burun konturu 1,58 / 1,69 / 1,85 mm;
+# - kanat konumu 0,85 / 0,65 / 0,65 mm.
+# Optimizasyon içinde daha güçlü Laplace (125 → 400) her ölçüde daha kötüydü.
+OFFSET_SMOOTH_ITERS = 3
+OFFSET_SMOOTH_LAMBDA = 0.5
 
 
 @dataclass
@@ -215,6 +223,35 @@ def _project_np(pts: np.ndarray, cam_dict: dict[str, Any]) -> tuple[np.ndarray, 
     z = np.maximum(cam_pts[:, 2], 1e-6)
     uvw = cam_pts @ k_mat.T
     return (uvw[:, :2] / z[:, None]).astype(np.float64), z
+
+
+def _smooth_offsets(
+    delta: np.ndarray,
+    faces: np.ndarray,
+    envelope: np.ndarray,
+    mirror: list[int],
+    iters: int = OFFSET_SMOOTH_ITERS,
+    lam: float = OFFSET_SMOOTH_LAMBDA,
+) -> np.ndarray:
+    """Ofset alanını zarf içinde komşu ortalamasına doğru düzleştirir (λ·zarf ağırlığı); simetri korunur."""
+    if iters <= 0:
+        return delta
+    from scipy.sparse import coo_matrix
+
+    n_v = len(delta)
+    e = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    e = np.concatenate([e, e[:, ::-1]])
+    adj = coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n_v, n_v)).tocsr()
+    adj.data[:] = 1.0
+    deg = np.maximum(np.asarray(adj.sum(axis=1)).ravel(), 1.0)
+    weight = (lam * np.clip(envelope, 0.0, 1.0))[:, None]
+    mirror_idx = np.asarray(mirror)
+    flip_x = np.array([-1.0, 1.0, 1.0])
+    out = delta.astype(np.float64).copy()
+    for _ in range(iters):
+        out = out + weight * (adj @ out / deg[:, None] - out)
+        out = 0.5 * (out + out[mirror_idx] * flip_x)
+    return out
 
 
 def _unfold_flipped(
@@ -595,8 +632,9 @@ def refine_nose(
         opt.step()
 
     with torch.no_grad():
-        delta_final = offset(raw_delta)
-        v_refined = (v_base_t + delta_final).detach().cpu().numpy().astype(np.float32)
+        delta_final = offset(raw_delta).detach().cpu().numpy().astype(np.float64)
+    delta_final = _smooth_offsets(delta_final, faces, envelope_np, compute_mirror_map())
+    v_refined = (v_base_np + delta_final).astype(np.float32)
     if UNFOLD_MAX_ITER > 0:
         v_refined, n_left, n_iter = _unfold_flipped(
             v_base_np, v_refined, faces, envelope_np, max_iter=UNFOLD_MAX_ITER

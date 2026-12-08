@@ -28,12 +28,12 @@
 - [ ] Faz 4: Uygulamaya bağlama
 - [ ] Faz 5: Portföy paketi
 
-**Son ölçüm (8 Aralık, `v1.0.0-hackathon-13-gab3b186`, başlangıç):**
-- Sayılar: profil burun konturu 4,42 mm, ±90° IoU 0,854, ΔE2000 4,62, keskinlik 0,80, yüz noktası hatası 1,81 mm, 28 sivri çıkıntı.
-- Puan kartı 9,0 / 20: A1 3,0 · A2 2,5 · A3 1,0 · A4 0,5 · A5 2,0.
-- Ayrıntı: `docs/sonuclar/`.
+**Son ölçüm (8 Aralık, Faz 1.3 sonrası):**
+- Sayılar: profil burun konturu 1,69 mm, ±90° IoU 0,882, ΔE2000 4,25, keskinlik 0,80, yüz noktası hatası 1,45 mm, kanat konumu 0,65 mm, burun genişliği 0,52 mm, sırt sapması 0,30 mm, 8 sivri çıkıntı.
+- Puan kartı (Faz 0 başlangıcı) 9,0 / 20: A1 3,0 · A2 2,5 · A3 1,0 · A4 0,5 · A5 2,0. Yeniden puanlama Faz 1 sonunda.
+- Başlangıç kaydı: `docs/sonuclar/`.
 
-**Sırada:** Faz 1 (Mac). En zayıf yer burun: profil (A3) ve önden/alttan burun delikleri (A4).
+**Sırada:** Faz 1.2 (doku). Çıkış kapısında renk farkı tutmuyor (4,25; hedef ≤ 4). Açık: önden burun genişliği 0,28 → 0,52 mm (1.6 ile).
 
 **Başlangıçtaki repo durumu (8 Aralık):**
 - `main` = `4f09ab6`, hackathonun dondurma durumu.
@@ -247,7 +247,7 @@ Amaç: Yol 2'ye de taşınacak iyileştirmeleri yapmak ve Yol 2 başarısız olu
 - [ ] 1.2 Doku kaynağı:
   - Fotoğraflar 1600 px yerine tam çözünürlükten (≥3000 px) okunsun; atlas 4096 olsun.
   - Kulak arkası ve ense, sentetik saç deseni yerine en yakın gerçek saç piksellerinden doldurulsun.
-- [ ] 1.3 Yol 1'de burun:
+- [x] 1.3 Yol 1'de burun (8 Aralık; profil burun konturu 4,42 → 1,69 mm):
   - 0.2'de worktree ile gelen dönmeli profil hizası (`profile_align.register_profile`) bugün yalnız dokuda kullanılıyor; burun ince ayarına da bağlansın.
   - Hiza tutmazsa silüet kullanılmasın ve uyarı verilsin.
   - Mutlak bir kontur hatası sınırı konsun.
@@ -258,7 +258,16 @@ Amaç: Yol 2'ye de taşınacak iyileştirmeleri yapmak ve Yol 2 başarısız olu
     - Silüet hizalı kamerayla, YOLO burun noktaları oturtmanın kendi kamerasıyla kullanılıyor; iki kamera ~5 mm uyuşmuyor. Üç varyant denendi (tek kamera, YOLO'suz, her ipucu kendi kamerası); en dengelisi sonuncusu.
     - Set B (önce → sonra): profil burun konturu 4,42 → 1,58 mm (bantta en büyük 8,77 → 4,76), IoU 0,854 → 0,886, ΔE 4,62 → 4,47, yüz noktası 1,81 → 1,53 mm, kusur 28 → 28.
     - Bedel: burun genişliği 0,28 → 0,51 mm, kanat konumu 0,67 → 0,85 mm, sırt sapması 0,23 → 0,27 mm.
-    - Kalan: oturtmadaki YOLO PnP'si ve profil görünüm ağırlığı, mutlak kontur sınırı, önden genişlik ve kanatları geri kazanmak.
+  - ✔ 8 Aralık, 2. adım (ince ayar ofsetinin düzleştirilmesi):
+    - Optimizasyondan sonra ofset alanı burun zarfında 3 tur düzleştiriliyor (simetri korunur). Silüet terimi her bantta tek vertex çektiği için ofsette tek vertex'lik iğneler kalıyordu.
+    - Set B (önce → sonra): sivri çıkıntı 28 → 8, kanat konumu 0,85 → 0,65 mm, ΔE 4,47 → 4,25, yüz noktası 1,53 → 1,45 mm. Bedel: profil burun konturu 1,58 → 1,69 mm.
+  - Denenip alınmayanlar (8 Aralık, Set B):
+    - Oturtmada YOLO profil kamerasını burun noktalarından ayırmak (burunsuz PnP, kameraya burundan gradyan yok): kötü. Burun genişliği 0,51 → 0,98 mm, sırt sapması 0,27 → 0,82 mm oldu; YOLO burun noktaları şekli tek başına sürecek kadar güvenilir değil.
+    - YOLO profil görünüm ağırlığını 0,5'e indirmek: nötr, renk 4,47 → 4,65.
+    - İnce ayarda daha güçlü Laplace (125 → 400): her ölçüde kötü.
+    - Çapraz kalibre gömme: YOLO noktalarının hangi gömmeye uyduğuna dair kanıt yok, denenmedi.
+  - Mutlak kontur sınırı konmadı. Yeni hizanın artık sınırı (≤ 8 px) ve göreli kötüleşme denetimi (> 0,5 mm) bozuk silüeti zaten eliyor; mutlak bir sınır büyük burunlu birinde tam gereken silüeti atardı.
+  - Açık kalan: önden burun genişliği (başlangıç 0,28 → 0,52 mm). A4 işi 1.6 ile birlikte ele alınacak.
 - [ ] 1.4 Yol 1'de şekil:
   - FLAME'in ilk 100 şekil bileşeni yerine hepsi, uygun bir öncülle kullanılsın.
   - Çıktı nötr ifadede kalsın, ama kameralar nötr mesh'e göre yeniden çözülsün; bu, doku kaymasını önler.

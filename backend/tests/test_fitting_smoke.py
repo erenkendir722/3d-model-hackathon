@@ -352,6 +352,38 @@ def test_profil_kamerasi_burunsuz_kontura_donmeli_hizalanir(monkeypatch: pytest.
     assert nr._register_profile_camera(verts, faces, cam, mask, {"nasion": np.zeros(3)}) is None
 
 
+def test_ofset_duzlestirme_igneyi_sondurur_sekli_korur() -> None:
+    """İnce ayar ofseti zarf içinde düzleşir: sabit alan kalır, tek vertex'lik iğne söner, simetri korunur."""
+    from app.pipeline.fitting import nose_refine as nr
+
+    n = 7  # x = -3..3, y = 0..6 ızgara; ayna: (i, j) <-> (6 - i, j)
+    idx = np.arange(n * n).reshape(n, n)  # [i, j]: i = x indeksi
+    faces = []
+    for i in range(n - 1):
+        for j in range(n - 1):
+            a, b, c, d = idx[i, j], idx[i + 1, j], idx[i, j + 1], idx[i + 1, j + 1]
+            faces += [[a, b, c], [b, d, c]]
+    faces = np.array(faces)
+    mirror = [int(idx[n - 1 - i, j]) for i in range(n) for j in range(n)]
+    envelope = np.zeros(n * n)
+    envelope[idx[1:-1, 1:-1].ravel()] = 1.0  # kenar halkası sabit
+
+    constant = np.tile([0.0, 0.0, 1e-3], (n * n, 1))
+    np.testing.assert_allclose(nr._smooth_offsets(constant, faces, envelope, mirror), constant, atol=1e-12)
+
+    spike = np.zeros((n * n, 3))
+    spike[idx[3, 3], 2] = 2e-3
+    out = nr._smooth_offsets(spike, faces, envelope, mirror)
+    assert out[idx[3, 3], 2] < 0.5 * 2e-3  # iğne en az yarıya iner
+    assert np.allclose(out[envelope == 0], 0.0)  # zarf dışı değişmez
+
+    lopsided = np.zeros((n * n, 3))
+    lopsided[idx[2, 3]] = [1e-3, 0.0, 5e-4]
+    out = nr._smooth_offsets(lopsided, faces, envelope, mirror)
+    assert out[idx[2, 3], 0] == pytest.approx(-out[idx[4, 3], 0])  # X aynalı
+    assert out[idx[2, 3], 2] == pytest.approx(out[idx[4, 3], 2])
+
+
 def test_capraz_orta_hat_secimi_kanat_olugunu_haric_tutar():
     """Çapraz MP gözleminde kanat/delik noktaları çıkıntıyı ezmesin diye yalnız orta hat sırt/uç/kolumella seçilir."""
     from app.pipeline.fitting import nose_refine as nr
