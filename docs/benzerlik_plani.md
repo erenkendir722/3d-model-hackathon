@@ -253,6 +253,12 @@ Amaç: Yol 2'ye de taşınacak iyileştirmeleri yapmak ve Yol 2 başarısız olu
   - Mutlak bir kontur hatası sınırı konsun.
   - Profil kamerası oturtmada ön görünümle aynı ağırlığı almasın; çapraz kalibre gömme kullanılsın.
   - YOLO-pose profil kamerası burun noktalarıyla kurulmasın (eval'de olduğu gibi yalnız nasion, subnasale, göz ve ağız köşesi, çene ucu). 8 Aralık ilk ölçümü: akışın ince ayar hizası iki profilde de tutmadı (artık 26 ve 32 px), ince ayar hizasız YOLO kamerasıyla sürdü; eval'de burunsuz kontura uymak için 6–13° dönme ve ~%8 ölçek gerekti.
+  - ✔ 8 Aralık, 1. adım (ince ayarın profil kamerası):
+    - YOLO-pose ya da tahmini profil kamerası `register_profile` ile burunsuz ön kontura hizalanıyor (dönme + ölçek + öteleme). Hiza tutmazsa silüet kullanılmıyor ve `PROFILE_MISALIGNED` uyarısı çıkıyor. Eski benzerlik hizası (yalnız ölçek + öteleme) ve YOLO bekçisi kaldırıldı.
+    - Silüet hizalı kamerayla, YOLO burun noktaları oturtmanın kendi kamerasıyla kullanılıyor; iki kamera ~5 mm uyuşmuyor. Üç varyant denendi (tek kamera, YOLO'suz, her ipucu kendi kamerası); en dengelisi sonuncusu.
+    - Set B (önce → sonra): profil burun konturu 4,42 → 1,58 mm (bantta en büyük 8,77 → 4,76), IoU 0,854 → 0,886, ΔE 4,62 → 4,47, yüz noktası 1,81 → 1,53 mm, kusur 28 → 28.
+    - Bedel: burun genişliği 0,28 → 0,51 mm, kanat konumu 0,67 → 0,85 mm, sırt sapması 0,23 → 0,27 mm.
+    - Kalan: oturtmadaki YOLO PnP'si ve profil görünüm ağırlığı, mutlak kontur sınırı, önden genişlik ve kanatları geri kazanmak.
 - [ ] 1.4 Yol 1'de şekil:
   - FLAME'in ilk 100 şekil bileşeni yerine hepsi, uygun bir öncülle kullanılsın.
   - Çıktı nötr ifadede kalsın, ama kameralar nötr mesh'e göre yeniden çözülsün; bu, doku kaymasını önler.

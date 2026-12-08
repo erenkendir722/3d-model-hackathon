@@ -41,7 +41,6 @@ SILHOUETTE_BAND_MM = 1.5  # silüet eşleştirmesinde satır bandı: her bantta 
 NASOLABIAL_RANGE_DEG = (75.0, 155.0)
 # YOLO-pose profil kamerasının silüet hizası, YOLO noktalarının izdüşüm hatasını bundan fazla büyütürse atılır
 # (px; en az, ya da önceki hatanın %25'i). kisi1'de hiza tuttu ama hata 11,7 -> 49 px oldu, NL 165° ile red geldi.
-YOLO_ALIGN_MAX_WORSENING_PX = 3.0
 # Üst dudak (filtrum → labrale superius) subnasale'nin yer değiştirmesini izler. Dudakta gözlem yok; zarf dışında
 # kalınca subnasale 2-3 mm öne gelirken ls yerinde duruyor, aradaki basamak nazolabial açıyı 8-22° açıyordu.
 # Ağırlık ls'nin UPPER_LIP_FADE_M altında (stomion) ve yanlarda ağız köşesine varmadan 0'a söner.
@@ -122,93 +121,28 @@ def _outermost_pairs(
     return np.asarray(idx, dtype=np.int64), np.asarray(tgt, dtype=np.float64)
 
 
-def _silhouette_landmark_rows(
-    contour_x: dict[int, float], is_right: bool, y_tip_pred: float, nose_len_px: float
-) -> dict[str, tuple[float, float]] | None:
-    """Profil silüetinden glabella, nasion, pronasale, subnasale ve labrale superius (x, y) noktalarını bulur.
-
-    Arama mesh'in tahmini burun ucu satırı çevresinde yapılır; dikey hizasızlık ±%80 burun boyuna kadar tolere edilir.
-    """
-    length = max(nose_len_px, 10.0)
-    y_lo, y_hi = int(y_tip_pred - 2.4 * length), int(y_tip_pred + 1.6 * length)
-    ys = np.arange(y_lo, y_hi + 1)
-    xs = np.array([contour_x.get(int(y), np.nan) for y in ys], dtype=np.float64)
-    ok = ~np.isnan(xs)
-    if ok.mean() < 0.7:
-        return None
-    xs = np.interp(ys, ys[ok], xs[ok])
-    sign = 1.0 if is_right else -1.0
-    k = max(3, int(0.06 * length) * 2 + 1)
-    fwd = np.convolve(np.pad(sign * xs, k // 2, mode="edge"), np.ones(k) / k, mode="valid")
-
-    def arg(lo: float, hi: float, fn: Any) -> int | None:
-        a, b = max(0, int(lo)), min(len(fwd), int(hi))
-        return a + int(fn(fwd[a:b])) if b - a >= 3 else None
-
-    off = y_lo  # dizi indeksi + off = piksel satırı
-    i_tip = arg(y_tip_pred - 0.8 * length - off, y_tip_pred + 0.8 * length - off, np.argmax)
-    if i_tip is None:
-        return None
-    i_nas = arg(i_tip - 1.5 * length, i_tip - 0.4 * length, np.argmin)
-    i_sub = arg(i_tip + 0.05 * length, i_tip + 0.6 * length, np.argmin)
-    if i_nas is None or i_sub is None:
-        return None
-    i_gl = arg(i_nas - 0.6 * length, i_nas - 0.1 * length, np.argmax)
-    i_ls = arg(i_sub + 0.05 * length, i_sub + 0.6 * length, np.argmax)
-    if i_gl is None or i_ls is None or not (i_gl < i_nas < i_tip < i_sub < i_ls):
-        return None
-    return {
-        name: (float(xs[i]), float(ys[i]))
-        for name, i in (
-            ("glabella", i_gl),
-            ("nasion", i_nas),
-            ("pronasale", i_tip),
-            ("subnasale", i_sub),
-            ("labrale_superius", i_ls),
-        )
-    }
-
-
-def _align_profile_camera_similarity(
+def _register_profile_camera(
     vertices: np.ndarray,
-    lms_idx: dict[str, int],
+    faces: np.ndarray,
     cam_dict: dict[str, Any],
-    contour_x: dict[int, float],
-    is_right: bool,
+    person_mask: np.ndarray,
+    anchors: dict[str, np.ndarray] | None,
 ) -> dict[str, Any] | None:
-    """MediaPipe'ın yüz bulamadığı profilde kamerayı silüete 2D benzerlikle (ölçek + yatay + dikey) hizalar.
+    """Profil kamerasını burunsuz ön kontura dönme + ölçek + ötelemeyle hizalar; tutmazsa None.
 
-    Hizalama burun DIŞI noktalarla yapılır (glabella, nasion, labrale superius): burun ucu ve subnasale
-    ince ayarın kendisinin bulacağı şeydir, onlara hizalamak burun farkını ölçeğe gömerdi.
-    Görüntü düzleminde u' = s·u + t, K matrisine yazılır: K' = [[s·fx, 0, s·cx+tx], [0, s·fy, s·cy+ty], [0, 0, 1]].
+    Önceki hiza yalnız ölçek + öteleme yapıyordu ve üç satıra (glabella, nasion, labrale superius) bakıyordu.
+    8 Aralık'taki gerçek profillerde tutmadı (artık 26 ve 32 px); ince ayar hizasız YOLO kamerasıyla sürdü.
     """
-    names = ("glabella", "nasion", "pronasale", "labrale_superius")
-    px, _ = _project_np(vertices[[lms_idx[n] for n in names]], cam_dict)
-    pred = dict(zip(names, px, strict=True))
-    nose_len_px = float(np.linalg.norm(pred["pronasale"] - pred["nasion"]))
-    sil = _silhouette_landmark_rows(contour_x, is_right, float(pred["pronasale"][1]), nose_len_px)
-    if sil is None:
+    from app.pipeline.texture.profile_align import register_profile
+    from app.pipeline.texture.projection import Camera
+
+    if anchors is None:
         return None
-    anchors = ("glabella", "nasion", "labrale_superius")
-    p = np.stack([pred[n] for n in anchors])
-    q = np.array([sil[n] for n in anchors], dtype=np.float64)
-    pc, qc = p.mean(axis=0), q.mean(axis=0)
-    denom = float(((p - pc) ** 2).sum())
-    if denom < 1e-6:
+    reg = register_profile(vertices, faces, Camera.from_dict(cam_dict), person_mask, anchors)
+    if reg is None:
         return None
-    s = float(np.clip(((p - pc) * (q - qc)).sum() / denom, 0.85, 1.18))
-    t = qc - s * pc
-    resid = float(np.sqrt((((s * p + t) - q) ** 2).sum(axis=1).mean()))
-    if resid > 0.15 * nose_len_px * s:
-        log.warning("profil silüet hizası tutarsız (artık %.1f px)", resid)
-        return None
-    k_old = np.asarray(cam_dict["K"], dtype=np.float64)
-    k_new = [
-        [s * k_old[0, 0], 0.0, s * k_old[0, 2] + t[0]],
-        [0.0, s * k_old[1, 1], s * k_old[1, 2] + t[1]],
-        [0.0, 0.0, 1.0],
-    ]
-    return {**cam_dict, "K": k_new}
+    cam = reg.camera
+    return {**cam_dict, "K": cam.K.tolist(), "R": cam.R.tolist(), "t": cam.t.tolist()}
 
 
 def _build_two_ring_nose_envelope(faces: np.ndarray, n_verts: int, core_ids: list[int]) -> np.ndarray:
@@ -271,20 +205,6 @@ def _extract_profile_front_contour(person_mask: np.ndarray, is_right_profile: bo
             # right90: burun görüntüde sağa (+X) bakar -> en sağ kenar; left90: sola (-X) bakar -> en sol kenar
             contour_x[y] = float(xs[-1] if is_right_profile else xs[0])
     return contour_x
-
-
-def _obs_reproj_median_px(
-    pts: np.ndarray, mp_indices: np.ndarray, ob: landmarks.FaceObservation, cam_dict: dict[str, Any]
-) -> float:
-    """Gözlemin geçerli noktaları ile gömülü noktaların izdüşümü arasındaki medyan uzaklık, px."""
-    tgt = ob.landmarks_px[mp_indices].astype(np.float64)
-    ok = np.isfinite(tgt).all(axis=1)
-    if ob.valid is not None:
-        ok &= ob.valid[mp_indices]
-    if not ok.any():
-        return float("inf")
-    uv, _ = _project_np(pts[ok], cam_dict)
-    return float(np.median(np.linalg.norm(uv - tgt[ok], axis=1)))
 
 
 def _project_np(pts: np.ndarray, cam_dict: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
@@ -439,6 +359,11 @@ def refine_nose(
         cam_by_view.setdefault(k, dict(c))
 
     # 1. ±90° profil silüeti hedeflerini hazırla
+    from app.pipeline.texture.profile_align import flame_profile_anchors
+
+    anchors = flame_profile_anchors(v_base_np, faces)
+    contour_registered: set[str] = set()  # kamerası burunsuz kontura hizalanan profiller
+    fit_cams = {k: dict(c) for k, c in cam_by_view.items()}  # hizadan önceki (oturtma) kameraları
     profile_targets: list[tuple[str, bool, dict[str, Any], dict[int, float]]] = []
     for p_slot, is_right in (("right90", True), ("left90", False)):
         if p_slot not in images or p_slot not in cam_by_view:
@@ -452,8 +377,9 @@ def refine_nose(
             contour_x = _extract_profile_front_contour(m_prof.person, is_right_profile=is_right)
             if len(contour_x) < 40:
                 continue
-            # Kamera MediaPipe yüz noktasıyla kurulmadıysa (varsayılan ±90° ya da kaba 3-nokta YOLO-pose)
-            # silüetin burun dışı alın/çene hattına ölçek + yatay + dikey hizala.
+            # Kamera MediaPipe yüz noktasıyla kurulmadıysa (varsayılan ±90° ya da YOLO-pose) burunsuz ön
+            # kontura (alından çeneye) dönme + ölçek + ötelemeyle hizalanır: eval'in A3 ölçüsüyle aynı hiza
+            # (texture/profile_align.register_profile). Tutmazsa silüet kullanılmaz; orkestratör uyarır.
             cam_aligned = cam_by_view[p_slot]
             needs_sil_align = (
                 p_slot in fit.estimated_views
@@ -461,28 +387,15 @@ def refine_nose(
                 or obs_map[p_slot].source == "yolo_pose"
             )
             if needs_sil_align:
-                cam_sim = _align_profile_camera_similarity(v_base_np, lms_idx, cam_aligned, contour_x, is_right)
-                if cam_sim is not None and p_slot in obs_map:
-                    # YOLO noktalarıyla kurulmuş kamera: hiza o noktalardan uzaklaştırıyorsa silüet yanıltıyordur
-                    # (sakal, bıyık, saç). Hizasız kamera kalır; YOLO kameraları zaten 3-14 px oturuyor.
-                    pts_prof = emb.evaluate_numpy(v_base_np, faces, oblique=True)
-                    e0 = _obs_reproj_median_px(pts_prof, emb.mp_indices, obs_map[p_slot], cam_aligned)
-                    e1 = _obs_reproj_median_px(pts_prof, emb.mp_indices, obs_map[p_slot], cam_sim)
-                    if e1 > e0 + max(YOLO_ALIGN_MAX_WORSENING_PX, 0.25 * e0):
-                        log.warning(
-                            "%s silüet hizası YOLO noktalarından uzaklaştırıyor (%.1f -> %.1f px), kullanılmıyor",
-                            p_slot,
-                            e0,
-                            e1,
-                        )
-                        cam_sim = None
-                if cam_sim is None:
-                    if p_slot in fit.estimated_views or p_slot not in obs_map:
-                        log.warning("profil kamerası silüete hizalanamadı, %s silüeti kullanılmıyor", p_slot)
-                        continue
-                else:
-                    cam_aligned = cam_sim
-                    cam_by_view[p_slot] = cam_aligned
+                registered = _register_profile_camera(v_base_np, faces, cam_aligned, m_prof.person, anchors)
+                if registered is None:
+                    log.warning(
+                        "%s profil kamerası burunsuz kontura hizalanamadı; silüeti kullanılmıyor", p_slot
+                    )
+                    continue
+                cam_aligned = registered
+                cam_by_view[p_slot] = cam_aligned
+                contour_registered.add(p_slot)
             profile_targets.append((p_slot, is_right, cam_aligned, contour_x))
         except Exception:
             log.exception("profil silüeti çıkarılamadı: %s", p_slot)
@@ -568,7 +481,12 @@ def refine_nose(
     for vname, ob in obs_map.items():
         if vname not in cam_by_view:
             continue
-        kt, rt, tt, diag = cam_tensors(cam_by_view[vname])
+        # Kontura hizalanan profilde YOLO noktaları oturtmanın kendi kamerasıyla kullanılır: o kamera bu
+        # noktalarla kuruldu, hizalı kamerayla ~5 mm uyuşmuyorlar (8 Aralık, Set B). Silüet hizalı
+        # kamerayı kullanır.
+        registered_yolo = ob.source == "yolo_pose" and vname in contour_registered
+        cam_obs = fit_cams[vname] if registered_yolo else cam_by_view[vname]
+        kt, rt, tt, diag = cam_tensors(cam_obs)
         # YOLO-pose gözleminde yalnız ölçülen noktalar (valid) hedeftir; çapraz MP'de yalnız orta hat kullanılır
         ok = ob.valid[nose_mp_idx].copy() if ob.valid is not None else np.ones(len(nose_mp_idx), dtype=bool)
         if OBLIQUE_MIDLINE_ONLY and is_oblique_observation(ob):

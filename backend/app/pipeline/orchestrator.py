@@ -231,8 +231,9 @@ def _run_nose_refine(ctx: Context) -> None:
         from app.pipeline.fitting import refine_nose
         from app.pipeline.flame import flame_pivot
 
-        # Bütün fotoğraflar gider: gözlemsiz profilin kamerasını ince ayar silüete ölçek + yatay + dikey hizalar,
-        # hiza tutmazsa o silüeti kullanmaz. Doku yine yalnız gözlemli kameraları alır (_observed_cameras).
+        # Bütün fotoğraflar gider: YOLO-pose ya da gözlemsiz profilin kamerasını ince ayar burunsuz ön kontura
+        # dönme + ölçek + ötelemeyle hizalar (register_profile), hiza tutmazsa o silüeti kullanmaz
+        # (PROFILE_MISALIGNED). Doku yine yalnız gözlemli kameraları alır (_observed_cameras).
         refined = refine_nose(ctx.fit, ctx.images, ctx.observations)
         _warn_unused_profiles(ctx, getattr(refined, "profiles_used", None))
         if np.shape(refined.vertices) != np.shape(ctx.vertices):

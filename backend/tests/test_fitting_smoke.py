@@ -323,23 +323,33 @@ def test_capraz_gomme_kolumellada_onde_sirtta_ayni():
         assert np.allclose(pts_o[row_of[m]], pts_f[row_of[m]], atol=1e-6)
 
 
-def test_gozlem_izdusum_hatasi_yalniz_gecerli_noktalar():
-    """YOLO-pose silüet hizası bekçisi: NaN ve geçersiz noktalar sayılmaz; kayan kamera hatayı büyütür."""
+def test_profil_kamerasi_burunsuz_kontura_donmeli_hizalanir(monkeypatch: pytest.MonkeyPatch) -> None:
+    """İnce ayarın profil kamerası register_profile ile (dönme + ölçek + öteleme) hizalanır; tutmazsa None."""
     from app.pipeline.fitting import nose_refine as nr
-    from app.pipeline.landmarks import FaceObservation
+    from app.pipeline.texture import profile_align
+    from app.pipeline.texture.projection import Camera
 
-    pts = np.array([[0.0, 0.0, 1.0], [0.1, 0.0, 1.0], [0.0, 0.1, 1.0], [5.0, 5.0, 1.0]])
-    cam = {"K": [[100.0, 0, 50], [0, 100.0, 50], [0, 0, 1]], "R": np.eye(3).tolist(), "t": [0.0, 0.0, 0.0]}
-    lm_px = np.full((478, 2), np.nan, dtype=np.float32)
-    lm_px[[0, 1, 2]] = [[50, 50], [60, 50], [50, 60]]
-    lm_px[3] = [0, 0]  # geçersiz işaretli: sayılmamalı
-    valid = np.zeros(478, dtype=bool)
-    valid[[0, 1, 2]] = True
-    ob = FaceObservation(landmarks_px=lm_px, landmarks_3d=np.zeros((478, 3), np.float32), valid=valid)
-    idx = np.array([0, 1, 2, 3])
-    assert nr._obs_reproj_median_px(pts, idx, ob, cam) == pytest.approx(0.0, abs=1e-6)
-    shifted = {**cam, "K": [[100.0, 0, 70], [0, 100.0, 50], [0, 0, 1]]}
-    assert nr._obs_reproj_median_px(pts, idx, ob, shifted) == pytest.approx(20.0)
+    cam = {
+        "view": "right90",
+        "K": [[100.0, 0, 50], [0, 100.0, 50], [0, 0, 1]],
+        "R": np.eye(3).tolist(),
+        "t": [0.0, 0.0, 1.0],
+        "width": 100,
+        "height": 100,
+    }
+    verts, faces, mask = np.zeros((3, 3)), np.zeros((1, 3), int), np.zeros((100, 100), bool)
+    assert nr._register_profile_camera(verts, faces, cam, mask, None) is None  # hiza noktası yok
+
+    moved = Camera("right90", np.diag([110.0, 110.0, 1.0]), np.eye(3), np.array([0.0, 0.0, 1.1]), 100, 100)
+    reg = profile_align.ProfileRegistration(moved, 9.0, 2.0, 1.1, 3.0)
+    monkeypatch.setattr(profile_align, "register_profile", lambda *a, **k: reg)
+    out = nr._register_profile_camera(verts, faces, cam, mask, {"nasion": np.zeros(3)})
+    assert out is not None
+    assert out["K"][0][0] == pytest.approx(110.0) and out["t"][2] == pytest.approx(1.1)
+    assert (out["view"], out["width"], out["height"]) == ("right90", 100, 100)
+
+    monkeypatch.setattr(profile_align, "register_profile", lambda *a, **k: None)  # hiza tutmadı
+    assert nr._register_profile_camera(verts, faces, cam, mask, {"nasion": np.zeros(3)}) is None
 
 
 def test_capraz_orta_hat_secimi_kanat_olugunu_haric_tutar():
