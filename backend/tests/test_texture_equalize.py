@@ -109,3 +109,19 @@ def test_equalized_bake_reduces_side_color_difference() -> None:
     after = _delta_e(side_color(True), SKIN)
     assert before > 5  # fark gerçekten var
     assert after < 0.4 * before
+
+
+def test_equalize_reference_is_front_photo_even_when_a_video_frame_is_more_frontal() -> None:
+    from app.pipeline.texture import equalize_rank
+
+    def cam(view: str, pitch_deg: float, yaw_deg: float) -> Camera:
+        p, y = np.radians(pitch_deg), np.radians(yaw_deg)
+        fwd = np.array([np.sin(y) * np.cos(p), np.sin(p), -np.cos(y) * np.cos(p)])
+        right = np.cross(fwd, [0.0, 1.0, 0.0])
+        right /= np.linalg.norm(right)
+        R = np.stack([right, np.cross(fwd, right), fwd])
+        return Camera(view, np.eye(3), R, np.zeros(3), 10, 10)
+
+    cams = [cam("video_3", 2, 0), cam("left45", 18, -40), cam("front", 19, 0), cam("video_1", 15, 45)]
+    ordered = [c.view for c in sorted(cams, key=equalize_rank)]
+    assert ordered == ["front", "left45", "video_3", "video_1"]

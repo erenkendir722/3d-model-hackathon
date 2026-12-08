@@ -20,11 +20,17 @@ class Settings(BaseSettings):
     # FLAME oturtma. Kapalıysa yer tutucu kafa çıkar: arayüz geliştirme ya da test günü acil durum anahtarı.
     enable_fitting: bool = True
     enable_nose_refine: bool = True  # profil silüetiyle burun ince ayarı (oturtma açıkken)
-    texture_size: int = 2048
+    # Doku atlası (texel). 3072'de renk fotoğrafın 2400 px'lik hâlinden örneklenir (orchestrator._texture_sources):
+    # fotoğrafla kıyasta ön görünüm keskinliği 2048'e göre 0,76 → 0,91; doku ~28 sn, tepe bellek aynı (M1, 8 GB).
+    texture_size: int = 3072
     texture_equalize: bool = False  # v2 renk eşitleme (L*a*b*); dev setinde gözle kontrol edilince açılır
-    # v2 çok bantlı harmanlama (UV Laplacian piramidi): dikişleri yumuşatır, hata olursa v1'e düşer.
-    # Varsayılan R1 ölçümünden sonra (docs/teslim_kontrol.md §2).
-    texture_multiband: bool = False
+    # v2 çok bantlı harmanlama (UV Laplacian piramidi): dikişleri yumuşatır, hata olursa v1'e düşer. İnce bantta her
+    # texel'i en iyi gören görünüm baskındır (texture/__init__.py VIEW_DOMINANCE_POWER): fotoğrafla kıyasta ön
+    # görünüm keskinliği 0,50 → 0,76, renk farkı ΔE 5,1 → 4,4 (6 Aralık ölçümü, ~4 sn ek süre).
+    texture_multiband: bool = True
+    # Video karelerini fotoğrafların deri/saç ton dağılımına uydur: iPhone HDR (HLG) videosu ton eşlemesiz
+    # çözülünce yüz derisi ~20 L* parlak çıkıyor ve dokuda blok/dikiş yapıyordu (texture/blending.py).
+    texture_video_tone: bool = True
     # Video. Süre 10 dk sınırına yaklaşırsa önce bunlar düşürülür (docs/teslim_kontrol.md).
     video_max_frames: int = 24  # zaman dilimi başına en net kare; her kare MediaPipe'tan geçer
     video_deadline_s: float = 60.0  # çözme üst sınırı; 4K60 20 sn telefon videosu ≈10 sn (CPU, H.264)

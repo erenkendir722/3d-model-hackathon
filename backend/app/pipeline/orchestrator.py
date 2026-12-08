@@ -36,7 +36,14 @@ from app.core.errors import issue
 from app.core.jobs import JobStore
 from app.core.timing import StageTimer
 from app.pipeline import export
-from app.pipeline.io import LoadedImage, UnsupportedFileError, VideoFrame, extract_video_frames, load_image
+from app.pipeline.io import (
+    LONG_EDGE,
+    LoadedImage,
+    UnsupportedFileError,
+    VideoFrame,
+    extract_video_frames,
+    load_image,
+)
 from app.pipeline.texture import bake_texture
 from app.pipeline.texture.projection import Camera, project
 from app.pipeline.texture.uv_raster import UVAtlas, atlas_from_uv_layout, build_atlas, read_obj_uv_layout
@@ -51,6 +58,8 @@ PIVOT_KEYS = ("nasion", "pronasale", "subnasale")  # metadata.pivot (docs/api.md
 FIT_EXTENT_RANGE_M = (0.10, 0.45)
 # Burun ince ayarı profil kontur hatasını bundan fazla büyütürse oturtmanın burnu kalır (mm).
 REFINE_MAX_WORSENING_MM = 0.5
+# Doku kaynağının texel başına pikseli: 2048'lik atlas 1600 px'lik fotoğrafla aynı yoğunlukta (_texture_sources).
+TEXTURE_SOURCE_PX_PER_TEXEL = LONG_EDGE / 2048
 
 # Aşama bittiğinde ulaşılan ilerleme (bütçe oranlarına yakın: docs/architecture.md).
 PROGRESS: dict[str, float] = {
@@ -283,17 +292,18 @@ def _bake(ctx: Context) -> None:
     assert ctx.vertices is not None and ctx.faces is not None
     atlas = ctx.atlas if _atlas_fits(ctx.atlas, ctx) else _atlas_for(ctx.vertices, ctx.faces)
     has_oblique = any(c["view"] in ("right45", "left45") for c in ctx.cameras)
-    # YOLO-pose yedek profillerinde kulak/yanak noktası yoktur: 45° kameralar varken dokuya girerse
-    # burun sırtında dikiş ve kulakta çift görüntü yapar. metadata.cameras (bindirme) için ctx.cameras korunur.
-    bake_cams = [
-        c
+    # YOLO-pose yedek profillerinde kulak/yanak noktası yoktur, kamera düzlem içinde birkaç derece dönüktür: 45°
+    # kameralar varken olduğu gibi dokuya girerse burun sırtında dikiş ve kulakta çift görüntü yapar. Bu kameralar
+    # yüzün ön konturuna hizalanır (texture/profile_align.py); hizalanan profil yalnız yanak arkasını (kulak, kulak
+    # arkası, yan saç) dokur, hizalanamayan dışarıda kalır. Profilsiz o bant 45° fotoğraflardan çok eğik açıyla
+    # görülüp cilt rengine boyanıyor, kulak arkasında saçsız kahverengi leke kalıyordu.
+    profiles = {
+        c["view"]
         for c in ctx.cameras
-        if not (has_oblique and getattr(ctx.observations.get(c["view"]), "source", "mediapipe") == "yolo_pose")
-    ]
-    if not bake_cams:
-        bake_cams = ctx.cameras
+        if has_oblique and getattr(ctx.observations.get(c["view"]), "source", "mediapipe") == "yolo_pose"
+    }
     views = [
-        (Camera.from_dict(c), img) for c in bake_cams if (img := _view_image(ctx, c["view"])) is not None
+        (Camera.from_dict(c), img) for c in ctx.cameras if (img := _view_image(ctx, c["view"])) is not None
     ]
     masks_by_view: dict[str, Any] | None = None
     try:
@@ -302,14 +312,25 @@ def _bake(ctx: Context) -> None:
         masks_by_view = {cam.view: segment(img, use_yolo=False) for cam, img in views}
     except Exception:
         log.exception("doku için kişi maskesi çıkarılamadı, maskesiz devam ediliyor")
+    side_views: set[str] = set()
+    if profiles:
+        views, side_views = _register_profiles(ctx, views, masks_by_view, profiles)
+    size = get_settings().texture_size
+    sources: dict[str, np.ndarray] | None = None
+    try:
+        sources = _texture_sources(ctx, [cam for cam, _ in views], size)
+    except Exception:
+        log.exception("yüksek çözünürlüklü doku kaynakları hazırlanamadı, kamera görüntüleri kullanılıyor")
     result = bake_texture(
         ctx.vertices,
         ctx.faces,
         atlas,
         views,
-        get_settings().texture_size,
+        size,
         masks=masks_by_view,
         eye_masks=_eye_aperture_masks(ctx, views),
+        sources=sources,
+        side_only=side_views,
     )
     normals = export.vertex_normals(ctx.vertices, ctx.faces)  # kaynak topolojide → dikişte gölge kırığı yok
     ctx.mesh = export.MeshData(
@@ -320,6 +341,68 @@ def _bake(ctx: Context) -> None:
         normals=normals[atlas.vmapping],
     )
     ctx.texture_jpeg = result.jpeg
+
+
+def _register_profiles(
+    ctx: Context,
+    views: list[tuple[Camera, np.ndarray]],
+    masks: dict[str, Any] | None,
+    profiles: set[str],
+) -> tuple[list[tuple[Camera, np.ndarray]], set[str]]:
+    """YOLO-pose profil kameralarını ön kontura hizalar. Hizalanan görünüm yan görünüm olur ve metadata.cameras'taki
+    kamerası (bindirme) güncellenir; hizalanamayan ya da maskesi olmayan profil dokudan çıkarılır (eski davranış)."""
+    from app.pipeline.texture.profile_align import flame_profile_anchors, register_profile
+
+    assert ctx.vertices is not None and ctx.faces is not None
+    anchors = flame_profile_anchors(ctx.vertices, ctx.faces) if ctx.topology == "FLAME2023" else None
+    kept: list[tuple[Camera, np.ndarray]] = []
+    side: set[str] = set()
+    for cam, img in views:
+        if cam.view not in profiles:
+            kept.append((cam, img))
+            continue
+        person = getattr((masks or {}).get(cam.view), "person", None)
+        reg = None
+        if anchors is not None and person is not None:
+            try:
+                reg = register_profile(ctx.vertices, ctx.faces, cam, person, anchors)
+            except Exception:
+                log.exception("profil hizalanamadı (%s), dokudan çıkarılıyor", cam.view)
+        if reg is None:
+            continue
+        kept.append((reg.camera, img))
+        side.add(cam.view)
+        for c in ctx.cameras:
+            if c["view"] == cam.view:
+                c.update(K=reg.camera.K.tolist(), R=reg.camera.R.tolist(), t=reg.camera.t.tolist())
+    return kept, side
+
+
+def _texture_sources(ctx: Context, cams: list[Camera], size: int) -> dict[str, np.ndarray] | None:
+    """Dokunun renk örneklediği yüksek çözünürlüklü fotoğraflar (görünüm → RGB); gerekmiyorsa None.
+
+    2048'lik atlas, 1600 px'lik fotoğrafla aynı yoğunluktadır (yüzde ~0,25 mm). Büyük atlasta fotoğraf aynı
+    oranda büyük açılır (3072 → 2400 px); kaynak daha küçükse (ör. arayüzün 2048'e küçülttüğü JPEG) kendi boyutunda
+    kalır. Ağırlık ve maskeler kamera çözünürlüğünde kalır. Okunamayan fotoğrafta o görünüm eski görüntüyle sürer.
+    """
+    long_edge = round(size * TEXTURE_SOURCE_PX_PER_TEXEL)
+    if long_edge <= LONG_EDGE:
+        return None
+    out: dict[str, np.ndarray] = {}
+    for cam in cams:
+        path = ctx.inputs.photos.get(cam.view)
+        if path is None:
+            continue
+        try:
+            rgb = load_image(path, long_edge=long_edge).rgb
+        except Exception:
+            log.exception(
+                "doku kaynağı yüksek çözünürlükte açılamadı (%s), kamera görüntüsü kullanılıyor", cam.view
+            )
+            continue
+        if max(rgb.shape[:2]) > max(cam.width, cam.height):
+            out[cam.view] = rgb
+    return out or None
 
 
 def _eye_aperture_masks(ctx: Context, views: list[tuple[Camera, np.ndarray]]) -> dict[str, np.ndarray] | None:

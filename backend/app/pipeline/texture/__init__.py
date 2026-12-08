@@ -11,6 +11,7 @@ bake_texture(...) mesh'ten bağımsızdır: yer tutucu kafada da oturtulmuş FLA
 
 import logging
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -19,8 +20,12 @@ import numpy as np
 from app.pipeline.export import vertex_normals
 from app.pipeline.texture.blending import (
     ColorCorrection,
+    ToneCurve,
     apply_correction,
+    apply_tone,
     color_correction,
+    fit_tone_curve,
+    mask_samples,
     push_pull,
     sample,
     seed_flame_back_of_head,
@@ -33,12 +38,14 @@ from app.pipeline.texture.projection import (
     FLAME_VERTEX_COUNT,
     Camera,
     Visibility,
+    clothes_fade,
     flame_ear_region,
     flame_eye_region,
     flame_front_lock,
     flame_nostril_cavity,
     foreground_mask_weight,
     texel_surface,
+    texture_foreground,
     view_weights,
 )
 from app.pipeline.texture.uv_raster import UVAtlas
@@ -53,16 +60,57 @@ class BakeResult:
     unseen: float  # hiçbir görünümden görülmeyip dolguyla doldurulan texel oranı
     timings: dict[str, float] = field(default_factory=dict)
     corrections: dict[str, ColorCorrection] = field(default_factory=dict)  # yalnız eşitleme açıksa
+    video_tone: ToneCurve | None = None  # video kareleri fotoğraflara uydurulduysa uygulanan eğri
 
 
 # Eşitlemede örtüşme sayılması için iki tarafın da en az bu ağırlıkla görmesi gerekir (kenar/eğik texel'ler dışarıda).
 OVERLAP_MIN_WEIGHT = 0.2
+# Video karesi ağırlık çarpanı: fotoğrafın iyi gördüğü yerde geri planda kalır, yalnız fotoğrafın eğik ya da hiç
+# görmediği yeri doldurur. Ön video karesi ön fotoğrafla aynı açıdadır; eşit ağırlıkta ikisi ortalanıp bulanıklaşıyordu.
+VIDEO_VIEW_WEIGHT = 0.3
+# Çok bantlı harmanlamada görünüm baskınlığı: ağırlık × (w / w_max)^q. İnce bantlarda (gözenek, kirpik) her texel'i
+# en iyi gören tek görünüm verir; kaba bantlarda (renk, ışık) ağırlık piramitte bulanıklaştığı için yine geniş karışır.
+# Ölçüm (ön fotoğraf, yanak/çene): eşit ağırlıkta 1-2 mm kayık görünümler ortalanınca keskinlik yarıya düşüyordu.
+VIEW_DOMINANCE_POWER = 6.0
+EAR_DOMINANCE_POWER = 4.0  # kulak kıvrımları: 45° ile 90° üst üste binip çift kulak yapmasın (v1 dahil)
+# Yan görünüm (kontura hizalanmış profil, profile_align.py) yalnız yanakların arkasında dokur: kulak, kulak arkası,
+# yan saç. Yüzde 45° fotoğraflar MediaPipe ile hizalıdır; profil kamerası yalnız kontura oturur, yüze girmez.
+SIDE_ZONE_X = (0.035, 0.020)  # |x| eşiği ve geçişi (m): yüz orta bölgesi dışarıda
+SIDE_ZONE_Z = (0.035, 0.025)  # z bu değerin altına indikçe (yanak arkası) 0 → 1
+# Yan görünüm ağırlık çarpanı: 45° fotoğrafın iyi gördüğü kulak/yan saçta 45° baskın kalır, profil yalnız 45°'nin
+# eğik ya da hiç görmediği yeri (kulak arkası, ense) verir. FLAME kulağı gerçek kulakla tam örtüşmediği için iki açı
+# aynı anda tutmaz; ölçüm (kepçe ΔE 45°/90°): 1.0 → 16/5, 0.1 → 10/9, 0.05 → 7/12; kulak arkası hepsinde 4-5 (eski 18).
+SIDE_VIEW_WEIGHT = 0.1
+
+
+def side_zone(points: np.ndarray) -> np.ndarray:
+    """(M,) [0, 1]: kanonik FLAME çerçevesinde yanak arkası (kulak, kulak arkası, yan saç, ense)."""
+    ax = np.abs(points[:, 0])
+    zx = np.clip((ax - SIDE_ZONE_X[0]) / SIDE_ZONE_X[1], 0.0, 1.0)
+    zz = np.clip((SIDE_ZONE_Z[0] - points[:, 2]) / SIDE_ZONE_Z[1], 0.0, 1.0)
+    return (zx * zz).astype(np.float32)
+
+
+def dominate(weights: list[np.ndarray], power: np.ndarray | float) -> list[np.ndarray]:
+    """Görünüm baskınlığı: w × (w / w_max)^power (texel başına; power skaler ya da (M,)). Sıfır ağırlık sıfır kalır,
+    en iyi görünümün ağırlığı değişmez (kapsama aynı kalır)."""
+    w_stack = np.stack(weights, axis=0)  # (V, M)
+    w_max = np.maximum(w_stack.max(axis=0, keepdims=True), 1e-8)
+    w_stack *= (w_stack / w_max) ** np.asarray(power, np.float32)
+    return [w_stack[i] for i in range(len(weights))]
 
 
 def off_front_deg(cam: Camera) -> float:
     """Kameranın bakış yönü ile ön görünüm (−Z'ye bakış) arasındaki açı. Ön = 0°, profil ≈ 90°."""
     forward = np.asarray(cam.R, np.float64)[2]  # kamera +z ekseni dünya çerçevesinde
     return float(np.degrees(np.arccos(np.clip(-forward[2] / max(np.linalg.norm(forward), 1e-12), -1.0, 1.0))))
+
+
+def equalize_rank(cam: Camera) -> tuple[bool, bool, float]:
+    """Eşitleme sırası: önce ön fotoğraf (referans), sonra öbür fotoğraflar, en son video kareleri; her grupta
+    önden yana. Yalnız açıya bakılırsa kafa öne eğikken ön video karesi ön fotoğraftan önce gelip referans oluyor,
+    HDR videonun parlaklığı bütün fotoğraflara taşınıyordu (ön fotoğraf L × 1,4)."""
+    return (cam.view.startswith("video_"), cam.view != "front", off_front_deg(cam))
 
 
 def bake_texture(
@@ -75,20 +123,37 @@ def bake_texture(
     masks: dict[str, Any] | None = None,
     eye_masks: dict[str, np.ndarray] | None = None,
     multiband: bool | None = None,
+    video_tone: bool | None = None,
+    sources: dict[str, np.ndarray] | None = None,
+    side_only: Collection[str] | None = None,
 ) -> BakeResult:
     """equalize: görünümler önden yana sırayla işlenir; her biri, önceki görünümlerle örtüşen texel'lerde
     birikmiş renge L*a*b* ile uydurulur (ön görünüm referanstır). None → ayar (BURUN_TEXTURE_EQUALIZE).
-    masks: görünüm → Masks; kişi maskesi kenar sönümü ve saç örnekleri (kafa arkası dolgusu) için.
+    masks: görünüm → Masks; kenar sönümü (kıyafet ve arka plan dışarıda), saç örnekleri (kafa arkası dolgusu)
+    ve video ton eşlemesi için.
     eye_masks: görünüm → (H, W) göz açıklığı maskesi (MediaPipe kapak konturu); FLAME'de göz küresi yalnız
     açıklık içinden, kapak yalnız açıklık dışından örnekler.
     multiband: v1 ağırlıklı ortalamanın yerine çok bantlı harmanlama (multiband.py); hata olursa v1 kalır.
-    None → ayar (BURUN_TEXTURE_MULTIBAND)."""
-    if equalize is None or multiband is None:
+    None → ayar (BURUN_TEXTURE_MULTIBAND).
+    video_tone: video kareleri, fotoğrafların deri/saç ton dağılımına uydurulur (HDR videonun ton eşlemesiz
+    çözümü ~20 L* parlak çıkar). Fotoğraf ya da maske yoksa atlanır. None → ayar (BURUN_TEXTURE_VIDEO_TONE).
+    sources: görünüm → aynı fotoğrafın daha yüksek çözünürlüklü hâli (aynı en-boy oranı). Ağırlık, maske ve
+    görünürlük kamera çözünürlüğünde kalır; yalnız renk bu görüntüden örneklenir (büyük atlasta keskin doku).
+    side_only: yalnız yanak arkasını (side_zone) dokuyan görünümler: kontura hizalanmış YOLO-pose profilleri.
+    Kulak ve kulak arkası 45° fotoğraflardan yalnız çok eğik açıyla görülür; bu görünümler orayı dik görür."""
+    if equalize is None or multiband is None or video_tone is None:
         from app.config import get_settings
 
         settings = get_settings()
         equalize = settings.texture_equalize if equalize is None else equalize
         multiband = settings.texture_multiband if multiband is None else multiband
+        video_tone = settings.texture_video_tone if video_tone is None else video_tone
+    tone: ToneCurve | None = None
+    if video_tone and masks:
+        try:
+            views, tone = _match_video_tone(views, masks)
+        except Exception:  # eşleme isteğe bağlı: hata olursa kareler olduğu gibi kalır
+            log.exception("video ton eşlemesi yapılamadı, kareler olduğu gibi kullanılıyor")
     t0 = time.perf_counter()
     timings: dict[str, float] = {}
 
@@ -104,6 +169,7 @@ def bake_texture(
     vis = Visibility(vertices, faces)
     is_flame = len(vertices) == FLAME_VERTEX_COUNT
     has_front = any(cam.view == "front" for cam, _ in views)
+    has_photo = any(not cam.view.startswith("video_") for cam, _ in views)
     front_lock = flame_front_lock(points) if (is_flame and has_front) else None
     ear_mask = flame_ear_region(points) if is_flame else None
     regions: _TexelRegions | None = None
@@ -119,17 +185,34 @@ def bake_texture(
     per_view_px: list[np.ndarray] = []
     hair_samples: list[np.ndarray] = []
 
+    side_views = {cam.view for cam, _ in views if side_only and cam.view in side_only}
+    if len(side_views) == len(views) or not is_flame:
+        side_views = (
+            set()
+        )  # bölge FLAME çerçevesinde tanımlı; yalnız yan görünüm varsa normal görünüm sayılır
+    zone = side_zone(points) if side_views else None
     for cam, image in views:
         m_obj = masks.get(cam.view) if masks else None
         fg_w = None
         if m_obj is not None and hasattr(m_obj, "person"):
             # Kıyafet pikselleri boyun altına sızmasın; saç ve yüz/boyun derisi korunsun
-            fg_bool = m_obj.person
+            try:
+                fg_bool = texture_foreground(m_obj)
+            except Exception:
+                log.exception("doku ön plan maskesi kurulamadı (%s), kişi maskesi kullanılıyor", cam.view)
+                fg_bool = m_obj.person
             if getattr(m_obj, "hair", None) is not None and m_obj.hair.shape == image.shape[:2]:
                 h_pts = image[m_obj.hair]
                 if len(h_pts) >= 100:
                     hair_samples.append(h_pts[:: max(1, len(h_pts) // 2000)].astype(np.float32))
             fg_w = foreground_mask_weight(fg_bool)
+            if fg_w is not None and fg_bool is not m_obj.person:
+                try:
+                    fade = clothes_fade(m_obj.person, fg_bool)
+                    if fade is not None and fade.shape == fg_w.shape:
+                        fg_w = fg_w * fade
+                except Exception:
+                    log.exception("kıyafet kenarı sönümü uygulanamadı (%s), atlanıyor", cam.view)
         w, px = view_weights(
             points, texel_n, cam, vis, fg_weight=fg_w, front_lock=front_lock, ear_mask=ear_mask
         )
@@ -140,6 +223,10 @@ def bake_texture(
                 )
             except Exception:
                 log.exception("bölge geçerliliği uygulanamadı (%s), atlanıyor", cam.view)
+        if cam.view.startswith("video_") and has_photo:
+            w = w * np.float32(VIDEO_VIEW_WEIGHT)
+        if zone is not None and cam.view in side_views:
+            w = w * (zone * np.float32(SIDE_VIEW_WEIGHT))
         per_view_w.append(w)
         per_view_px.append(px)
         coverage[cam.view] = round(float((w > 0).mean()), 3)
@@ -147,18 +234,16 @@ def bake_texture(
 
     # Kulak bölgesinde en dik gören tek görünüm baskın olsun (45° ile 90° üst üste binip çift kulak yapmasın)
     if ear_mask is not None and len(per_view_w) > 1:
-        w_stack = np.stack(per_view_w, axis=0)  # (V, M)
-        w_max = np.maximum(w_stack.max(axis=0, keepdims=True), 1e-8)
-        dom = (w_stack / w_max) ** (4.0 * ear_mask[None, :])
-        w_stack = w_stack * dom
-        per_view_w = [w_stack[i] for i in range(len(views))]
+        per_view_w = dominate(per_view_w, EAR_DOMINANCE_POWER * ear_mask)
+    if sources:
+        views, per_view_px = hires_sampling(views, per_view_px, sources)
 
     acc = np.zeros((len(points), 3), np.float32)
     wsum = np.zeros(len(points), np.float32)
     corrections: dict[str, ColorCorrection] = {}
     order = list(range(len(views)))
     if equalize:
-        order.sort(key=lambda i: off_front_deg(views[i][0]))
+        order.sort(key=lambda i: equalize_rank(views[i][0]))
     for i in order:
         cam, image = views[i]
         w, px = per_view_w[i], per_view_px[i]
@@ -181,9 +266,11 @@ def bake_texture(
     unseen = round(float(1 - covered.mean()), 3)
     lap("blend")
     if multiband and len(views) > 1:  # tek görünümde sonuç v1 ile aynıdır
+        mb_weights = dominate(per_view_w, VIEW_DOMINANCE_POWER) if VIEW_DOMINANCE_POWER > 0 else per_view_w
         blended = blend_views(
-            raster.texel_index, size, views, per_view_w, per_view_px, corrections, front_lock, v1=texel_color
+            raster.texel_index, size, views, mb_weights, per_view_px, corrections, front_lock, v1=texel_color
         )
+        del mb_weights
         if blended is not None:  # None: hata, v1 kalır (uyarı günlükte)
             texel_color[covered] = blended[covered]
         lap("multiband")
@@ -215,7 +302,73 @@ def bake_texture(
             "renk eşitleme (L çarpanı, a, b): %s",
             {k: (c.l_gain, c.a_shift, c.b_shift) for k, c in corrections.items()},
         )
-    return BakeResult(jpeg=jpeg, coverage=coverage, unseen=unseen, timings=timings, corrections=corrections)
+    return BakeResult(
+        jpeg=jpeg, coverage=coverage, unseen=unseen, timings=timings, corrections=corrections, video_tone=tone
+    )
+
+
+# Yüksek çözünürlüklü kaynak, kamera görüntüsüyle iki eksende aynı oranda ölçeklenmiş olmalı (hires_sampling).
+SOURCE_ASPECT_TOL = 0.01
+
+
+def hires_sampling(
+    views: list[tuple[Camera, np.ndarray]], per_view_px: list[np.ndarray], sources: dict[str, np.ndarray]
+) -> tuple[list[tuple[Camera, np.ndarray]], list[np.ndarray]]:
+    """Renk örneklemesini yüksek çözünürlüklü kaynağa taşır: görüntü değişir, piksel konumu ölçeklenir.
+
+    Piksel merkezi kuralı: x_yüksek = (x + 0,5) · s − 0,5. Oranı tutmayan ya da büyük olmayan kaynak atlanır."""
+    out_views, out_px = [], []
+    for (cam, image), px in zip(views, per_view_px, strict=True):
+        hi = sources.get(cam.view)
+        if hi is not None and hi.ndim == 3 and hi.shape[2] == 3:
+            sx, sy = hi.shape[1] / cam.width, hi.shape[0] / cam.height
+            if sx > 1.0 and abs(sx - sy) <= SOURCE_ASPECT_TOL * sx:
+                out_views.append((cam, hi))
+                out_px.append(((px + 0.5) * np.float32(sx) - 0.5).astype(np.float32))
+                continue
+            log.warning(
+                "yüksek çözünürlüklü kaynak uymuyor (%s: %s), kamera görüntüsü kullanılıyor",
+                cam.view,
+                hi.shape,
+            )
+        out_views.append((cam, image))
+        out_px.append(px)
+    return out_views, out_px
+
+
+def _match_video_tone(
+    views: list[tuple[Camera, np.ndarray]], masks: dict[str, Any]
+) -> tuple[list[tuple[Camera, np.ndarray]], ToneCurve | None]:
+    """Video karelerini (video_<i>) fotoğrafların deri ve saç ton dağılımına uydurur. Tüm kareler aynı
+    kameradan geldiği için tek eğri: kareler havuzlanır, fotoğraflar havuzlanır."""
+
+    def pool(is_video: bool, part: str) -> np.ndarray:
+        chunks = []
+        for cam, image in views:
+            if cam.view.startswith("video_") != is_video:
+                continue
+            mask = getattr(masks.get(cam.view), part, None)
+            if mask is not None and mask.shape == image.shape[:2] and mask.any():
+                chunks.append(mask_samples(image, mask))
+        return np.concatenate(chunks) if chunks else np.zeros((0, 3), np.uint8)
+
+    if not any(c.view.startswith("video_") for c, _ in views):
+        return views, None
+    curve = fit_tone_curve(
+        pool(True, "face_skin"), pool(False, "face_skin"), pool(True, "hair"), pool(False, "hair")
+    )
+    if curve.is_identity:
+        return views, None
+    matched = [(cam, apply_tone(img, curve) if cam.view.startswith("video_") else img) for cam, img in views]
+    log.info(
+        "video ton eşleme: L %s → %s, a×%.2f, b×%.2f (%d kare)",
+        curve.l_in,
+        curve.l_out,
+        curve.a_scale,
+        curve.b_scale,
+        sum(c.view.startswith("video_") for c, _ in views),
+    )
+    return matched, curve
 
 
 # ---------------------------------------------------------------- FLAME bölge kuralları (blending öncesi)
@@ -344,11 +497,34 @@ def _fill_flame_regions(
             prev = np.where(covered[cav][:, None], texel_color[cav], dark)
             texel_color[cav] = cw * dark + (1.0 - cw) * prev
             covered[cav] = True
-    # Göz küresi: açıklığın dışında kalan (mesh kapağı fotoğraftakinden açık) kısım 1,5 mm'de skleraya döner
-    _nearest_fill(
-        texel_color, covered, points, regions.eyeball, regions.eyeball, far_m=0.0015, bright_far=True
-    )
+    # Göz küresinin fotoğraftaki açıklık dışında kalan kısmı kapak derisinin rengini alır. FLAME'in nötr kapağı
+    # fotoğraftakinden ~3 mm açık: önden görünen kürenin üst yarısının yalnız %20'si açıklıktan örneklenebiliyor.
+    # Bu kısım skleraya boyanınca irisin üstünde beyaz şerit kalıyor, göz ürkek ve aşağı bakıyor görünüyordu.
     _nearest_fill(texel_color, covered, points, regions.eye_skin, regions.eye_skin)
+    _nearest_fill(texel_color, covered, points, regions.eyeball, regions.eye_skin)
     if ear_mask is not None:
         _nearest_fill(texel_color, covered, points, ear_mask > 0.5, ear_mask > 0.3)
+    _fill_neck(texel_color, covered, points)
     return covered
+
+
+NECK_Y = -0.060  # bunun altı boyun (kanonik FLAME, m); ense (z < NECK_BACK_Z) kafa arkası dolgusuna kalır
+NECK_BACK_Z = -0.030
+NECK_SOURCE_MIN_PCT = 40  # kaynak: görülen boyun derisinin açık %60'ı (sakal, yaka gölgesi taşınmasın)
+NECK_FAR_M = 0.015
+
+
+def _fill_neck(texel_color: np.ndarray, covered: np.ndarray, points: np.ndarray) -> None:
+    """Görülmeyen ön/yan boyun texel'lerini 3B'de en yakın görülen boyun derisinden doldurur.
+
+    Yaka ve gölgesi dokudan çıkınca (clothes_fade) boynun alt kısmı görülmez kalır. push_pull onu UV komşusundan
+    doldurur; FLAME atlasında komşu ada alakasız bir yüzey olabildiği için boyunda koyu mor lekeler çıkıyordu."""
+    y, z = points[:, 1], points[:, 2]
+    neck = (y < NECK_Y) & (z > NECK_BACK_Z)
+    seen = neck & covered
+    if seen.sum() < 30 or not (neck & ~covered).any():
+        return
+    lum = texel_color[seen].mean(axis=1)
+    bright = np.zeros_like(covered)
+    bright[np.flatnonzero(seen)[lum >= np.percentile(lum, NECK_SOURCE_MIN_PCT)]] = True
+    _nearest_fill(texel_color, covered, points, neck, bright, far_m=NECK_FAR_M)
