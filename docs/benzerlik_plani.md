@@ -30,6 +30,8 @@
 
 **Son ölçüm:** henüz yok; Faz 0'da alınır.
 
+**Faz 0 ilerleme (8 Aralık):** 0.1–0.4 tamam. Sırada 0.5 (eval betiği), 0.6 (Eren'in Set A/B çekimi) ve 0.7 (başlangıç ölçümü). Birleşen `../3d-model-hackathon-doku` worktree'si duruyor; içindeki `data/` yüz verisi içerebilir, silinip silinmeyeceğine Eren karar verir.
+
 **Başlangıçtaki repo durumu (8 Aralık):**
 - `main` = `4f09ab6`, hackathonun dondurma durumu.
 - `../3d-model-hackathon-doku` worktree'sinde (`feat/texture-kalite`) commit edilmemiş doku düzeltmeleri var.
@@ -156,18 +158,24 @@ Bir faz, çıkış kapısındaki sayılar ve puan kartı yazılmadan bitmiş say
 
 Amaç: hackathondan kalanları toparlamak, her değişikliği ölçebilen altyapıyı kurmak ve başlangıç çizgisini çekmek.
 
-- [ ] 0.1 Hackathon durumunu etiketle: `v1.0.0-hackathon` → `4f09ab6`. Portföydeki "önce" bu olacak.
-- [ ] 0.2 Bekleyenleri bitir:
+- [x] 0.1 Hackathon durumunu etiketle: `v1.0.0-hackathon` → `4f09ab6`. Portföydeki "önce" bu olacak.
+  - ✔ 8 Aralık: açıklamalı etiket atıldı; origin'e main'le birlikte gönderilir.
+- [x] 0.2 Bekleyenleri bitir:
   - Çalışma ağacındaki 5 dosyayı main'de commit et. cp1254 düzeltmesi Windows'ta gerekir; rapor rakamları tarihçe olarak kalır.
   - `feat/texture-kalite` worktree'sini gözden geçir ve testleri çalıştır. Worktree'de commit et, main'de `git merge feat/texture-kalite` ile birleştir.
   - PR #68'in dalını (`fix/fitting-burun-simetri`) main'de `git merge` ile birleştir, test et ve push et. GitHub PR'ı kendiliğinden birleşmiş sayar.
   - ✔ 8 Aralık: hackathonun 17 tanı betiği geçici klasörden `scripts/arsiv/`'e alındı. Sabit yolları ve içerikleri `scripts/arsiv/README.md`'de.
   - Ardından eski geçici klasördeki (`/private/tmp/claude-501/s/505830042782/scratchpad/`) `fit_cache.pkl`'yi ve log'ları sil; yüz verisinden türetilmişlerdir.
+  - ✔ 8 Aralık:
+    - 5 dosya: `4887f68` (cp1254) ve `a6bbd79` (R1 süreleri, YOLO-pose notu).
+    - Doku: `fd5d57a` worktree'de commit edildi, `0c2036a` ile birleşti. Testler geçti; Set B olmadığından benzerlik farkı ölçülmedi.
+    - PR #68: `566c759` ile birleşti (ofset sol-sağ simetrik).
+    - Geçici klasörden `fit_cache.pkl` ve bütün log'lar silindi; yalnız `scripts/arsiv/`'deki betiklerin kopyaları kaldı.
 - [x] 0.3 CLAUDE.md tek kişilik portföy projesine uyarlandı (8 Aralık).
   - İş doğrudan main'de yapılır; dal ve PR yok.
   - Sahiplik tablosu, dondurma saatleri ve dört kişilik merge kuralları kalktı. §3 (kişisel veri) aynen kaldı.
   - Oturum kancası (`scripts/git_guard.sh`) da buna göre uyarıyor.
-- [ ] 0.4 Yedek yolları görünür yap:
+- [x] 0.4 Yedek yolları görünür yap:
   - `/api/health` şunları listelesin: FLAME, YOLO-pose, YOLO-seg, ultralytics, cihaz (cuda/mps/cpu).
   - Her yedek yol işe `_warn` ile uyarı eklesin. Bugün `_warn` yalnız `FACE_NOT_FOUND` için çağrılıyor. Eklenecek durumlar:
     - FLAME yok
@@ -179,6 +187,19 @@ Amaç: hackathondan kalanları toparlamak, her değişikliği ölçebilen altyap
     - video okunamadı
   - Arayüz yer tutucu kafada ve düşen profilde görünür bir uyarı göstersin; metinler `tr.ts`'e eklenir.
   - `make doctor` hedefi yaz: varlıkları, paketleri ve cihazı denetler; bir şey eksikse kırmızı yazar ve sıfır olmayan kodla çıkar.
+  - ✔ 8 Aralık:
+    - `/api/health → components`: pipeline, flame, mediapipe, ultralytics, yolo_pose, yolo_seg (`backend/app/core/components.py`). Cihaz zaten `device` alanındaydı. Eksik bileşende arayüz başlığında turuncu uyarı çıkar.
+    - 10 yeni uyarı kodu (`errors.py → JOB_ONLY_CODES`, tablo `docs/api.md`'de):
+      - FLAME yok → `PLACEHOLDER_HEAD`.
+      - Bulgu: hiçbir görünümde PnP tutmazsa `fit_multiview` ortalama FLAME döndürüyordu ve topoloji yine FLAME2023 diyordu. Artık `AVERAGE_FACE` verir.
+      - Profil düştü → `PROFILE_DROPPED`, `OBLIQUE_DROPPED`.
+      - Hiza tutmadı → `PROFILE_MISALIGNED`.
+      - İnce ayar reddedildi → `NOSE_REFINE_REJECTED`.
+      - Segmentasyon yok → `SEGMENTATION_MISSING`.
+      - Doku yedeğe düştü → `TEXTURE_FALLBACK`. Bir iç adım atlandıysa `TEXTURE_DEGRADED`.
+      - Video okunamadı ya da kullanılmadı → `VIDEO_NOT_USED`.
+    - Arayüzde `PLACEHOLDER_HEAD` ve `AVERAGE_FACE` modelin üstünde kırmızı "Bu model kişiye özgü değil" kutusunda çıkar. Ötekiler "Uyarılar" kutusunda.
+    - `make doctor`: FLAME ve MediaPipe'ı gerçekten yükler; cihazı, kalite ayarlarını ve git kancalarını denetler. Mac'te yeşil. `HAFIF=1` model yüklemez.
 - [ ] 0.5 Değerlendirme betiği: `scripts/eval_likeness.py` ve `make eval KISI=<kisi>`.
   - **Girdi:** iş çıktısı (`model.glb`, `metadata.json`) ve `data/capture/<kisi>/B/`.
   - **Set B kameraları:** modelden değil, fotoğraftan bulunur. Fotoğraftaki yüz noktaları, modelin noktalarına PnP ile eşlenir. Böylece akış kendi kendini notlamaz.
