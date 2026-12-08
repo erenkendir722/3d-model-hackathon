@@ -622,4 +622,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # Windows'ta Git Bash ya da yönlendirilmiş çıktı cp1254'tür; ✓ ve → yazarken çöker.
+    for _stream in (sys.stdout, sys.stderr):
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(encoding="utf-8")
     sys.exit(main())
