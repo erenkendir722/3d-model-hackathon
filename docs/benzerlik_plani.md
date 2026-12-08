@@ -236,6 +236,7 @@ Amaç: Yol 2'ye de taşınacak iyileştirmeleri yapmak ve Yol 2 başarısız olu
   - Hiza tutmazsa silüet kullanılmasın ve uyarı verilsin.
   - Mutlak bir kontur hatası sınırı konsun.
   - Profil kamerası oturtmada ön görünümle aynı ağırlığı almasın; çapraz kalibre gömme kullanılsın.
+  - YOLO-pose profil kamerası burun noktalarıyla kurulmasın (eval'de olduğu gibi yalnız nasion, subnasale, göz ve ağız köşesi, çene ucu). 8 Aralık ilk ölçümü: akışın ince ayar hizası iki profilde de tutmadı (artık 26 ve 32 px), ince ayar hizasız YOLO kamerasıyla sürdü; eval'de burunsuz kontura uymak için 6–13° dönme ve ~%8 ölçek gerekti.
 - [ ] 1.4 Yol 1'de şekil:
   - FLAME'in ilk 100 şekil bileşeni yerine hepsi, uygun bir öncülle kullanılsın.
   - Çıktı nötr ifadede kalsın, ama kameralar nötr mesh'e göre yeniden çözülsün; bu, doku kaymasını önler.

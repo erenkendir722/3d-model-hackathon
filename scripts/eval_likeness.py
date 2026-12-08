@@ -35,6 +35,9 @@ from pathlib import Path
 from typing import Any
 
 REPO = Path(__file__).resolve().parent.parent
+BACKEND_DIR = REPO / "backend"
+if str(BACKEND_DIR) not in sys.path:  # cd backend && python ../scripts/…: sys.path[0] betiğin klasörüdür
+    sys.path.insert(0, str(BACKEND_DIR))
 SCHEMA = "burun3d-eval/1"
 
 LABELS: dict[str, tuple[str, str]] = {  # anahtar → (Türkçe ad, birim)
@@ -165,6 +168,10 @@ def render_report(doc: dict[str, Any], json_path: Path, timings: dict[str, float
         lines.append(f"  {label:40} {_fmt(s.get(key), unit):>10}  {goal:>8}  {mark}")
         if key == "profile_contour_mm" and s.get("profile_contour_max_mm") is not None:
             lines.append(f"  {'  (bantta en büyük)':40} {_fmt(s['profile_contour_max_mm'], 'mm'):>10}")
+        if key == "landmark_mm" and s.get("landmark_profile_mm") is not None:
+            lines.append(
+                f"  {'  (profil, YOLO-pose; yalnız tanı)':40} {_fmt(s['landmark_profile_mm'], 'mm'):>10}"
+            )
     regions = s.get("color_de2000_by_region") or {}
     if regions:
         lines += [
@@ -176,7 +183,14 @@ def render_report(doc: dict[str, Any], json_path: Path, timings: dict[str, float
         text = STATUS_TEXT.get(view.get("status", "error"), view.get("status"))
         cam = view.get("camera")
         if cam:
-            text += f" ({cam['method']}, {cam['pnp_points']} nokta, yaw {cam['yaw_deg']:+.0f}°, pitch {cam['pitch_deg']:+.0f}°)"
+            text += f" ({cam['method']}, {cam['pnp_points']} nokta, yaw {cam['yaw_deg']:+.0f}°, pitch {cam['pitch_deg']:+.0f}°"
+            if cam.get("pnp_nose_points"):
+                text += ", burun noktalı PnP"
+            if cam.get("contour_rotation_deg") is not None:
+                text += (
+                    f", kontur hizası {cam['contour_rotation_deg']:+.1f}° ölçek {cam['contour_scale']:.3f}"
+                )
+            text += ")"
         lines.append(f"  {slot:8} {text}")
     d = doc["defects"]
     lines += [
@@ -184,6 +198,12 @@ def render_report(doc: dict[str, Any], json_path: Path, timings: dict[str, float
         (
             f"  Kusurlar: ters üçgen {d['flipped_faces']} · delik {d['holes']} · sivri {d['spikes']}"
             f" · FLAME'e göre en büyük fark {d['flame_residual_max_mm']} mm"
+            + (
+                " · sivri bölgeleri: "
+                + ", ".join(f"{REGION_NAMES.get(k, 'diğer')} {v}" for k, v in d["spikes_by_region"].items())
+                if d.get("spikes_by_region")
+                else ""
+            )
         ),
         "",
         "Süre: " + " · ".join(f"{k} {v:.1f} sn" for k, v in timings.items()),

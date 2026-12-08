@@ -52,6 +52,18 @@ ALAR_MP = (
 WIDTH_MP = (129, 358)
 
 MIN_PNP_POINTS = 6
+# YOLO-pose'un (profil) 18 noktasının çoğu burunda. PnP yalnız burun dışı yakın taraf noktalarını kullanır: burun
+# noktaları girerse burun hatası kameraya emilir ve kontur hizası bunu geri alamaz (kontur boyunca kayabilir).
+PROFILE_ANCHOR_MP = (
+    168,
+    2,
+    33,
+    263,
+    61,
+    291,
+    152,
+)  # nasion, subnasale, göz dış köşesi, ağız köşesi, çene ucu
+MIN_PROFILE_ANCHORS = 5
 BACKFACE_DOT = -0.15  # multiview_fit._solve_view_pnp ile aynı
 OCCLUSION_TOL_M = 0.003  # yüz noktası çizimdeki derinlikten bu kadar gerideyse görünmez sayılır
 MIN_REGION_PX = 200
@@ -141,9 +153,10 @@ def estimate_camera(
     mp_indices: np.ndarray,
     size: tuple[int, int],
     focal: float,
-) -> tuple[Camera, int, float] | None:
-    """PnP ile kamera: (kamera, kullanılan nokta sayısı, medyan artık px). Burunun şekil noktaları girmez;
-    YOLO-pose gözleminde (profil) yakın taraftaki bütün geçerli noktalar girer, kontur hizası ayrıca yapılır."""
+) -> tuple[Camera, int, float, bool] | None:
+    """PnP ile kamera: (kamera, nokta sayısı, medyan artık px, burun noktası kullanıldı mı). Burunun şekil
+    noktaları girmez. YOLO-pose gözleminde (profil) burun dışı yakın taraf noktaları girer; 5'ten azsa bütün
+    geçerli noktalar (o zaman burun hatası kameraya karışabilir: dördüncü değer True)."""
     import cv2
 
     width, height = size
@@ -152,17 +165,24 @@ def estimate_camera(
     use = np.isfinite(pts2d).all(axis=1)
     if obs.valid is not None:
         use &= obs.valid[mp_indices]
+    min_points, nose_used = MIN_PNP_POINTS, False
     if getattr(obs, "source", "mediapipe") == "mediapipe":
         from app.pipeline.flame.embedding import EYE_MP_SET
 
         use &= np.isin(mp_indices, sorted(EYE_MP_SET | set(LIP_MP) | set(PNP_EXTRA_MP)))
+    else:
+        anchors = use & np.isin(mp_indices, PROFILE_ANCHOR_MP)
+        if int(anchors.sum()) >= MIN_PROFILE_ANCHORS:
+            use, min_points = anchors, MIN_PROFILE_ANCHORS
+        else:
+            nose_used = True
 
     def solve(sel: np.ndarray, guess: tuple[np.ndarray, np.ndarray] | None) -> tuple | None:
-        if int(sel.sum()) < MIN_PNP_POINTS:
+        if int(sel.sum()) < min_points:
             return None
         obj, img = np.ascontiguousarray(points[sel]), np.ascontiguousarray(pts2d[sel])
-        if guess is None:
-            ok, rvec, tvec = cv2.solvePnP(obj, img, k_mat, None, flags=cv2.SOLVEPNP_EPNP)
+        if guess is None:  # SQPnP: az noktada da küresel en iyi (EPnP 5 noktada kararsız)
+            ok, rvec, tvec = cv2.solvePnP(obj, img, k_mat, None, flags=cv2.SOLVEPNP_SQPNP)
             if not ok:
                 return None
         else:
@@ -190,14 +210,37 @@ def estimate_camera(
         project(points, Camera(slot, k_mat, rot, sol[1].ravel(), width, height))[0] - pts2d, axis=1
     )
     keep = use & (resid <= max(3.0 * float(np.median(resid[use])), 3.0))
-    if MIN_PNP_POINTS <= int(keep.sum()) < int(use.sum()):
+    if min_points <= int(keep.sum()) < int(use.sum()):
         refined = solve(keep, sol)
         if refined is not None:
             sol, use = refined, keep
     rot = cv2.Rodrigues(sol[0])[0]
     cam = Camera(slot, k_mat, rot, sol[1].ravel().astype(np.float64), width, height)
     resid = np.linalg.norm(project(points[use], cam)[0] - pts2d[use], axis=1)
-    return cam, int(use.sum()), float(np.median(resid))
+    return cam, int(use.sum()), float(np.median(resid)), nose_used
+
+
+def align_profile_camera(
+    cam: Camera, model: EvalModel, flame_faces: np.ndarray, person: np.ndarray
+) -> tuple[Camera, dict[str, Any]]:
+    """±90°: PnP kamerasını burunsuz ön kontura (alından çeneye) 2B benzerlikle hizalar
+    (texture/profile_align.register_profile). Ölçülen burun bandı hizaya girmez.
+
+    Düzlem dışı açılar (yükseklik, sapma) PnP'den kalır ve zayıf belirlidir: gerçek profillerde yüksekliği ±10°
+    oynatmak burun kontur hatasını ±0,1 mm, IoU'yu 0,85–0,92 arasında değiştirdi (8 Aralık). Hizanın gerektirdiği
+    dönme ve ölçek büyükse modelin profil hattı (alın, çene) fotoğrafla uyuşmuyordur: yazılır."""
+    from app.pipeline.texture.profile_align import flame_profile_anchors, register_profile
+
+    anchors = flame_profile_anchors(model.flame_vertices, flame_faces)
+    reg = register_profile(model.flame_vertices, flame_faces, cam, person, anchors) if anchors else None
+    if reg is None:
+        return cam, {"method": "pnp (contour alignment failed)"}
+    return reg.camera, {
+        "method": "pnp+contour",
+        "contour_fit_px": reg.after_px,
+        "contour_scale": reg.scale,
+        "contour_rotation_deg": reg.rotation_deg,
+    }
 
 
 def camera_angles(cam: Camera, head_center: np.ndarray) -> tuple[float, float]:
@@ -421,7 +464,7 @@ def evaluate(
             views[slot] = {"status": "error", "detail": type(exc).__name__}
     if progress:
         progress("kusurlar")
-    defects = mesh_defects(model.flame_vertices, model.flame_faces, flame_faces)
+    defects = mesh_defects(model.flame_vertices, model.flame_faces, flame_faces, context["labels"], REGIONS)
     summary = summarize(views, defects)
     return {"views": views, "defects": defects, "summary": summary, "targets": check_targets(summary)}
 
@@ -448,22 +491,11 @@ def evaluate_view(slot: str, path: Path, model: EvalModel, context: dict[str, An
     fit = estimate_camera(slot, obs, points, normals, emb.mp_indices, (w, h), focal)
     if fit is None:
         return {"status": "pnp_failed", "landmark_source": obs.source}
-    cam, n_points, resid_px = fit
+    cam, n_points, resid_px, nose_used = fit
     masks = segmentation.segment(rgb)
-    method = "pnp"
+    profile_info: dict[str, Any] = {"method": "pnp"}
     if slot in PROFILE_VIEWS:
-        from app.pipeline.texture.profile_align import flame_profile_anchors, register_profile
-
-        anchors = flame_profile_anchors(model.flame_vertices, flame_faces)
-        reg = (
-            register_profile(model.flame_vertices, flame_faces, cam, masks.person, anchors)
-            if anchors
-            else None
-        )
-        if reg is not None:
-            cam, method = reg.camera, "pnp+contour"
-        else:
-            method = "pnp (contour alignment failed)"
+        cam, profile_info = align_profile_camera(cam, model, flame_faces, masks.person)
     render = context["renderer"].render(cam)
     yaw, pitch = camera_angles(cam, model.flame_vertices[:FLAME_HEAD_VERTEX_COUNT].mean(axis=0))
     exif = bool(image.focal_35mm and 14.0 <= image.focal_35mm <= 120.0)
@@ -473,8 +505,9 @@ def evaluate_view(slot: str, path: Path, model: EvalModel, context: dict[str, An
         "camera": {
             "yaw_deg": yaw,
             "pitch_deg": pitch,
-            "method": method,
+            **profile_info,
             "pnp_points": n_points,
+            "pnp_nose_points": nose_used,
             "pnp_residual_px": resid_px,
             "focal": "exif" if exif else "default",
         },
@@ -526,7 +559,21 @@ def summarize(views: dict[str, dict[str, Any]], defects: dict[str, Any]) -> dict
         "color_de2000_by_region": by_region,
         "lightness_diff_by_region": light,
         "sharpness_ratio": float(np.median(sharp)) if sharp else None,
-        "landmark_mm": mean(_values(views, "landmark_mm")),
+        # MediaPipe ile YOLO-pose noktaları aynı tanımda değil; YOLO profil hatası ayrı (tanı, hedefsiz)
+        "landmark_mm": mean(
+            [
+                v["landmark_mm"]
+                for v in views.values()
+                if v.get("landmark_source") == "mediapipe" and v.get("landmark_mm") is not None
+            ]
+        ),
+        "landmark_profile_mm": mean(
+            [
+                v["landmark_mm"]
+                for v in views.values()
+                if v.get("landmark_source") == "yolo_pose" and v.get("landmark_mm") is not None
+            ]
+        ),
         "ridge_lateral_mm": max(ridge) if ridge else None,
         "defects_total": int(defects["flipped_faces"] + defects["holes"] + defects["spikes"]),
     }

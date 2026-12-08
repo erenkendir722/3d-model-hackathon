@@ -149,7 +149,13 @@ def flame_reference(vertices: np.ndarray, iters: int = REFIT_ITERS) -> np.ndarra
         torch.set_num_threads(threads)
 
 
-def mesh_defects(vertices: np.ndarray, faces: np.ndarray, flame_faces: np.ndarray) -> dict[str, int]:
+def mesh_defects(
+    vertices: np.ndarray,
+    faces: np.ndarray,
+    flame_faces: np.ndarray,
+    region_labels: np.ndarray | None = None,
+    region_names: tuple[str, ...] = (),
+) -> dict[str, Any]:
     """FLAME topolojili modelde kusur sayıları. faces: modelin yüzleri (FLAME vertex indeksleriyle),
     flame_faces: tam FLAME topolojisi (delik karşılaştırması için)."""
     faces = np.asarray(faces, np.int64)
@@ -177,4 +183,14 @@ def mesh_defects(vertices: np.ndarray, faces: np.ndarray, flame_faces: np.ndarra
         "degenerate_faces": int(degenerate.sum()),
         "non_finite_vertices": non_finite,
         "flame_residual_max_mm": round(float(np.abs(v - ref)[used].max() * 1000.0), 2),
+        **_by_region(spikes, region_labels, region_names),
     }
+
+
+def _by_region(spikes: np.ndarray, labels: np.ndarray | None, names: tuple[str, ...]) -> dict[str, Any]:
+    """Sivri çıkıntıların bölgelere dağılımı (yalnız sayım); bölge dışı "diger"."""
+    if labels is None or not names:
+        return {}
+    counts = {name: int((spikes & (labels == i)).sum()) for i, name in enumerate(names)}
+    counts["diger"] = int((spikes & (labels < 0)).sum())
+    return {"spikes_by_region": {k: v for k, v in counts.items() if v}}

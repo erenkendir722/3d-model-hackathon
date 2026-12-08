@@ -32,7 +32,9 @@ Akışın kameraları (`metadata.cameras`) kullanılmaz. Her Set B fotoğrafın�
 
 - **Odak:** EXIF'ten gelir. EXIF yoksa akışın varsayımı kullanılır (0,78 × uzun kenar).
 - **Poz:** PnP, modelin kendi gömülü yüz noktalarına göre bulunur. Burnun şekil noktaları PnP'ye girmez; giren noktalar göz, dudak, çene ucu, glabella, nasion ve subnasale. Böylece burun hatası kameraya emilmez.
-- **±90°:** PnP'nin ardından kamera, burnu dışarıda bırakan ön kontura 2B hizalanır (`texture/profile_align.py`). Ölçülen burun bandı bu hizaya girmez.
+- **±90°:** MediaPipe profilde yüz bulamadığı için noktalar YOLO-pose'tan gelir. YOLO'nun 18 noktasının çoğu burundadır; PnP yalnız yakın taraftaki burun dışı 5 noktayı kullanır (nasion, subnasale, göz dış köşesi, ağız köşesi, çene ucu). Ardından kamera, burnu dışarıda bırakan ön kontura 2B hizalanır (`texture/profile_align.py`); ölçülen burun bandı bu hizaya girmez. Beş nokta yoksa bütün noktalar kullanılır ve `camera.pnp_nose_points: true` yazılır: o görünümde burun hatası kameraya karışmış olabilir.
+
+**Neden burun PnP'ye girmez (8 Aralık):** sentetik testte YOLO burun noktaları 15 px kaydırıldığında, burunlu PnP aynı model için bile 4,8 mm burun kontur hatası verdi; kontur hizası bunu düzeltemiyor, çünkü alından çeneye uzanan kontur boyunca kayabiliyor. Burunsuz PnP'de kamera 1° içinde kalıyor, kayma yalnız burun nokta hatasında görünüyor.
 
 ## Ölçüler
 
@@ -46,9 +48,9 @@ Akışın kameraları (`metadata.cameras`) kullanılmaz. Her Set B fotoğrafın�
 | `alar_position_mm` | **front ve below.** Kanat noktalarının (98, 327, 129, 358) ortalama konum hatası. | ≤ 1,0 |
 | `color_de2000_median` | **Bölge bölge ΔE2000:** alın, yanak, burun, dudak, göz çevresi, kulak, boyun. Model çizimi ve fotoğraf σ = 1,5 px bulanıklaştırılır, ΔE2000 piksel başına alınır. Her bölgede önce piksellerin, sonra görünümlerin medyanı alınır; sonuç bölgelerin medyanıdır. Yalnız fotoğrafın deri piksellerinde ölçülür. Ek alan: `lightness_diff_by_region` için + = model parlak. | medyan ≤ 4 |
 | `sharpness_ratio` | **Yüz bölgelerinde keskinlik.** \|Laplace(Gauss σ = 0,8)\| enerjisinin model/fotoğraf oranı; görünümlerin medyanı. 6 Aralık ölçümüyle aynı tanımdır. | ≥ 0,9 |
-| `landmark_mm` | **Gömülü yüz noktaları.** Görünen noktaların fotoğraftaki yerlerine ortalama uzaklığı. Yüz konturu noktaları sayılmaz, çünkü görünüme göre kayarlar. Görünümlerin ortalaması. | ≤ 1,5 |
+| `landmark_mm` | **Gömülü yüz noktaları, yalnız MediaPipe görünümleri** (front, 45'ler, below, above). Görünen noktaların fotoğraftaki yerlerine ortalama uzaklığı. Yüz konturu noktaları sayılmaz, çünkü görünüme göre kayarlar. Ek alan: `landmark_profile_mm` profillerdeki YOLO-pose hatasıdır; tanım ve doğruluk farklı olduğu için özete karışmaz, yalnız tanıdır. | ≤ 1,5 |
 | `ridge_lateral_mm` | **front ve above.** Burun sırtı noktalarının (nasion → uç) göz hattı boyunca yanal sapması; en büyüğü. | ≤ 1,0 |
-| `defects_total` | **Mesh kusurları:** ters üçgen + delik + sivri çıkıntı. Modele FLAME yeniden oturtulur ve kusur aradaki farkta aranır (`backend/app/eval/defects.py`). | 0 |
+| `defects_total` | **Mesh kusurları:** ters üçgen + delik + sivri çıkıntı. Modele FLAME yeniden oturtulur ve kusur aradaki farkta aranır (`backend/app/eval/defects.py`). `defects.spikes_by_region` sivri çıkıntıların bölgelere dağılımıdır. | 0 |
 
 Görünüm başına ayrıntı `views` altında, kusur sayıları `defects` altındadır. Kişinin yüzünün mutlak ölçüleri yazılmaz; yalnız farklar, oranlar ve sayımlar yazılır.
 
@@ -59,6 +61,8 @@ Görünüm başına ayrıntı `views` altında, kusur sayıları `defects` altı
   - Profilde kontur hizasının piksel nicemlemesi ~0,2–0,4 mm'lik bir taban bırakır.
   - Burun ucu 2 mm öne itilince `profile_contour_max_mm` 1,5 mm'yi aşar; kamera bundan etkilenmez.
 - **Gerçek fotoğraf:** doğruluk MediaPipe'ın nokta hatasıyla sınırlıdır: ~1–2 px, 1600 px'lik görüntüde ~0,3–0,5 mm.
+- **Profil kamerası:** düzlem dışı açılar (yükseklik, sapma) 5 noktadan gelir ve zayıf belirlidir. Gerçek profillerde yüksekliği ±10° oynatmak burun kontur hatasını ±0,1 mm, IoU'yu 0,85–0,92 arasında değiştirdi; IoU bu yüzden daha az güvenilirdir.
+- **Profil hizasının tanısı:** `camera.contour_rotation_deg` ve `camera.contour_scale`, burunsuz kontura uymak için kameranın ne kadar döndürülüp ölçeklendiğini gösterir. Büyük değer, modelin alından çeneye profil oranlarının fotoğrafla uyuşmadığını söyler.
 - **Saç:** Faz 2'ye kadar model saçsızdır. Bu yüzden IoU saçı saymaz, renk ölçüsü de saçı dışlar.
 
 ## Kayıtlar

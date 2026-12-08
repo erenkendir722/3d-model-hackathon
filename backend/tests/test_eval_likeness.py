@@ -309,16 +309,35 @@ class _Scene:
         _write_model(folder, vertices, self.faces, self.uvs, self.texture)
         return folder
 
-    def observation(self, rgb: np.ndarray, slot: str) -> object:  # landmarks.FaceObservation
-        from app.pipeline.landmarks import FaceObservation
+    def observation(
+        self, rgb: np.ndarray, slot: str, yolo: bool = False, nose_bias_px: float = 0.0
+    ) -> object:
+        """MediaPipe taklidi; yolo=True: YOLO-pose taklidi (yalnız yakın taraftaki 18 nokta, burun noktaları
+        nose_bias_px kadar aşağı kaymış: modelle fotoğrafın burnu uyuşmuyormuş gibi)."""
+        from app.pipeline import landmarks
 
         yaw = VIEW_ANGLES[slot][0]
-        pts = self.embedding.evaluate_numpy(self.truth, self.faces, oblique=abs(yaw) > 20)
+        oblique = abs(yaw) > 20 and not yolo  # eval YOLO gözleminde çapraz gömmeyi kullanmaz
+        pts = self.embedding.evaluate_numpy(self.truth, self.faces, oblique=oblique)
         px, _ = project(pts, self.cameras[slot])
         landmarks_px = np.full((478, 2), np.nan, np.float32)
         landmarks_px[self.embedding.mp_indices] = px
-        return FaceObservation(
-            landmarks_px=landmarks_px, landmarks_3d=np.zeros((478, 3), np.float32), yaw=yaw
+        if not yolo:
+            return landmarks.FaceObservation(
+                landmarks_px=landmarks_px, landmarks_3d=np.zeros((478, 3), np.float32), yaw=yaw
+            )
+        valid = np.zeros(478, bool)
+        valid[list(landmarks.POSE_MP_INDICES)] = True
+        valid[list(landmarks.POSE_PERSON_LEFT_MP if yaw > 0 else landmarks.POSE_PERSON_RIGHT_MP)] = False
+        out = np.where(valid[:, None], landmarks_px, np.nan).astype(np.float32)
+        nose = [m for m in landmarks.POSE_MP_INDICES if m not in (168, 2, 33, 263, 61, 291, 152)]
+        out[nose, 1] += nose_bias_px
+        return landmarks.FaceObservation(
+            landmarks_px=out,
+            landmarks_3d=np.zeros((478, 3), np.float32),
+            yaw=80.0 if yaw > 0 else -80.0,
+            source="yolo_pose",
+            valid=valid,
         )
 
     @staticmethod
@@ -433,3 +452,53 @@ def test_cli_writes_numbers_only_json(
     text = json_path.read_text(encoding="utf-8")
     assert str(tmp_path) not in text and ".png" not in text  # yol ya da dosya adı yazılmaz
     assert cli.main(["yok"]) == 2  # Set B yok
+
+
+def test_cli_runs_as_make_does() -> None:
+    """make eval gibi: cd backend && python ../scripts/eval_likeness.py. sys.path[0] betiğin klasörüdür;
+    betik backend'i kendisi eklemezse app bulunamaz (pytest pythonpath ayarı bunu gizler)."""
+    import os
+    import subprocess
+    import sys
+
+    script = Path(__file__).resolve().parents[2] / "scripts" / "eval_likeness.py"
+    proc = subprocess.run(
+        [sys.executable, str(script), "__olmayan_kisi__"],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"},
+    )
+    assert proc.returncode == 2, proc.stderr[-500:]
+    assert "Set B bulunamadı" in proc.stderr
+
+
+@needs_flame
+def test_profile_contour_is_robust_to_biased_yolo_points(
+    scene: _Scene, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """YOLO-pose'un 18 noktasının çoğu burunda: burun noktaları kaymışsa PnP kamerası şaşar. Burun kontur ölçüsü
+    yine de doğru kalmalı (kontur hizası düzlem içini düzeltir) ve YOLO nokta hatası özete karışmamalı."""
+    from app.pipeline import landmarks, segmentation
+
+    def fake(rgb: np.ndarray, slot: str | None = None) -> object:
+        return scene.observation(rgb, slot, yolo=slot in likeness.PROFILE_VIEWS, nose_bias_px=15.0)
+
+    monkeypatch.setattr(landmarks, "detect_with_fallback", fake)
+    monkeypatch.setattr(segmentation, "segment", _Scene.masks)
+    setb = tmp_path / "B"
+    setb.mkdir()
+    for slot in ("front", "right90"):
+        (setb / f"{slot}.png").write_bytes((scene.setb / f"{slot}.png").read_bytes())
+    result = _evaluate(scene, scene.model_dir(tmp_path, "same", scene.truth), setb)
+    view, summary = result["views"]["right90"], result["summary"]
+    assert view["landmark_source"] == "yolo_pose"
+    assert view["camera"]["method"] == "pnp+contour"
+    assert view["camera"]["pnp_nose_points"] is False and view["camera"]["pnp_points"] == 5
+    assert view["camera"]["yaw_deg"] == pytest.approx(90.0, abs=1.0)  # kaymış burun kamerayı bozmaz
+    assert view["camera"]["pitch_deg"] == pytest.approx(0.0, abs=1.0)
+    assert view["profile_contour_mm"] < 0.6
+    assert view["landmark_nose_mm"] > 3.0  # kayma burun nokta hatasında görünür, kamerada değil
+    assert summary["landmark_mm"] < 0.01  # yalnız MediaPipe görünümü (front)
+    assert summary["landmark_profile_mm"] == view["landmark_mm"]
