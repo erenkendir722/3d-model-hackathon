@@ -11,7 +11,8 @@ Kullanım:
     cd backend && uv run python ../scripts/eval_likeness.py <kisi> [--model KLASÖR] [--docs]
 
 Girdi: data/capture/<kisi>/A/ (front, right45, left45, right90, left90, video) ve data/capture/<kisi>/B/
-(aynı beş açı + below, above). Set B hiçbir zaman akışa girmez.
+(aynı beş açı + below, above; bir açının ek kareleri <açı>_2, <açı>_3 …, sayılar karelerin ortalaması).
+Set B hiçbir zaman akışa girmez.
 
 Çıktı: data/eval/<kisi>/<tarih-saat>_<commit>/ altında olcum.json; akış çalıştıysa model/ (model.glb,
 metadata.json). JSON yalnız sayı taşır: hata, oran, sayım, kamera açısı. Süreler JSON'a yazılmaz (iki çalıştırma
@@ -172,6 +173,11 @@ def render_report(doc: dict[str, Any], json_path: Path, timings: dict[str, float
             lines.append(
                 f"  {'  (profil, YOLO-pose; yalnız tanı)':40} {_fmt(s['landmark_profile_mm'], 'mm'):>10}"
             )
+        if key == "landmark_mm" and s.get("eye_aperture_mm") is not None:
+            lines.append(f"  {'  (göz kapağı açıklığı farkı)':40} {_fmt(s['eye_aperture_mm'], 'mm'):>10}")
+            lines.append(
+                f"  {'    işaretli (+ = model daha açık)':40} {_fmt(s['eye_aperture_signed_mm'], 'mm'):>10}"
+            )
     regions = s.get("color_de2000_by_region") or {}
     if regions:
         lines += [
@@ -181,6 +187,8 @@ def render_report(doc: dict[str, Any], json_path: Path, timings: dict[str, float
     lines.append("")
     for slot, view in doc["views"].items():
         text = STATUS_TEXT.get(view.get("status", "error"), view.get("status"))
+        if view.get("frames", 1) > 1:
+            text += f", {view['frames']} kare"
         cam = view.get("camera")
         if cam:
             text += f" ({cam['method']}, {cam['pnp_points']} nokta, yaw {cam['yaw_deg']:+.0f}°, pitch {cam['pitch_deg']:+.0f}°"
@@ -215,6 +223,20 @@ def render_report(doc: dict[str, Any], json_path: Path, timings: dict[str, float
 # ---------------------------------------------------------------- ana akış
 
 
+def claim_run_dir(parent: Path, name: str) -> Path:
+    """Ölçüm klasörünü atomik olarak ayırır. Ad saniye hassasiyetinde olduğundan aynı anda başlayan
+    iki ölçüm aynı klasöre yazıp birbirinin olcum.json'ını ezerdi; ad doluysa -2, -3… eki alır."""
+    parent.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while True:
+        path = parent / (name if n == 1 else f"{name}-{n}")
+        try:
+            path.mkdir()
+            return path
+        except FileExistsError:
+            n += 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Set B'de benzerlik ölçümü (yalnız sayı).")
     parser.add_argument("kisi", help="data/capture/<kisi>/ klasör adı")
@@ -231,7 +253,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Set B bulunamadı ya da boş: data/capture/{args.kisi}/B/ (§3 dosya adları)", file=sys.stderr)
         return 2
     version = version_info()
-    run_dir = REPO / "data" / "eval" / args.kisi / f"{datetime.now():%Y%m%d-%H%M%S}_{version['commit']}"
+    eval_root = REPO / "data" / "eval" / args.kisi
+    run_name = f"{datetime.now():%Y%m%d-%H%M%S}_{version['commit']}"
+    run_dir: Path | None = None  # ilk gerektiği anda ayrılır: hata yolunda boş klasör kalmaz
     timings: dict[str, float] = {}
     try:
         if args.model is not None:
@@ -240,6 +264,7 @@ def main(argv: list[str] | None = None) -> int:
             if not set_a.is_dir():
                 print(f"Set A bulunamadı: data/capture/{args.kisi}/A/", file=sys.stderr)
                 return 2
+            run_dir = claim_run_dir(eval_root, run_name)
             model_dir, source = run_dir / "model", "akış (Set A)"
             print("Set A akıştan geçiyor…", flush=True)
             timings["akış"] = run_pipeline(set_a, model_dir)
@@ -269,7 +294,8 @@ def main(argv: list[str] | None = None) -> int:
             **result,
         }
     )
-    run_dir.mkdir(parents=True, exist_ok=True)
+    if run_dir is None:
+        run_dir = claim_run_dir(eval_root, run_name)
     json_path = run_dir / "olcum.json"
     text = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
     json_path.write_text(text, encoding="utf-8")

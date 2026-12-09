@@ -8,6 +8,8 @@ docs/benzerlik_plani.md §2.2 ve Faz 0.5. Her Set B fotoğrafı için:
    burun hatası kameraya emilmesin. ±90° profilde YOLO-pose'un yakın taraf noktalarıyla PnP yapılır, ardından
    kamera burunsuz ön kontura 2B hizalanır (texture/profile_align.register_profile). Ölçülen burun bandı hizaya girmez.
 3. Model bu kameradan çizilir (render.py) ve fotoğrafla karşılaştırılır.
+4. Bir açının birden çok karesi varsa (`<açı>_2`, `<açı>_3` …) her kare kendi kamerasıyla ölçülür; açının sayıları
+   karelerin ortalamasıdır (merge_frames).
 
 Akışın kameraları (metadata.cameras) kullanılmaz: akış kendi kendini notlamaz. Set B hiçbir zaman girdi olmaz.
 Çıktı yalnız sayıdır: hata, oran, sayım ve kamera açısı. Kişinin yüzünün mutlak ölçüleri yazılmaz.
@@ -50,6 +52,8 @@ ALAR_MP = (
     358,
 )  # kanat tabanları ve kanatların en geniş noktası (landmarks.MP_LANDMARK_INDICES)
 WIDTH_MP = (129, 358)
+# Kapak orta noktaları (üst, alt): kişinin sağ ve sol gözü. Açıklık bu iki çiftin ortalamaları arasıdır (1.1)
+EYE_LID_MP = (((159, 158), (145, 153)), ((386, 385), (374, 380)))
 
 MIN_PNP_POINTS = 6
 # YOLO-pose'un (profil) 18 noktasının çoğu burunda. PnP yalnız burun dışı yakın taraf noktalarını kullanır: burun
@@ -88,16 +92,70 @@ TARGETS: dict[str, tuple[str, float]] = {
 # ---------------------------------------------------------------- girdiler
 
 
-def find_setb(folder: Path) -> dict[str, Path]:
-    """Set B klasöründe görünüm adı → dosya (uzantı serbest, büyük/küçük harf duyarsız)."""
+def find_setb(folder: Path) -> dict[str, list[Path]]:
+    """Set B klasöründe görünüm adı → kareler (uzantı serbest, büyük/küçük harf duyarsız).
+
+    Bir açının ek kareleri `<görünüm>_2`, `<görünüm>_3` … adıyla durur. Görünümün sayıları karelerin
+    ortalamasıdır (evaluate): tek karede profil konturu kareden kareye ~0,4 mm oynuyordu (9 Aralık).
+    Önce `<görünüm>` gelir, ekler numara sırasıyla."""
     from app.pipeline.io import IMAGE_SUFFIXES
 
-    found: dict[str, Path] = {}
+    found: dict[str, dict[int, Path]] = {}
     for path in sorted(folder.iterdir()) if folder.is_dir() else []:
-        stem = path.stem.lower()
-        if stem in SETB_VIEWS and path.suffix.lower() in IMAGE_SUFFIXES and stem not in found:
-            found[stem] = path
-    return found
+        if path.suffix.lower() not in IMAGE_SUFFIXES:
+            continue
+        slot, _, num = path.stem.lower().partition("_")
+        index = 1 if not num else (int(num) if num.isdigit() and int(num) >= 2 else None)
+        if slot in SETB_VIEWS and index is not None:
+            found.setdefault(slot, {}).setdefault(index, path)
+    return {slot: [frames[i] for i in sorted(frames)] for slot, frames in found.items()}
+
+
+FRAME_SPREAD_KEYS = (
+    "profile_contour_mm",
+    "profile_contour_signed_mm",
+    "profile_iou",
+    "landmark_mm",
+    "eye_aperture_signed_mm",
+    "nose_width_mm",
+    "alar_position_mm",
+    "sharpness_ratio",
+)
+
+
+def merge_frames(results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Bir açının kare sonuçlarını birleştirir: sayılar ortalanır (sayımlar yuvarlanır), sözlükler anahtar
+    anahtar birleşir, metin ilk karedendir, evet/hayır herhangi bir karede evetse evettir. Yalnız ölçülebilen
+    kareler girer; hiçbiri ölçülemediyse ilk karenin durumu döner. `frames`: birleşen kare sayısı;
+    `frame_values`: ana ölçülerin kare kare değerleri (yayılım için)."""
+    ok = [r for r in results if r.get("status") == "ok"]
+    if not ok:
+        return dict(results[0]) if results else {"status": "missing"}
+
+    def merge(values: list[Any]) -> Any:
+        present = [v for v in values if v is not None]
+        if not present:
+            return None
+        if all(isinstance(v, bool) for v in present):
+            return any(present)
+        if all(isinstance(v, int | float) and not isinstance(v, bool) for v in present):
+            mean = float(np.mean(present))
+            return round(mean) if all(isinstance(v, int) for v in present) else mean
+        if all(isinstance(v, dict) for v in present):
+            keys = list(dict.fromkeys(k for v in present for k in v))
+            return {k: merge([v.get(k) for v in present]) for k in keys}
+        return present[0]
+
+    out = merge(ok)
+    # Yüz noktası ölçüleri kaynağa bağlı (MediaPipe ile YOLO-pose noktaları aynı tanımda değil): yalnız ilk
+    # karenin kaynağındaki kareler ortalanır
+    same = [r for r in ok if r.get("landmark_source") == ok[0].get("landmark_source")]
+    for key in [k for k in out if k.startswith("landmark")]:
+        out[key] = merge([r.get(key) for r in same])
+    out["frames"] = len(ok)
+    if len(ok) > 1:
+        out["frame_values"] = {k: [r.get(k) for r in ok] for k in FRAME_SPREAD_KEYS if k in out}
+    return out
 
 
 @lru_cache(maxsize=1)
@@ -288,7 +346,40 @@ def landmark_errors(
         sel = ok & np.isin(mp_indices, sorted(group))
         if sel.any():
             out[f"landmark_{key}_mm"] = float(err[sel].mean())
+    out.update(eye_aperture_errors(proj, z, target, ok, mp_indices, cam.K[0, 0]))
     return out
+
+
+def eye_aperture_errors(
+    proj: np.ndarray, z: np.ndarray, target: np.ndarray, ok: np.ndarray, mp_indices: np.ndarray, focal: float
+) -> dict[str, float]:
+    """Kapak açıklığı farkı (mm, + = model daha açık) ve üst kapağın yeri (+ = modelde yukarıda), fotoğraftaki
+    alt → üst kapak yönünde (baş eğikse de doğru). Bir gözün dört noktası da görünmüyorsa o göz sayılmaz."""
+    pos = {int(m): i for i, m in enumerate(mp_indices)}
+    signed, upper = [], []
+    for up_mp, lo_mp in EYE_LID_MP:
+        if any(m not in pos for m in (*up_mp, *lo_mp)):
+            continue
+        iu, il = [pos[m] for m in up_mp], [pos[m] for m in lo_mp]
+        if not ok[iu + il].all():
+            continue
+        top, bottom = target[iu].mean(axis=0), target[il].mean(axis=0)
+        photo_px = float(np.linalg.norm(top - bottom))
+        if photo_px < 1.0:  # kapalı göz: yön tanımsız
+            continue
+        axis = (top - bottom) / photo_px
+        model_px = float((proj[iu].mean(axis=0) - proj[il].mean(axis=0)) @ axis)
+        depth = float(z[iu + il].mean())
+        signed.append(float(_mm(model_px - photo_px, depth, focal)))
+        upper.append(float(_mm((proj[iu].mean(axis=0) - top) @ axis, depth, focal)))
+    if not signed:
+        return {}
+    return {
+        "eye_aperture_mm": float(np.mean(np.abs(signed))),
+        "eye_aperture_signed_mm": float(np.mean(signed)),
+        "eye_upper_lid_mm": float(np.mean(upper)),
+        "eyes_measured": len(signed),
+    }
 
 
 def _mp_points(
@@ -456,13 +547,16 @@ def evaluate(
         if slot not in photos:
             views[slot] = {"status": "missing"}
             continue
-        if progress:
-            progress(slot)
-        try:
-            views[slot] = evaluate_view(slot, photos[slot], model, context)
-        except Exception as exc:  # bir görünümün hatası ölçümü durdurmaz
-            log.exception("görünüm ölçülemedi: %s", slot)
-            views[slot] = {"status": "error", "detail": type(exc).__name__}
+        results: list[dict[str, Any]] = []
+        for i, path in enumerate(photos[slot]):
+            if progress:
+                progress(slot if len(photos[slot]) == 1 else f"{slot} ({i + 1}/{len(photos[slot])})")
+            try:
+                results.append(evaluate_view(slot, path, model, context))
+            except Exception as exc:  # bir karenin hatası ölçümü durdurmaz
+                log.exception("görünüm ölçülemedi: %s (%d. kare)", slot, i + 1)
+                results.append({"status": "error", "detail": type(exc).__name__})
+        views[slot] = merge_frames(results)
     if progress:
         progress("kusurlar")
     defects = mesh_defects(model.flame_vertices, model.flame_faces, flame_faces, context["labels"], REGIONS)
@@ -575,6 +669,9 @@ def summarize(views: dict[str, dict[str, Any]], defects: dict[str, Any]) -> dict
                 if v.get("landmark_source") == "yolo_pose" and v.get("landmark_mm") is not None
             ]
         ),
+        "eye_aperture_mm": mean(_values(views, "eye_aperture_mm")),
+        "eye_aperture_signed_mm": mean(_values(views, "eye_aperture_signed_mm")),
+        "eye_upper_lid_mm": mean(_values(views, "eye_upper_lid_mm")),
         "ridge_lateral_mm": max(ridge) if ridge else None,
         "defects_total": int(defects["flipped_faces"] + defects["holes"] + defects["spikes"]),
     }

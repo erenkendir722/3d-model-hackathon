@@ -28,8 +28,11 @@
 - [ ] Faz 4: Uygulamaya bağlama
 - [ ] Faz 5: Portföy paketi
 
-**Son ölçüm (9 Aralık, gerçek Set B, burun ince ayarı kapalı; `make eval`, 3090):**
-- Sayılar: profil burun konturu 1,35 mm (6 profil karesi, sabit kamerayla 1,02), ±90° IoU 0,941, ΔE2000 5,35, keskinlik 0,81, yüz noktası hatası 1,84 mm, kanat konumu 0,92 mm, burun genişliği 0,94 mm, sırt sapması 0,86 mm, 0 kusur.
+**Son ölçüm (9 Aralık, gerçek Set B, açı başına 3 kare, burun ince ayarı kapalı; `make eval`, 3090, `054e07b`):**
+- Sayılar: profil burun konturu 1,02 mm (işaretli −0,13; sağ 1,21, sol 0,83; bantta en büyük, kare ortalaması 2,74), ±90° IoU 0,927, ΔE2000 5,46, keskinlik 0,82, yüz noktası hatası 1,82 mm, kanat konumu 0,94 mm, burun genişliği 0,83 mm, sırt sapması 0,53 mm, 0 kusur.
+- Göz kapağı açıklığı farkı 2,97 mm (+ = model daha açık; üst kapak +2,24 mm yukarıda). Görünüm başına 2,6–3,7 mm, kareler arası yayılım ±0,4 mm.
+- Ön, ±45° ve ±90° her biri 3 karenin ortalaması; alttan ve üstten tek kare. Tek kareli eski ölçümle (profil 1,35 mm, IoU 0,941 …) karşılaştırılmaz.
+- Aynı ölçümde ince ayar açıkken (`3cab691`'in varsayılanı): profil 2,25 mm, yüz noktası 1,60 mm, kanat 0,76 mm, genişlik 0,74 mm, 12 sivri.
 - Eski sayılar (profil 1,69 mm, ΔE 4,28, yüz noktası 1,45 mm …) kopya Set B'de, yani modelin kendi girdisinde ölçülmüştü. Karşılaştırmada kullanılmaz.
 - Puan kartı (Faz 0 başlangıcı) 9,0 / 20: A1 3,0 · A2 2,5 · A3 1,0 · A4 0,5 · A5 2,0. Yeniden puanlama Faz 1 sonunda.
 - Başlangıç kaydı: `docs/sonuclar/`.
@@ -108,7 +111,8 @@
 **Sırada:**
 - 9 Aralık'tan itibaren 3090'da (§9): önce Faz 1'in açık maddeleri, sonra fazlar sırayla.
 - Faz 1'in kalan maddeleri: 1.1, 1.4, 1.6.
-- Set B'nin profil ölçüsü açı başına 3 kareye çıkarılsın: tek karenin SS'si 0,4 mm, kararı taşımıyor (Durum, 9 Aralık).
+- ✔ 9 Aralık: Set B ölçümü açı başına 3 kare. `make eval` bir açının `<açı>_2`, `<açı>_3` karelerini de ölçüp ortalar; JSON'da `frames` ve kare kare `frame_values` durur. Aynı anda başlayan ölçümler artık ayrı klasöre yazılır (`-2` eki).
+- ✔ 9 Aralık: `make eval` göz kapağı açıklığını da ölçer (1.1). Ölçü: kapak orta noktaları arası, fotoğraftaki alt → üst kapak yönünde. Model − foto, + = model daha açık; üst kapağın yeri ayrıca. Şimdilik yalnız tanı, hedefi yok.
 - Set A'nın iki profili koyu arka planla yeniden çekilirse silüetli burun ince ayarı yeniden denenir (Durum, 9 Aralık).
 - Renk kapısı tutmuyor (gerçek Set B'de 5,35; hedef ≤ 4). Set B başka gün ve başka ışıkta çekildi; fark çözünürlükten değil ışık ve pozlamadan gelir. Aday kollar 1.2 notunda.
 - Kafa arkası ve ense gözle kontrol edilecek (A2).
@@ -213,11 +217,11 @@ Video ve ±90° fotoğraflar artık zorunlu girdi. En yüksek benzerlik için ik
    - **Yardımcı yoksa:** kişi döner sandalyede yavaşça döner, telefon sehpada sabit durur. Işık tutarlılığı daha kötüdür; yalnız yedek olarak kullanılır.
 
 **Set B: değerlendirme (hiçbir zaman girdi olmaz)**
-- Aynı beş açının ikinci fotoğrafları.
+- Aynı beş açının ikinci fotoğrafları, açı başına 3 kare. Ölçüm her açıda karelerin ortalamasını alır; tek karede profil konturu kareden kareye ~0,4 mm oynuyordu (9 Aralık).
 - Bir alttan çekim (A4 için) ve bir ~30° yukarıdan çekim.
 - Set A'dan birkaç dakika sonra, aynı ortamda çekilir.
 
-**Klasör:** `data/capture/<kisi>/A/` ve `data/capture/<kisi>/B/`. `data/` git'in yok saydığı klasörlerdendir. Dosya adları: `front`, `right45`, `left45`, `right90`, `left90`, `video`; Set B'nin ek çekimleri `below` (alttan) ve `above` (~30° yukarıdan). Uzantı olduğu gibi kalır.
+**Klasör:** `data/capture/<kisi>/A/` ve `data/capture/<kisi>/B/`. `data/` git'in yok saydığı klasörlerdendir. Dosya adları: `front`, `right45`, `left45`, `right90`, `left90`, `video`; Set B'nin ek çekimleri `below` (alttan) ve `above` (~30° yukarıdan). Bir açının ek kareleri `<açı>_2`, `<açı>_3` (ör. `right90_2.heic`). Uzantı olduğu gibi kalır.
 
 ## 4. Mimari
 

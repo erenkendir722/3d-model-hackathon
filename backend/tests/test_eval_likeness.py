@@ -164,9 +164,60 @@ def test_load_model_rejects_placeholder(tmp_path: Path) -> None:
 
 
 def test_find_setb_and_targets(tmp_path: Path) -> None:
-    for name in ("FRONT.jpg", "right90.png", "below.heic", "notes.txt", "extra.jpg"):
+    names = (
+        "FRONT.jpg",
+        "right90.png",
+        "right90_3.heic",
+        "right90_2.heic",
+        "below.heic",
+        "notes.txt",
+        "extra.jpg",
+    )
+    for name in (*names, "front_1.jpg", "left45_x.jpg", "right90_2.txt"):
         (tmp_path / name).write_bytes(b"")
-    assert sorted(likeness.find_setb(tmp_path)) == ["below", "front", "right90"]
+    found = likeness.find_setb(tmp_path)
+    assert sorted(found) == ["below", "front", "right90"]
+    assert [p.name for p in found["right90"]] == ["right90.png", "right90_2.heic", "right90_3.heic"]
+    assert [p.name for p in found["front"]] == ["FRONT.jpg"]  # _1 ek kare sayılmaz
+    _check_targets_and_rounding()
+
+
+def test_merge_frames_averages_numbers_and_keeps_landmark_source() -> None:
+    def frame(source: str, contour: float, lm: float, points: int, nose_pnp: bool) -> dict:
+        camera = {"method": "pnp+contour", "yaw_deg": 80.0 + contour, "pnp_points": points}
+        return {
+            "status": "ok",
+            "landmark_source": source,
+            "camera": {**camera, "pnp_nose_points": nose_pnp},
+            "landmark_mm": lm,
+            "profile_contour_mm": contour,
+            "color_de2000": {"burun": contour},
+        }
+
+    merged = likeness.merge_frames(
+        [
+            frame("yolo_pose", 1.0, 4.0, 5, False),
+            {"status": "no_face"},  # ölçülemeyen kare ortalamaya girmez
+            frame("yolo_pose", 2.0, 6.0, 6, True),
+            frame("mediapipe", 3.0, 1.0, 30, False),
+        ]
+    )
+    assert merged["status"] == "ok" and merged["frames"] == 3
+    assert merged["profile_contour_mm"] == pytest.approx(2.0)
+    assert merged["color_de2000"]["burun"] == pytest.approx(2.0)
+    assert merged["camera"]["method"] == "pnp+contour" and merged["camera"]["yaw_deg"] == pytest.approx(82.0)
+    assert merged["camera"]["pnp_points"] == 14  # sayım yuvarlanır: 41 / 3
+    assert merged["camera"]["pnp_nose_points"] is True  # bir karede bile burun noktası girdiyse
+    assert merged["landmark_source"] == "yolo_pose"
+    assert merged["landmark_mm"] == pytest.approx(5.0)  # yalnız ilk karenin kaynağındaki kareler
+    assert merged["frame_values"]["profile_contour_mm"] == [1.0, 2.0, 3.0]
+    assert likeness.merge_frames([{"status": "no_face"}]) == {"status": "no_face"}
+    single = likeness.merge_frames([frame("mediapipe", 1.5, 1.2, 31, False)])
+    assert single["frames"] == 1 and "frame_values" not in single
+    assert single["camera"]["pnp_points"] == 31 and single["profile_contour_mm"] == 1.5
+
+
+def _check_targets_and_rounding() -> None:
     targets = likeness.check_targets({"profile_contour_mm": 0.8, "profile_iou": 0.90, "defects_total": 0})
     assert targets["profile_contour_mm"]["met"] is True
     assert targets["profile_iou"]["met"] is False
@@ -421,11 +472,7 @@ def test_nose_error_is_measured_not_absorbed_by_camera(scene: _Scene, tmp_path: 
     assert same == _evaluate(scene, scene.model_dir(tmp_path, "same2", scene.truth), setb)  # belirlenimci
 
 
-@needs_flame
-@pytest.mark.usefixtures("fake_detectors")
-def test_cli_writes_numbers_only_json(
-    scene: _Scene, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
-) -> None:
+def _load_cli():
     import importlib.util
 
     script = Path(__file__).resolve().parents[2] / "scripts" / "eval_likeness.py"
@@ -433,6 +480,27 @@ def test_cli_writes_numbers_only_json(
     assert spec is not None and spec.loader is not None
     cli = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cli)
+    return cli
+
+
+def test_cli_run_dir_is_never_shared(tmp_path: Path) -> None:
+    """Aynı saniyede başlayan iki ölçüm aynı klasöre yazıp birbirinin JSON'ını ezmez."""
+    claim = _load_cli().claim_run_dir
+    dirs = [claim(tmp_path / "eval" / "deneme", "20261209-141654_abc1234") for _ in range(3)]
+    assert [d.name for d in dirs] == [
+        "20261209-141654_abc1234",
+        "20261209-141654_abc1234-2",
+        "20261209-141654_abc1234-3",
+    ]
+    assert all(d.is_dir() and not any(d.iterdir()) for d in dirs)
+
+
+@needs_flame
+@pytest.mark.usefixtures("fake_detectors")
+def test_cli_writes_numbers_only_json(
+    scene: _Scene, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    cli = _load_cli()
     monkeypatch.setattr(cli, "REPO", tmp_path)  # git deposu değil: sürüm "bilinmiyor"
     setb = tmp_path / "data" / "capture" / "deneme" / "B"
     setb.mkdir(parents=True)
@@ -502,3 +570,37 @@ def test_profile_contour_is_robust_to_biased_yolo_points(
     assert view["landmark_nose_mm"] > 3.0  # kayma burun nokta hatasında görünür, kamerada değil
     assert summary["landmark_mm"] < 0.01  # yalnız MediaPipe görünümü (front)
     assert summary["landmark_profile_mm"] == view["landmark_mm"]
+
+
+def test_eye_aperture_errors_signed_along_the_lid_axis() -> None:
+    """Açıklık farkı fotoğraftaki alt → üst kapak yönünde ölçülür: baş eğikken de aynı sonuç (1.1)."""
+    mp = np.array([159, 158, 145, 153, 386, 385, 374, 380, 1])
+    target = np.array(
+        [
+            [100, 100],
+            [104, 100],
+            [100, 110],
+            [104, 110],
+            [200, 100],
+            [204, 100],
+            [200, 110],
+            [204, 110],
+            [0, 0],
+        ],
+        dtype=np.float64,
+    )
+    proj = target.copy()
+    proj[[0, 1], 1] -= 3.0  # sağ gözün üst kapağı modelde 3 px yukarıda: göz 3 px daha açık
+    z, focal = np.full(len(mp), 0.5), 500.0  # 1 px = 1 mm
+    ok = np.ones(len(mp), dtype=bool)
+    out = likeness.eye_aperture_errors(proj, z, target, ok, mp, focal)
+    assert out == pytest.approx(
+        {"eye_aperture_mm": 1.5, "eye_aperture_signed_mm": 1.5, "eye_upper_lid_mm": 1.5, "eyes_measured": 2}
+    )
+    rot = np.array([[0.0, -1.0], [1.0, 0.0]])  # baş 90° eğik: sayılar değişmez
+    assert likeness.eye_aperture_errors(proj @ rot.T, z, target @ rot.T, ok, mp, focal) == pytest.approx(out)
+    ok[2] = False  # sağ gözün alt kapağı görünmüyor: yalnız sol göz sayılır
+    assert likeness.eye_aperture_errors(proj, z, target, ok, mp, focal) == pytest.approx(
+        {"eye_aperture_mm": 0.0, "eye_aperture_signed_mm": 0.0, "eye_upper_lid_mm": 0.0, "eyes_measured": 1}
+    )
+    assert likeness.eye_aperture_errors(proj, z, target, ok, mp[:4], focal) == {}  # sol göz noktası yok
