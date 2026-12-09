@@ -412,7 +412,7 @@ def test_doku_yedegi_uyarisi(monkeypatch):
 )
 def test_maske_ve_doku_ic_adim_uyarisi(monkeypatch, segment_fails, degraded, expected):
     pytest.importorskip("xatlas")
-    monkeypatch.setenv("BURUN_TEXTURE_SIZE", "2048")  # yüksek çözünürlüklü kaynak aranmasın
+    monkeypatch.setenv("BURUN_TEXTURE_SIZE", "1024")  # atlas ≤ 1600 px: yüksek çözünürlüklü kaynak aranmaz
     get_settings.cache_clear()
 
     def segment(image, use_yolo=True):

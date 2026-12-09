@@ -5,6 +5,7 @@
                    ağırlık = görünürlük × max(0, n·v)^k × kenar sönümü
     blending.py    v1 ağırlıklı ortalama, push-pull dolgu (padding dahil); v2 renk eşitleme (L*a*b*)
     multiband.py   v2 çok bantlı harmanlama (UV Laplacian piramidi; BURUN_TEXTURE_MULTIBAND), hata → v1
+    hair_fill.py   görülmeyen kafa arkası, ense, tepe: gerçek saç ve deri texel'lerinden; hata → sentetik
 
 bake_texture(...) mesh'ten bağımsızdır: yer tutucu kafada da oturtulmuş FLAME'de de aynı çalışır.
 """
@@ -31,6 +32,7 @@ from app.pipeline.texture.blending import (
     seed_flame_back_of_head,
     to_jpeg,
 )
+from app.pipeline.texture.hair_fill import fill_back_of_head
 from app.pipeline.texture.multiband import blend_views
 from app.pipeline.texture.projection import (
     EYE_MASK_MARGIN_PX,
@@ -188,7 +190,10 @@ def bake_texture(
     coverage: dict[str, float] = {}
     per_view_w: list[np.ndarray] = []
     per_view_px: list[np.ndarray] = []
-    hair_samples: list[np.ndarray] = []
+    hair_samples: list[np.ndarray] = []  # yalnız yedek (sentetik tohum) için
+    # Texel'in saç oranı: görünümün saç maskesi, renkle aynı ağırlıkla (hair_fill sınıfı: saç ya da deri)
+    hair_acc = np.zeros(len(points), np.float32)
+    hair_w = np.zeros(len(points), np.float32)
 
     side_views = {cam.view for cam, _ in views if side_only and cam.view in side_only}
     if len(side_views) == len(views) or not is_flame:
@@ -235,6 +240,13 @@ def bake_texture(
             w = w * np.float32(VIDEO_VIEW_WEIGHT)
         if zone is not None and cam.view in side_views:
             w = w * (zone * np.float32(SIDE_VIEW_WEIGHT))
+        hair_mask = getattr(m_obj, "hair", None) if m_obj is not None else None
+        if is_flame and hair_mask is not None and hair_mask.shape == (cam.height, cam.width):
+            sel = np.flatnonzero(w > 0)
+            xi = np.clip(np.round(px[sel, 0]).astype(np.int32), 0, cam.width - 1)
+            yi = np.clip(np.round(px[sel, 1]).astype(np.int32), 0, cam.height - 1)
+            hair_acc[sel] += w[sel] * hair_mask[yi, xi]
+            hair_w[sel] += w[sel]
         per_view_w.append(w)
         per_view_px.append(px)
         coverage[cam.view] = round(float((w > 0).mean()), 3)
@@ -269,6 +281,7 @@ def bake_texture(
         wsum += w
 
     covered = wsum > 1e-6
+    seen = covered  # görünümlerden gelen texel'ler; bölge dolgusu yeni dizi döndürür, bu değişmez
     texel_color = np.zeros((len(points), 3), np.float32)
     texel_color[covered] = acc[covered] / wsum[covered, None]
     unseen = round(float(1 - covered.mean()), 3)
@@ -292,12 +305,34 @@ def bake_texture(
             degraded.append("region_fill")
         lap("regions")
 
-    if is_flame and masks is not None:
-        texel_color, fill_covered = seed_flame_back_of_head(
-            texel_color, covered, points, texel_n, hair_samples
-        )
-    else:
-        fill_covered = covered
+    fill_covered = covered
+    if is_flame:
+        hair_frac = None
+        if hair_w.any():
+            hair_frac = np.where(hair_w > 0, hair_acc / np.maximum(hair_w, 1e-12), 0.0).astype(np.float32)
+        del hair_acc, hair_w
+        try:
+            texel_color, fill_covered = fill_back_of_head(
+                faces,
+                raster.tri_id,
+                raster.bary,
+                points,
+                texel_n,
+                texel_color,
+                covered,
+                seen,
+                hair_frac=hair_frac,
+                head_vertex_count=FLAME_HEAD_VERTEX_COUNT,
+                exclude=None if ear_mask is None else ear_mask > 0.3,
+            )
+        except Exception:
+            log.exception("kafa arkası gerçek saç ve deriyle doldurulamadı, sentetik tohuma düşülüyor")
+            degraded.append("back_fill")
+            if masks is not None:
+                texel_color, fill_covered = seed_flame_back_of_head(
+                    texel_color, covered, points, texel_n, hair_samples
+                )
+        lap("back_fill")
 
     flat = np.zeros((size * size, 3), np.float32)
     flat[raster.texel_index[fill_covered]] = texel_color[fill_covered]

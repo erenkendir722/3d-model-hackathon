@@ -144,10 +144,12 @@ def test_texture_sources_scale_with_atlas(tmp_path) -> None:
     Image.fromarray(_gradient(300, 400)).resize((3000, 4000)).save(path, quality=90)
     ctx = orc.Context(inputs=orc.JobInputs(photos={"front": path}))
     cam = _camera("front", w=1200, h=1600)
-    assert orc._texture_sources(ctx, [cam], 2048) is None  # 2048: kamera görüntüsü zaten aynı yoğunlukta
+    assert orc._texture_sources(ctx, [cam], 1600) is None  # atlas kamera görüntüsünden büyük değil
     hi = orc._texture_sources(ctx, [cam, _camera("video_0", w=720, h=1280)], 3072)
     assert hi is not None and set(hi) == {"front"}
-    assert hi["front"].shape == (2400, 1800, 3)
+    assert hi["front"].shape == (3072, 2304, 3)  # uzun kenar en çok atlas kenarı kadar
+    full = orc._texture_sources(ctx, [cam], 4096)
+    assert full is not None and full["front"].shape == (4000, 3000, 3)  # 4096'da tam çözünürlük
     small = tmp_path / "small.jpg"
     Image.fromarray(_gradient(300, 400)).save(small)  # kaynak kameradan küçük: kullanılmaz
     ctx_small = orc.Context(inputs=orc.JobInputs(photos={"front": small}))

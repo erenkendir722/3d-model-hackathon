@@ -20,9 +20,11 @@ class Settings(BaseSettings):
     # FLAME oturtma. Kapalıysa yer tutucu kafa çıkar: arayüz geliştirme ya da test günü acil durum anahtarı.
     enable_fitting: bool = True
     enable_nose_refine: bool = True  # profil silüetiyle burun ince ayarı (oturtma açıkken)
-    # Doku atlası (texel). 3072'de renk fotoğrafın 2400 px'lik hâlinden örneklenir (orchestrator._texture_sources):
-    # fotoğrafla kıyasta ön görünüm keskinliği 2048'e göre 0,76 → 0,91; doku ~28 sn, tepe bellek aynı (M1, 8 GB).
-    texture_size: int = 3072
+    # Doku atlası (texel). 4096'da texel yüzde ~0,13 mm. Renk, fotoğrafın en çok atlas kenarı kadar hâlinden
+    # örneklenir; 12 MP'lik telefon fotoğrafı tam çözünürlükte (orchestrator._texture_sources). Set B'de
+    # (9 Aralık, Faz 1.2) 3072 ve 2400 px'e göre keskinlik 0,80 → 0,86. Doku 38 → 73 sn (kafa arkası
+    # dolgusu dahil), tepe bellek 1,7 → 2,5 GB (M1, 8 GB).
+    texture_size: int = 4096
     texture_equalize: bool = False  # v2 renk eşitleme (L*a*b*); dev setinde gözle kontrol edilince açılır
     # v2 çok bantlı harmanlama (UV Laplacian piramidi): dikişleri yumuşatır, hata olursa v1'e düşer. İnce bantta her
     # texel'i en iyi gören görünüm baskındır (texture/__init__.py VIEW_DOMINANCE_POWER): fotoğrafla kıyasta ön

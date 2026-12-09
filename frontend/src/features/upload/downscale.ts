@@ -1,8 +1,13 @@
-// İstemci tarafında fotoğraf küçültme: yükleme süresini kısaltır (hız bonusu). Sahip: Arda.
+// İstemci tarafında fotoğraf küçültme: yalnız dokunun kullanacağından büyük fotoğraflar küçülür. Sahip: Arda.
 // Asla hata fırlatmaz: bir şey ters giderse orijinal dosya gönderilir (backend io.py zaten küçültür).
 import { extractExifSegment, insertExifSegment, resetExifOrientation } from './exif';
 
-export const MAX_UPLOAD_SIDE = 2048;
+/**
+ * Backend doku kaynağını en çok atlas kenarı (BURUN_TEXTURE_SIZE, 4096) kadar okur
+ * (orchestrator._texture_sources). 12 MP'lik fotoğraf (4032 px) olduğu gibi gider; 24/48 MP'lik fotoğraf
+ * 4096'ya küçültülüp gönderilir.
+ */
+export const MAX_UPLOAD_SIDE = 4096;
 const JPEG_QUALITY = 0.92;
 /** Tarayıcının güvenle çözebildiği türler. HEIC/HEIF olduğu gibi gönderilir; backend dönüştürür. */
 const DECODABLE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);

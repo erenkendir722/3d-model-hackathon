@@ -65,8 +65,9 @@ PIVOT_KEYS = ("nasion", "pronasale", "subnasale")  # metadata.pivot (docs/api.md
 FIT_EXTENT_RANGE_M = (0.10, 0.45)
 # Burun ince ayarı profil kontur hatasını bundan fazla büyütürse oturtmanın burnu kalır (mm).
 REFINE_MAX_WORSENING_MM = 0.5
-# Doku kaynağının texel başına pikseli: 2048'lik atlas 1600 px'lik fotoğrafla aynı yoğunlukta (_texture_sources).
-TEXTURE_SOURCE_PX_PER_TEXEL = LONG_EDGE / 2048
+# Doku kaynağının uzun kenarı en çok atlas kenarının bu katıdır (_texture_sources): 4096'lık atlasta 4096 px.
+# 12 MP'lik telefon fotoğrafı (4032 px) küçültülmeden okunur; 24/48 MP'lik fotoğraf bellek için 4096'ya iner.
+TEXTURE_SOURCE_PX_PER_TEXEL = 1.0
 
 # Aşama bittiğinde ulaşılan ilerleme (bütçe oranlarına yakın: docs/architecture.md).
 PROGRESS: dict[str, float] = {
@@ -452,10 +453,11 @@ def _texture_sources(
 ) -> dict[str, np.ndarray] | None:
     """Dokunun renk örneklediği yüksek çözünürlüklü fotoğraflar (görünüm → RGB); gerekmiyorsa None.
 
-    2048'lik atlas, 1600 px'lik fotoğrafla aynı yoğunluktadır (yüzde ~0,25 mm). Büyük atlasta fotoğraf aynı
-    oranda büyük açılır (3072 → 2400 px); kaynak daha küçükse (ör. arayüzün 2048'e küçülttüğü JPEG) kendi boyutunda
-    kalır. Ağırlık ve maskeler kamera çözünürlüğünde kalır. Okunamayan fotoğrafta o görünüm eski görüntüyle
-    sürer ve `degraded` listesine "hires_sources" eklenir.
+    Fotoğraf, uzun kenarı en çok atlas kenarı kadar açılır. 4096'lık atlasta 12 MP'lik fotoğraf tam
+    çözünürlükte okunur: Set A'da yüzde ~0,11 mm/px, texel ~0,13 mm, 1600 px'lik kamera görüntüsü ~0,28 mm/px.
+    Kaynak kamera görüntüsünden büyük değilse o görünüm kamera görüntüsüyle sürer. Ağırlık ve maskeler kamera
+    çözünürlüğünde kalır. Okunamayan fotoğrafta o görünüm eski görüntüyle sürer ve `degraded` listesine
+    "hires_sources" eklenir.
     """
     long_edge = round(size * TEXTURE_SOURCE_PX_PER_TEXEL)
     if long_edge <= LONG_EDGE:

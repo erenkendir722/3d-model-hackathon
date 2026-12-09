@@ -56,17 +56,19 @@ def test_find_inputs_requires_three_photos(tmp_path: Path) -> None:
 
 def test_browser_upload_matches_frontend_rule(tmp_path: Path) -> None:
     big = tmp_path / "front.jpg"
-    _write_jpeg(big, 3000, 4000, orientation=6)  # telefon: 90° döndürülmüş
+    _write_jpeg(big, 3600, 4800, orientation=6)  # telefon: 90° döndürülmüş, 4096'dan büyük
     up = demo_timing.browser_upload("front", big, downscale=True)
-    assert (up.width, up.height) == (2048, 1536)  # yön uygulandı, uzun kenar 2048
-    assert (up.orig_width, up.orig_height) == (3000, 4000)
+    assert (up.width, up.height) == (4096, 3072)  # yön uygulandı, uzun kenar 4096
+    assert (up.orig_width, up.orig_height) == (3600, 4800)
     with Image.open(io.BytesIO(up.data)) as img:
-        assert img.size == (2048, 1536)
+        assert img.size == (4096, 3072)
         assert img.getexif().get(0x0112) == 1
 
-    small = tmp_path / "left45.jpg"
-    _write_jpeg(small, 600, 800)
-    assert demo_timing.browser_upload("left45", small, downscale=True).data == small.read_bytes()
+    # 12 MP'lik telefon fotoğrafı (4032 px) ve küçükler olduğu gibi gider: doku tam çözünürlükten örnekler
+    for slot, (w, h) in (("left45", (3024, 4032)), ("right45", (600, 800))):
+        path = tmp_path / f"{slot}.jpg"
+        _write_jpeg(path, w, h)
+        assert demo_timing.browser_upload(slot, path, downscale=True).data == path.read_bytes()
 
 
 def test_server_mode_only_accepts_local_addresses() -> None:

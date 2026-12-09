@@ -28,12 +28,16 @@
 - [ ] Faz 4: Uygulamaya bağlama
 - [ ] Faz 5: Portföy paketi
 
-**Son ölçüm (8 Aralık, Faz 1.3 sonrası):**
-- Sayılar: profil burun konturu 1,69 mm, ±90° IoU 0,882, ΔE2000 4,25, keskinlik 0,80, yüz noktası hatası 1,45 mm, kanat konumu 0,65 mm, burun genişliği 0,52 mm, sırt sapması 0,30 mm, 8 sivri çıkıntı.
+**Son ölçüm (9 Aralık, Faz 1.2 sonrası):**
+- Sayılar: profil burun konturu 1,69 mm, ±90° IoU 0,882, ΔE2000 4,28, keskinlik 0,86, yüz noktası hatası 1,45 mm, kanat konumu 0,65 mm, burun genişliği 0,52 mm, sırt sapması 0,30 mm, 8 sivri çıkıntı.
 - Puan kartı (Faz 0 başlangıcı) 9,0 / 20: A1 3,0 · A2 2,5 · A3 1,0 · A4 0,5 · A5 2,0. Yeniden puanlama Faz 1 sonunda.
 - Başlangıç kaydı: `docs/sonuclar/`.
 
-**Sırada:** Faz 1.2 (doku). Çıkış kapısında renk farkı tutmuyor (4,25; hedef ≤ 4). Açık: önden burun genişliği 0,28 → 0,52 mm (1.6 ile).
+**Sırada:**
+- Faz 1'in kalan maddeleri: 1.1, 1.4, 1.6.
+- Renk kapısı tutmuyor (4,28; hedef ≤ 4). Fark çözünürlükten değil ışık ve pozlamadan gelir; aday kollar 1.2 notunda.
+- Kafa arkası ve ense gözle kontrol edilecek (A2).
+- Açık: önden burun genişliği 0,28 → 0,52 mm (1.6 ile).
 
 **Başlangıçtaki repo durumu (8 Aralık):**
 - `main` = `4f09ab6`, hackathonun dondurma durumu.
@@ -244,9 +248,39 @@ Amaç: Yol 2'ye de taşınacak iyileştirmeleri yapmak ve Yol 2 başarısız olu
   - Göz küresinin yönü MediaPipe iris noktalarından gelsin.
   - Göz kapağı açıklığı ifade bileşenleriyle fotoğrafa uydurulsun.
   - Kapak dışında kalan göz küresinin kapak rengini alması 0.2'de worktree ile gelir; bu iki madde onun üstüne kurulur.
-- [ ] 1.2 Doku kaynağı:
+- [x] 1.2 Doku kaynağı (9 Aralık; keskinlik 0,80 → 0,86, ΔE 4,25 → 4,28):
   - Fotoğraflar 1600 px yerine tam çözünürlükten (≥3000 px) okunsun; atlas 4096 olsun.
   - Kulak arkası ve ense, sentetik saç deseni yerine en yakın gerçek saç piksellerinden doldurulsun.
+  - ✔ 8 Aralık, 1. adım (tam çözünürlük, atlas 4096):
+    - Atlas 3072 → 4096 (`texture_size`). Renk kaynağı en çok atlas kenarı kadar açılıyor (`TEXTURE_SOURCE_PX_PER_TEXEL` 0,78 → 1,0). 12 MP'lik fotoğraf (4032 px) artık 2400 px'e inmeden okunuyor.
+    - Arayüz yüklemede 2048 yerine 4096'ya küçültüyor (`MAX_UPLOAD_SIDE`).
+    - Geometri aşamaları ve ölçüm 1600 px'te kaldı (`io.LONG_EDGE`).
+    - Set B'de keskinlik (önce → sonra): toplam 0,80 → 0,86.
+      - Ön 0,88 → 0,94; sağ 45° 0,80 → 0,86; sol 45° 0,99 → 1,05.
+      - Sağ 90° 0,94 → 0,99; sol 90° 0,71 → 0,75; alt 0,69 → 0,75; üst 0,71 → 0,76.
+    - Set B'de ΔE (önce → sonra): 4,25 → 4,28. Bölge bölge alın 2,24 → 2,34, yanak 3,68 → 3,61, boyun 4,25 → 4,16.
+    - Geometri ölçüleri değişmedi.
+  - ✔ 9 Aralık, 2. adım (kafa arkası gerçek saç ve deriden, `texture/hair_fill.py`):
+    - Görülmeyen kafa arkası, ense ve tepe artık görülen texel'lerden doluyor.
+      - Kaba renk ve saç çizgisi: FLAME mesh'inde harmonik (Laplace) dolgu. Saç çizgisi, görülen saç çizgisinin devamı.
+      - İnce ayrıntı (saç teli): en yakın görülen texel'in teğet düzleminde aynalanan gerçek texel'lerden.
+      - Saç ya da deri sınıfı segmentasyonun saç maskesinden gelir.
+    - Hata olursa eski sentetik desene düşülüyor ve `TEXTURE_DEGRADED` uyarısı çıkıyor.
+    - Set A'da ensenin %62'si, kafa arkasının %40'ı ve tepenin %35'i bu dolguyla geliyor. Önceden bu bölge sentetik desen ve push-pull ile doluyordu.
+    - Set B değişmedi (ΔE 4,275, keskinlik 0,860), çünkü bu bölgeler ölçüye girmiyor. Gözle kontrol ve A2 puanı gerekiyor.
+  - Süre ve bellek (M1, 8 GB; `make eval` içindeki akış):
+    - Doku 38 → 73 sn, akış 52 → 88 sn.
+    - Tepe bellek 1,7 → 2,5 GB, GLB 1,05 → 1,66 MB.
+    - Kafa arkası dolgusu 13,5 sn sürüyor.
+  - Denenip alınmayanlar (9 Aralık):
+    - Kaynak çözünürlüğü Set B'ye bakılarak seçildi; veri tek kişiye ait, aşırı uyum riski var. Atlas 4096 ve 3200 px kaynakla keskinlik 0,850, ΔE 4,271 oldu; tam çözünürlükte 0,860 ve 4,275.
+    - Atlas 4096'da 5 seviyeli çok bantlı harmanlama (6 yerine; 3072'deki bant genişliği): keskinlik 0,852, ΔE 4,284.
+    - Dolguda en yakın komşuyu bütün görülen texel'lerde aramak: aynı sonuç, ama 149 sn.
+      - Arama artık yalnız sınır texel'lerinde. 3 milyon hedefin hepsinde tam aramayla aynı texel'i buldu.
+      - Ayna noktası önce yüzeye izdüşürülüyor. Böylece dolgu 13,5 sn sürüyor.
+  - Kapı: ΔE ≤ 4 tutmadı (4,28). Fark çözünürlükten değil, ışık ve pozlamadan geliyor.
+    - Profillerde model fotoğraftan koyu: dudak −17/−19 L*, göz çevresi −15/−10 L*, burun −10/−7 L*.
+    - Aday kollar (henüz denenmedi): renk eşitleme (`texture_equalize`), video ağırlığı (`VIDEO_VIEW_WEIGHT`), videonun tam çözünürlüklü kareleri.
 - [x] 1.3 Yol 1'de burun (8 Aralık; profil burun konturu 4,42 → 1,69 mm):
   - 0.2'de worktree ile gelen dönmeli profil hizası (`profile_align.register_profile`) bugün yalnız dokuda kullanılıyor; burun ince ayarına da bağlansın.
   - Hiza tutmazsa silüet kullanılmasın ve uyarı verilsin.

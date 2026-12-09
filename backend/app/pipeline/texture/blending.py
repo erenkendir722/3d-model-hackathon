@@ -227,6 +227,9 @@ def seed_flame_back_of_head(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Görülmeyen arka kafa / tepe / ense texel'lerini kişinin saç ve boyun ten rengiyle tohumlar.
 
+    Yalnız yedek yol: asıl dolgu gerçek saç ve deri texel'lerinden gelir (hair_fill.py, Faz 1.2). O hata
+    verirse bu sentetik desen kullanılır.
+
     Görülen bölge ile tohumlanan arka bölge arasında ~14 mm boş geçiş kuşağı bırakılır ki `push_pull`
     sınırı çok ölçekli olarak dikişsiz kaynaştırsın.
     """

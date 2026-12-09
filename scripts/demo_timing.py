@@ -19,7 +19,7 @@ Kipler:
   metadata indirilir. Süre "Oluştur"a basıldığı andan modelin indiği ana kadardır (F18).
   Sunucu ayrıca `make demo` ile açılmış olmalı.
 - İki kipte de fotoğraflar tarayıcıdaki gibi önceden küçültülür (frontend/src/features/upload/
-  downscale.ts: uzun kenar 2048, JPEG 0,92; HEIC olduğu gibi gider). Kapatmak için --no-downscale.
+  downscale.ts: uzun kenar 4096, JPEG 0,92; HEIC olduğu gibi gider). Kapatmak için --no-downscale.
 
 Gizlilik (CLAUDE.md §3):
 - Betik hiçbir görüntüyü göstermez ve dışarı göndermez. --server yalnız yerel adres kabul eder.
@@ -64,7 +64,7 @@ STAGES = ("io", "landmarks", "fitting", "nose_refine", "texture", "export")
 # İlk tasarımın aşama bütçesi; artık sınır değil, yalnız karşılaştırma için (PLAN.md "Süre").
 # export satırı: GLB yazma + indirme + ilk kare.
 BUDGET_S = {"io": 2.0, "landmarks": 3.0, "fitting": 6.0, "nose_refine": 4.0, "texture": 6.0, "export": 3.0}
-BROWSER_MAX_SIDE = 2048  # frontend downscale.ts → MAX_UPLOAD_SIDE
+BROWSER_MAX_SIDE = 4096  # frontend downscale.ts → MAX_UPLOAD_SIDE
 BROWSER_JPEG_QUALITY = 92
 BROWSER_DECODABLE = {".jpg", ".jpeg", ".png", ".webp"}
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
