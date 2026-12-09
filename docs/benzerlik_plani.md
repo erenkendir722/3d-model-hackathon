@@ -28,8 +28,9 @@
 - [ ] Faz 4: Uygulamaya bağlama
 - [ ] Faz 5: Portföy paketi
 
-**Son ölçüm (9 Aralık, gömme v4 ve yeni ölçüm tanımı; gerçek Set B, açı başına 3 kare, burun ince ayarı kapalı, video ağırlığı 0,15; `make eval`, 3090):**
-- Sayılar: göz açıklığı örtüşmesi (IoU) 0,693 (merkez farkı göz ekseninde +2,47 mm, dikte −0,02 mm), göz kapağı açıklığı farkı 0,44 mm, yüz noktası hatası 1,96 mm, profil burun konturu 1,32 mm, ±90° IoU 0,915, burun genişliği 1,77 mm, kanat konumu 1,72 mm, sırt sapması 1,18 mm, ΔE2000 5,72 (göreli 5,59), keskinlik 0,88, 0 kusur.
+**Son ölçüm (9 Aralık, gömme v4, göz bölgesi kaydırma, yeni ölçüm tanımı; gerçek Set B, açı başına 3 kare, burun ince ayarı kapalı, video ağırlığı 0,15; `make eval`, 3090):**
+- Sayılar: göz açıklığı örtüşmesi (IoU) 0,726 (merkez farkı göz ekseninde +1,88 mm, dikte −0,19 mm), göz kapağı açıklığı farkı 0,44 mm, yüz noktası hatası 1,68 mm, profil burun konturu 1,24 mm, ±90° IoU 0,915, burun genişliği 0,95 mm, kanat konumu 1,25 mm, sırt sapması 1,19 mm, ΔE2000 5,52 (göreli 5,38), keskinlik 0,89, 0 kusur.
+- Göz bölgesi kaydırmasından önce (gömme v4, `e921fe4`): göz açıklığı IoU 0,693 (+2,47 / −0,02 mm), yüz noktası 1,96 mm, profil 1,32 mm, burun genişliği 1,77 mm, kanat 1,72 mm, sırt 1,18 mm, ΔE 5,72 (göreli 5,59), keskinlik 0,88.
 - **Ölçüm tanımı değişti (gömme v4, 1.8):** Set B kamerası PnP'yi gömme noktalarıyla kurar; göz noktaları bu kümenin yarısıdır. Aşağıdaki eski sayılar yanlış göz noktalarıyla ölçüldü, karşılaştırmada kullanılmaz. Gömme v4'ten önceki main (`8f938bf`) yeni tanımla: yüz noktası 2,60 mm, kapak açıklığı 2,95 mm, göz açıklığı IoU 0,45, burun genişliği 2,16 mm, kanat 1,82 mm, sırt 1,69 mm, profil 1,18 mm, ±90° IoU 0,918, göreli ΔE 6,21, keskinlik 0,88.
 - Ön, ±45° ve ±90° her biri 3 karenin ortalaması; alttan ve üstten tek kare.
 - Puan kartı (Faz 0 başlangıcı) 9,0 / 20: A1 3,0 · A2 2,5 · A3 1,0 · A4 0,5 · A5 2,0. Yeniden puanlama Faz 1 sonunda.
@@ -228,13 +229,38 @@
   - Önden ve 45°'den ciddi düzelme var. 45°'de gözler hâlâ farklı yöne bakıyor gibi.
   - Gözlerin yeri (kalan 2,5 mm) hafifçe fark ediliyor, ama genel iyi.
   - Burunda fark yok; alttan burun delikleri sorunlu (1.6). Kulak değişmedi.
+- **Göz bölgesi kaydırma (9 Aralık, `fitting/eyelids.py`):**
+  - Kapak oturtmasına göz başına üç geometri modu eklendi: yüz düzleminde x ve y kaydırma (mm), göz merkezi çevresinde dönme (derece, kantal eğim). Kapak genlikleri ve görünüm başına kaymalarla birlikte çözülür.
+  - Öncül: geometri 0,02, görünüm kayması 0,05. Bütün görünümlerde ortak kalan kayma geometriye geçer, görünüme özgü kalan kamerada kalır. Sentetik sahnede (3 görünüm) kaymanın %85–89'u, dönmenin %96'sı geri bulunuyor; kapak genlikleri 0,03 mm içinde.
+  - Ağırlık: göz küresi katı taşınır. Çevre göz merkezi çevresinde elipsle söner (kapak maskesinin elipsi, oran 1 → 2,2). Göz çukuru küreyle birlikte taşınır (merkezin 12 mm gerisine kadar tam, 20 mm'de sıfır). Orta hatta doğru da söner (iç köşede tam, orta hatta sıfır): iki göz içe kayınca burun sırtı ezilmez.
+  - Kusur zarfı (şablon, iki göz içe ve zıt dönme): kapak maskesiyle ±3 mm / 4°'de 2, ±4 mm / 6°'da 17 sivri çıkıyordu. Bu ağırlıkla 0 ve 4. Sınırlar kusursuz zarf: kayma ±3 mm, dönme ±4°. Testte sınırların köşesi denetlenir.
+  - Eren'in çekiminde sağ göz 0,9 mm içe, 0,85 mm aşağı, −3,0°; sol göz 2,0 mm içe, 0,6 mm aşağı, +2,5°. Kapak noktası hatası 0,93 → 0,82 mm.
+  - Set A ön görünümünde göz köşesi artığı sağda 2,8 → 2,1 mm, solda 4,0 → 2,0 mm; dikte 1,7 → 0,3–0,7 mm. Benzerlik dönüşümünden sonra göz artığı 2,2 → 1,4 mm.
+
+  | Set B (yeni tanım) | Gömme v4 | + göz bölgesi kaydırma |
+  |---|---|---|
+  | Göz açıklığı IoU | 0,693 | **0,726** |
+  | Merkez farkı, eksen / dik (mm) | +2,47 / −0,02 | +1,88 / −0,19 |
+  | Yüz noktası (mm) | 1,96 | **1,68** |
+  | Burun genişliği (mm) | 1,77 | **0,95** |
+  | Kanat konumu (mm) | 1,72 | **1,25** |
+  | Profil burun konturu (mm) | 1,32 | **1,24** |
+  | Sırt sapması (mm) | 1,18 | 1,19 |
+  | ±90° IoU | 0,915 | 0,915 |
+  | Göreli ΔE (genel / göz çevresi / burun) | 5,59 / 6,63 / 5,92 | **5,38 / 5,63 / 5,69** |
+  | Keskinlik | 0,88 | 0,89 |
+  | FLAME'den en büyük sapma (mm) | 0,20 | 0,84 |
+
+  - Belirgin kötüleşen ölçü yok, kusur 0. Akış süresi aynı (58 sn).
+  - Denenip alınmayanlar: görünüm kayması öncülü 0,2 (geometriye daha çok kayma): IoU 0,731, burun genişliği 0,76 mm, ama 1 sivri çıkıntı (diğer bölge) ve sırt 1,24 mm. Kapak maskesiyle aynı ağırlık: sayılar aynı, profil 1,31 mm, FLAME'den sapma 1,29 mm.
+  - Gözle kontrol (Eren, 9 Aralık): gözler düzelmiş. Kaşlar kaymaya eşlik ettiği için hafifçe kayık.
 
 **Sırada:**
 - 9 Aralık'tan itibaren 3090'da (§9): önce Faz 1'in açık maddeleri, sonra fazlar sırayla.
 - Faz 1'in kalan maddeleri: 1.4, 1.6 ve 1.8'in açıkları.
 - 1.8'in açıkları (göz):
-  - Kalan ~2,5 mm dış kayma ve kantal eğim için kapak oturtmasına göz bölgesi kaydırma modu: bütün görünümlerde ortak kalan kayma geometriye geçer.
-  - 45°'den bakış yönü (Eren). İris ön fotoğraftan geliyor; göz ~2,5 mm kayık olduğu için iris küre üzerinde ~11° içe düşüyor.
+  - ✔ 9 Aralık: göz bölgesi kaydırma (Durum). Kalan dış kayma ~1,9 mm; bir kısmı görünüm başına kaymalarda kalıyor. Kusur zarfı genişletilmeden daha çok geometriye aktarılamaz.
+  - 45°'den bakış yönü (Eren). İris ön fotoğraftan geliyor; kaydırmadan sonra yeniden gözle bakılacak.
   - Video karelerinin göz açıklığı maskesi yok. Oturtmadaki MediaPipe gözlemleri dokuya taşınabilir.
 - 1.4 ön denemesi (9 Aralık, gömme v4 üstünde; kod alınmadı): 300 şekil bileşeni, bileşen başına aynı öncülle. Profil 1,32 → 1,23 mm, kanat 1,72 → 1,59 mm, sırt 1,18 → 1,13 mm, yüz noktası 1,96 → 1,91 mm; ama burun genişliği 1,77 → 1,97 mm. Göz kayması değişmedi.
 - Ölçüm: Set B kamerası gömmeye bağlı (1.8). Burun genişliği kamera ölçeğine çok duyarlı; aynı model iki tanımda 0,70 ve 2,16 mm ölçüldü. PnP'yi sağlam (Huber) kurmak ya da ölçeği göz dışı noktalarla sabitlemek denenebilir.
@@ -526,7 +552,8 @@ Amaç: Yol 2'ye de taşınacak iyileştirmeleri yapmak ve Yol 2 başarısız olu
 - [x] 1.8 Göz açıklığı ve gömme (9 Aralık; Eren'in gözle kontrolünden; yeni tanımla göz açıklığı IoU 0,45 → 0,69, kapak açıklığı farkı 2,95 → 0,44 mm; yöntem ve sayılar Durum'da):
   - ✔ Gömme v4: 16 göz noktası FLAME'in gerçek göz açıklığında (`embedding.flame_eye_contour_targets`).
   - ✔ Ölçüm: göz açıklığı örtüşmesi (`eye_opening_iou`).
-  - Açık: kalan ~2,5 mm dış kayma ve kantal eğim, 45°'de bakış yönü; Sırada.
+  - ✔ Göz bölgesi kaydırma (kapak oturtmasında; yeni tanımla IoU 0,693 → 0,726, yüz noktası 1,96 → 1,68 mm, burun genişliği 1,77 → 0,95 mm).
+  - Açık: kalan ~1,9 mm dış kayma, 45°'de bakış yönü; Sırada.
 
 **Çıkış kapısı:**
 - Set B'de renk farkı, keskinlik, profil kontur hatası ve simetri Faz 0'a göre iyileşmiş.
