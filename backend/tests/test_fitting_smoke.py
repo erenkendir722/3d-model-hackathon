@@ -282,7 +282,7 @@ def test_kanonik_hizada_burun_onde_ve_donme(mirror):
     v = v @ rot.T + np.array([0.01, -0.02, 0.4])
     cam = {"view": "front", "K": np.eye(3).tolist(), "R": np.eye(3).tolist(), "t": [0.0, 0.0, 0.0],
            "width": 10, "height": 10}
-    v_c, cams = multiview_fit._canonicalize_mesh_and_cameras(v.astype(np.float32), data.j_regressor, lms, {"front": cam})
+    v_c, cams, _ = multiview_fit._canonicalize_mesh_and_cameras(v.astype(np.float32), data.j_regressor, lms, {"front": cam})
     joints = data.j_regressor @ v_c.astype(np.float64)
     mid = 0.5 * (joints[3] + joints[4])
     assert v_c[lms["pronasale"], 2] > mid[2] + 0.03  # burun önde

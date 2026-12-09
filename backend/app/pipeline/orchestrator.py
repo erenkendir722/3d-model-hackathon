@@ -25,6 +25,7 @@ ya da video karesi için "video_<i>" (i = ctx.video_frames sırası). Doku tüm 
 metadata.cameras yalnız fotoğraf alanlarını taşır (bindirme görünümü).
 """
 
+import copy
 import hashlib
 import io
 import logging
@@ -186,6 +187,7 @@ def _run_fitting(ctx: Context) -> None:
     except Exception:
         log.exception("FLAME oturtma başarısız; yer tutucu kafaya geçiliyor")
         return
+    fit = _with_eyelids(ctx, fit)
     ctx.fit = fit
     ctx.vertices, ctx.faces = fit.vertices, fit.faces
     ctx.topology = "FLAME2023"
@@ -201,6 +203,39 @@ def _run_fitting(ctx: Context) -> None:
         fit.video_views_used,
         fit.reproj_error_px,
     )
+
+
+def _with_eyelids(ctx: Context, fit: Any) -> Any:
+    """Kapak açıklığı fotoğraflara uydurulur (Faz 1.1, fitting/eyelids.py). Sonraki aşamalar (burun ince ayarı,
+    doku) bu kapaklarla çalışır. Başarısızsa ya da uygun görünüm yoksa oturtmanın kapakları kalır."""
+    if not get_settings().enable_eyelid_fit:
+        return fit
+    try:
+        from app.pipeline.fitting import fit_eyelids
+        from app.pipeline.flame import flame_pivot
+    except ImportError:  # oturtma modülü eksik: kapaklar oturtmadaki gibi kalır
+        return fit
+    try:
+        result = fit_eyelids(fit, ctx.observations)
+        if result is None:
+            return fit
+        _check_geometry(result.vertices, fit.faces)
+        pivot = flame_pivot(result.vertices)
+    except Exception:
+        log.exception("kapak oturtması başarısız; oturtmanın kapakları kalıyor")
+        return fit
+    log.info(
+        "kapaklar (mm; üst iner, alt çıkar): %s · %d görünüm · kapak noktası hatası %.2f → %.2f mm · "
+        "küreden itilen vertex %d",
+        {eye: tuple(round(a, 2) for a in amount) for eye, amount in result.amounts_mm.items()},
+        len(result.views),
+        result.residual_before_mm,
+        result.residual_after_mm,
+        result.pushed_vertices,
+    )
+    updated = copy.copy(fit)
+    updated.vertices, updated.pivot = result.vertices, pivot
+    return updated
 
 
 def _warn_dropped_views(ctx: Context, fit: Any) -> None:

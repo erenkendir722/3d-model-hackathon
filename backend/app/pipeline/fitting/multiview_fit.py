@@ -95,6 +95,9 @@ class FitResult:
     estimated_views: list[str] = field(default_factory=list)
     # True: hiçbir görünümde PnP tutmadı, ortalama FLAME şablonu döndü (kişiye özgü değil; AVERAGE_FACE)
     used_template: bool = False
+    # FLAME'in kendi çerçevesinden kanonik çerçeveye dönme (3×3): v_kanonik = (ölçek · v_FLAME − merkez) @ R.T.
+    # FLAME uzayında tanımlı yer değiştirmeler (ör. kapak modları, eyelids.py) böyle taşınır. Şablonda None.
+    frame_rotation: np.ndarray | None = None
 
 
 def _initial_focal_px(width: int, height: int, focal_35mm: float | None) -> float:
@@ -226,8 +229,9 @@ def _canonicalize_mesh_and_cameras(
     j_regressor: np.ndarray,
     lms_idx: dict[str, int],
     raw_cams: dict[str, dict[str, Any]],
-) -> tuple[np.ndarray, dict[str, dict[str, Any]]]:
+) -> tuple[np.ndarray, dict[str, dict[str, Any]], np.ndarray]:
     """Mesh'i kanonik çerçeveye (+Y yukarı, +Z ileri, +X kişinin solu) hizalar ve kameraları günceller.
+    Dönen: (kanonik vertex'ler, kameralar, R_align).
 
     Önemli Matematiksel İnvaryant:
         V_yeni = (V_eski - c) @ R_align.T  ise
@@ -283,7 +287,7 @@ def _canonicalize_mesh_and_cameras(
             "height": cdict["height"],
         }
 
-    return v_canon, updated_cams
+    return v_canon, updated_cams, r_align
 
 
 def fit_multiview(
@@ -555,7 +559,7 @@ def fit_multiview(
                 "height": vd.height,
             }
 
-    v_canon, all_cams_canon = _canonicalize_mesh_and_cameras(
+    v_canon, all_cams_canon, frame_rotation = _canonicalize_mesh_and_cameras(
         verts_fit, flame_data.j_regressor, lms_idx, raw_cams
     )
 
@@ -613,4 +617,5 @@ def fit_multiview(
         reproj_error_px=mean_err,
         video_views_used=vid_used,
         estimated_views=estimated_views,
+        frame_rotation=frame_rotation,
     )

@@ -55,6 +55,7 @@ IMPACT = {
 # Varsayılandan sapınca sarı not düşülen kalite ayarları (app/config.py)
 QUALITY_SETTINGS = (
     "enable_nose_refine",  # varsayılan kapalı (docs/benzerlik_plani.md, 1.3)
+    "enable_eyelid_fit",  # varsayılan açık (docs/benzerlik_plani.md, 1.1)
     "texture_size",
     "texture_multiband",
     "texture_video_tone",

@@ -28,10 +28,10 @@
 - [ ] Faz 4: Uygulamaya bağlama
 - [ ] Faz 5: Portföy paketi
 
-**Son ölçüm (9 Aralık, gerçek Set B, açı başına 3 kare, burun ince ayarı kapalı; `make eval`, 3090, `054e07b`):**
-- Sayılar: profil burun konturu 1,02 mm (işaretli −0,13; sağ 1,21, sol 0,83; bantta en büyük, kare ortalaması 2,74), ±90° IoU 0,927, ΔE2000 5,46, keskinlik 0,82, yüz noktası hatası 1,82 mm, kanat konumu 0,94 mm, burun genişliği 0,83 mm, sırt sapması 0,53 mm, 0 kusur.
-- Göz kapağı açıklığı farkı 2,97 mm (+ = model daha açık; üst kapak +2,24 mm yukarıda). Görünüm başına 2,6–3,7 mm, kareler arası yayılım ±0,4 mm.
+**Son ölçüm (9 Aralık, gerçek Set B, açı başına 3 kare, göz kapakları oturtuluyor, burun ince ayarı kapalı; `make eval`, 3090):**
+- Sayılar: profil burun konturu 1,12 mm (sabit kamerayla 1,02; 1.1 bloğu), ±90° IoU 0,927, ΔE2000 5,37, keskinlik 0,82, yüz noktası hatası 1,63 mm, göz kapağı açıklığı farkı 0,57 mm, kanat konumu 0,68 mm, burun genişliği 0,70 mm, sırt sapması 0,59 mm, 0 kusur.
 - Ön, ±45° ve ±90° her biri 3 karenin ortalaması; alttan ve üstten tek kare. Tek kareli eski ölçümle (profil 1,35 mm, IoU 0,941 …) karşılaştırılmaz.
+- Kapaklardan önce (`054e07b`): profil 1,02 mm (işaretli −0,13; sağ 1,21, sol 0,83), IoU 0,927, ΔE 5,46, keskinlik 0,82, yüz noktası 1,82 mm, kapak açıklığı 2,97 mm, kanat 0,94 mm, genişlik 0,83 mm, sırt 0,53 mm, 0 kusur.
 - Aynı ölçümde ince ayar açıkken (`3cab691`'in varsayılanı): profil 2,25 mm, yüz noktası 1,60 mm, kanat 0,76 mm, genişlik 0,74 mm, 12 sivri.
 - Eski sayılar (profil 1,69 mm, ΔE 4,28, yüz noktası 1,45 mm …) kopya Set B'de, yani modelin kendi girdisinde ölçülmüştü. Karşılaştırmada kullanılmaz.
 - Puan kartı (Faz 0 başlangıcı) 9,0 / 20: A1 3,0 · A2 2,5 · A3 1,0 · A4 0,5 · A5 2,0. Yeniden puanlama Faz 1 sonunda.
@@ -108,9 +108,42 @@
   - İki cuda çalıştırması aynı geometriyi veriyor; ΔE ±0,001 oynuyor. YOLO CPU'da çalışınca profil konturu 1,635 → 1,556 mm oluyor. Karşılaştırmalar yalnız aynı makinede ve cuda ile yapılır.
 - Göz tanısı (bütün görünümlerde, ayrık `below` ve `above` dahil): modelin kapak açıklığı fotoğraftakinden 2,4–4,2 mm büyük; fark üst kapakta, alt kapak doğru. 1.1'in kapak maddesi bunu hedefler.
 
+**9 Aralık: göz kapakları (1.1). Kapak açıklığı artık fotoğraflara uyduruluyor; varsayılan açık.**
+- **Neden açıktı:** oturtma çıktıyı nötr ifadede üretir (ψ = 0) ve kapakları ifadeyle de kapatmıyordu (|ψ| ≈ 0,01; ifade düzenlileştirmesi). Kapaklar FLAME şablonunun geniş açıklığında kalıyordu.
+- **Yöntem (`fitting/eyelids.py`, oturtmadan hemen sonra, `BURUN_ENABLE_EYELID_FIT`):**
+  - Göz başına iki kapak modu: üst kapağın orta noktaları 1 mm iner ya da alt kapağın orta noktaları 1 mm çıkar. Modlar FLAME ifade uzayından (100 bileşen) çözülür, sonra göz çevresine maskelenir; göz küresi oynamaz.
+  - Modda köşeler, öbür kapak ve öbür göz yerinde kalır (ağırlık 10); maskenin geçiş bölgesi de (kaş altı, yanak üstü, burun kökü) kımıldamaz (ağırlık 1). Bu koşul olmadan ifade uzayı kapakla birlikte kaşı ve yanağı da oynatıyordu: geçiş bölgesi kapağın 1,6 katına kadar.
+  - Genlikler fotoğraflardaki MediaPipe kapak noktalarına, oturtmanın kameralarıyla uydurulur (Huber). Görünüm başına göze bir kayma da çözülür; köşeler bu kaymayı sabitler. |yaw| > 60° görünümler ve kameraya dönük olmayan göz sayılmaz.
+  - Kapak inerken göz küresine giren vertex dışarı itilir: ifade uzayında 3 mm inişte 7–17 vertex küreye ~1 mm giriyordu.
+  - Eren'in çekiminde üst kapaklar 2,99 / 2,88 mm indi, alt kapaklar 0,54 / 0,30 mm aşağı kaydı (sağ / sol). Köşe kayması ≤ 0,19 mm, küreye giren vertex yok. Akış süresi değişmedi (~54 sn).
+- **Sonuç (Set B, 3 kare):**
+
+  | Ölçü | Önce | Sonra |
+  |---|---|---|
+  | Göz kapağı açıklığı farkı (mm) | 2,97 | **0,57** |
+  | İşaretli (+ = model daha açık) | +2,97 | +0,52 |
+  | Üst kapak (+ = modelde yukarıda) | +2,24 | +0,19 |
+  | Yüz noktası (mm) | 1,82 | 1,63 |
+  | Kanat konumu (mm) | 0,94 | 0,68 |
+  | Burun genişliği (mm) | 0,83 | 0,70 |
+  | ΔE2000 medyanı | 5,46 | 5,37 |
+  | Keskinlik | 0,82 | 0,82 |
+  | Profil burun konturu (mm) | 1,02 | 1,12 |
+  | Sırt sapması (mm) | 0,53 | 0,59 |
+  | Kusur | 0 | 0 |
+
+  - Göz noktası hatası her görünümde düştü (ön 1,57 → 1,13, üst 1,32 → 0,66 mm). Göz çevresi ΔE'si yedi görünümün hepsinde iyileşti (özet 5,7 → 5,5). Kalan en büyük fark `right45`'te: açıklık +1,16 mm, alt kapakta.
+  - Kanat ve genişlikteki kazanç burun şeklinden değil, ölçümün kamerasından geliyor. Kapak noktaları artık oturduğu için PnP doğrulaşıyor: ön görünümde pitch −18,7° → −16,2°.
+  - Profil konturu ve sırt sapmasındaki kötüleşme de ölçümden. Burun geometrisi oynamadı (en büyük 0,11 mm, burun kökünde). Sabit kamerayla altı profil karesi birebir aynı ölçülüyor (1,02 ± 0,39 mm). Fark tek karede (`right90` 1. kare, 1,82 → 2,34 mm): kontur hizasının ölçeği 0,983 → 1,000'e kaydı. Profil hizası göz bölgesine duyarlı (Sırada).
+  - ΔE özetinde alın 3,5 → 3,9 ve burun 7,1 → 7,4 tek görünümden (`right45`) geliyor; bölge medyanlarının medyanı bu görünümle kaydı.
+- **Denenip alınmayan:** köşe ağırlığı 1, geçiş bölgesi 0,3. Açıklık biraz daha iyiydi (0,51 mm), ama dış köşeler 0,7–0,9 mm kaydı. Göz köşeleri bağla kemiğe tutunur, kapakla oynamaz.
+- **Bakış yönü maddesi bırakıldı:** FLAME göz küresi tam küreye 0,26 mm içinde uyuyor (kornea çıkıntısı yok, ön kutup +0,04 mm). Döndürmek yüzeyi değiştirmez; iris zaten dokudan geliyor.
+- **Gözle kontrol (Eren):** kapakların şekli; özellikle iç ve dış köşe çevresi ile kaş altı.
+
 **Sırada:**
 - 9 Aralık'tan itibaren 3090'da (§9): önce Faz 1'in açık maddeleri, sonra fazlar sırayla.
-- Faz 1'in kalan maddeleri: 1.1, 1.4, 1.6.
+- Faz 1'in kalan maddeleri: 1.4, 1.6.
+- Ölçüm: profil kontur hizası göz bölgesine duyarlı (1.1'de `right90` 1. kare). Hizadan göz bölgesi çıkarılabilir.
 - ✔ 9 Aralık: Set B ölçümü açı başına 3 kare. `make eval` bir açının `<açı>_2`, `<açı>_3` karelerini de ölçüp ortalar; JSON'da `frames` ve kare kare `frame_values` durur. Aynı anda başlayan ölçümler artık ayrı klasöre yazılır (`-2` eki).
 - ✔ 9 Aralık: `make eval` göz kapağı açıklığını da ölçer (1.1). Ölçü: kapak orta noktaları arası, fotoğraftaki alt → üst kapak yönünde. Model − foto, + = model daha açık; üst kapağın yeri ayrıca. Şimdilik yalnız tanı, hedefi yok.
 - Set A'nın iki profili koyu arka planla yeniden çekilirse silüetli burun ince ayarı yeniden denenir (Durum, 9 Aralık).
@@ -323,10 +356,10 @@ Amaç: hackathondan kalanları toparlamak, her değişikliği ölçebilen altyap
 
 Amaç: Yol 2'ye de taşınacak iyileştirmeleri yapmak ve Yol 2 başarısız olursa gösterilebilecek bir `v1.1` çıkarmak.
 
-- [ ] 1.1 Gözler:
-  - Göz küresinin yönü MediaPipe iris noktalarından gelsin.
-  - Göz kapağı açıklığı ifade bileşenleriyle fotoğrafa uydurulsun.
-  - Kapak dışında kalan göz küresinin kapak rengini alması 0.2'de worktree ile gelir; bu iki madde onun üstüne kurulur.
+- [x] 1.1 Gözler (9 Aralık; kapak açıklığı farkı 2,97 → 0,57 mm, yüz noktası 1,82 → 1,63 mm; gözle kontrol bekliyor):
+  - Göz küresinin yönü MediaPipe iris noktalarından gelsin. Bırakıldı: FLAME göz küresi tam küre (0,26 mm içinde); döndürmek yüzeyi değiştirmez.
+  - ✔ Göz kapağı açıklığı ifade bileşenleriyle fotoğrafa uyduruluyor (`fitting/eyelids.py`; yöntem ve sayılar Durum'da).
+  - Kapak dışında kalan göz küresinin kapak rengini alması 0.2'de worktree ile geldi.
 - [x] 1.2 Doku kaynağı (9 Aralık; keskinlik 0,80 → 0,86, ΔE 4,25 → 4,28):
   - Fotoğraflar 1600 px yerine tam çözünürlükten (≥3000 px) okunsun; atlas 4096 olsun.
   - Kulak arkası ve ense, sentetik saç deseni yerine en yakın gerçek saç piksellerinden doldurulsun.

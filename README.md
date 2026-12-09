@@ -62,7 +62,7 @@ Test günü ölçülecek.
 Tarayıcı (React + three.js)                      Backend (FastAPI + PyTorch, yerelde)
   Yükleme: 3 foto + isteğe bağlı profil + video ─► io: EXIF, HEIC, yeniden boyut, video kare seçimi
   Uygunluk uyarıları                     ◄────── quality: MediaPipe + bulanıklık/ışık/poz/ifade + YOLO26s-seg
-  İlerleme + süre                        ◄────── fitting: çok açılı FLAME oturtma → burun ince ayarı (profil silüeti; varsayılan kapalı)
+  İlerleme + süre                        ◄────── fitting: çok açılı FLAME oturtma → göz kapakları → burun ince ayarı (profil silüeti; varsayılan kapalı)
                                                   texture: UV izdüşümü + görünürlük + harmanlama (ağırlıklı / çok bantlı) + renk eşitleme
   12 burun aracı (TS deformasyon motoru) ◄────── export: dokulu GLB + vertex_map + kameralar + süreler
   Karşılaştırma: yan yana · perde · ölçüm çizgileri · fark haritası · fotoğraf bindirme · pafta

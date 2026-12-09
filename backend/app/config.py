@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     # çıkıntının hepsi ince ayardan. Set A profillerinde beyaz arka plan burun kemerini siliyor, 45°'deki MediaPipe
     # sırt noktaları da sırtı ~2 mm geri itiyor (docs/benzerlik_plani.md, 1.3).
     enable_nose_refine: bool = False
+    # Göz kapağı açıklığı (oturtmadan sonra, fitting/eyelids.py): kapaklar FLAME şablonunun geniş açıklığında
+    # kalmasın, fotoğraftaki gevşek duruşa insin. Gerçek Set B'de (9 Aralık, açı başına 3 kare) kapak açıklığı
+    # farkı 2,97 → 0,57 mm, yüz noktası hatası 1,82 → 1,63 mm. Kapalıysa oturtmanın kapakları kalır.
+    enable_eyelid_fit: bool = True
     # Doku atlası (texel). 4096'da texel yüzde ~0,13 mm. Renk, fotoğrafın en çok atlas kenarı kadar hâlinden
     # örneklenir; 12 MP'lik telefon fotoğrafı tam çözünürlükte (orchestrator._texture_sources). Set B'de
     # (9 Aralık, Faz 1.2) 3072 ve 2400 px'e göre keskinlik 0,80 → 0,86. Doku 38 → 73 sn (kafa arkası

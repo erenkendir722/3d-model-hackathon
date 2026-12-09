@@ -25,6 +25,7 @@ PIVOT = {"nasion": [0.0, 0.03, 0.09], "pronasale": [0.0, 0.0, 0.11], "subnasale"
 @pytest.fixture(autouse=True)
 def _settings(monkeypatch) -> Iterator[None]:
     monkeypatch.delenv("BURUN_ENABLE_FITTING", raising=False)
+    monkeypatch.delenv("BURUN_ENABLE_EYELID_FIT", raising=False)
     monkeypatch.setenv("BURUN_ENABLE_NOSE_REFINE", "true")  # varsayılan kapalı; buradaki testler ince ayar yolunu sınar
     get_settings.cache_clear()
     yield
@@ -81,11 +82,12 @@ def _install(
     fit: Callable[..., Any] | None = None,
     refine: Callable[..., Any] | None = None,
     pivot: Callable[[np.ndarray], dict] | None = None,
+    eyelids: Callable[..., Any] | None = None,
 ) -> None:
     """Ayhan'ın modüllerini sahteleriyle değiştirir (verilmeyen fonksiyon modülde yoktur → ImportError)."""
     modules = {
         "app.pipeline.landmarks": {"detect_with_fallback": detect},
-        "app.pipeline.fitting": {"fit_multiview": fit, "refine_nose": refine},
+        "app.pipeline.fitting": {"fit_multiview": fit, "refine_nose": refine, "fit_eyelids": eyelids},
         "app.pipeline.flame": {"flame_pivot": pivot},
     }
     for name, functions in modules.items():
@@ -212,6 +214,60 @@ def test_acil_durum_anahtari_oturtmayi_kapatir(monkeypatch):
     orchestrator._run_landmarks(ctx)
     orchestrator._run_fitting(ctx)
     assert called == [] and ctx.vertices is None
+
+
+# ------------------------------------------------------------------ göz kapakları
+
+
+def _lids(fit: Any, observations: Any) -> SimpleNamespace:
+    return SimpleNamespace(
+        vertices=np.asarray(fit.vertices) + 0.001,
+        amounts_mm={"right": (2.0, 0.5), "left": (1.5, 0.0)},
+        views=["front"],
+        residual_before_mm=1.2,
+        residual_after_mm=0.3,
+        pushed_vertices=0,
+    )
+
+
+def test_kapak_oturtmasi_vertexi_ve_pivotu_gunceller(monkeypatch):
+    seen: dict[str, Any] = {}
+
+    def eyelids(fit, observations):
+        seen.update(fit=fit, observations=observations)
+        return _lids(fit, observations)
+
+    lid_pivot = {**PIVOT, "nasion": [0.0, 0.031, 0.09]}
+    _install(monkeypatch, fit=lambda *a: _fit(), eyelids=eyelids, pivot=lambda v: lid_pivot)
+    ctx = _context("front")
+    ctx.observations = {"front": "gözlem"}
+    orchestrator._run_fitting(ctx)
+
+    assert seen["observations"] is ctx.observations
+    assert np.allclose(ctx.vertices, _fit().vertices + 0.001)
+    assert ctx.fit.vertices is ctx.vertices  # sonraki aşamalar (burun ince ayarı) yeni kapaklarla çalışır
+    assert seen["fit"].vertices is not ctx.vertices  # oturtma sonucu yerinde değişmez
+    assert ctx.pivot == lid_pivot and ctx.warnings == []
+
+
+@pytest.mark.parametrize("eyelids", [_boom, lambda fit, observations: None])
+def test_kapak_oturtmasi_olmazsa_oturtmanin_kapaklari_kalir(monkeypatch, eyelids):
+    _install(monkeypatch, fit=lambda *a: _fit(), eyelids=eyelids, pivot=lambda v: {})
+    ctx = _context("front")
+    orchestrator._run_fitting(ctx)
+    assert np.allclose(ctx.vertices, _fit().vertices) and ctx.pivot == PIVOT and ctx.warnings == []
+
+
+def test_kapak_oturtmasi_kapaliysa_calismaz(monkeypatch):
+    monkeypatch.setenv("BURUN_ENABLE_EYELID_FIT", "false")
+    get_settings.cache_clear()
+    called: list[str] = []
+    _install(
+        monkeypatch, fit=lambda *a: _fit(), eyelids=lambda *a: called.append("kapak"), pivot=lambda v: {}
+    )
+    ctx = _context("front")
+    orchestrator._run_fitting(ctx)
+    assert called == [] and np.allclose(ctx.vertices, _fit().vertices)
 
 
 # ------------------------------------------------------------------ burun ince ayarı
