@@ -50,7 +50,10 @@ def test_kapak_modlari_yalniz_kapagi_oynatir() -> None:
             assert np.mean([shift[pos[m], 1] for m in moving]) == pytest.approx(
                 sign
             )  # orta noktalar tam 1 mm
-            assert max(np.linalg.norm(shift[pos[m]]) for m in corners) < 0.1  # köşeler kemiğe bağlı
+            # Köşeler kemiğe bağlı. Gömme v4'te köşeler kapakların birleştiği gerçek göz köşesinde (eskiden kapak
+            # derisindeydi, < 0,1): kapak 1 mm oynayınca en çok ~0,25 mm kıpırdıyor. Köşe ağırlığını 30'a çıkarmak
+            # bunu 0,06'ya indiriyor ama alt kapak modunda bir vertex 2,3 mm oynuyor (9 Aralık).
+            assert max(np.linalg.norm(shift[pos[m]]) for m in corners) < 0.3
             assert max(np.linalg.norm(shift[pos[m]]) for m in other) < 0.01
             assert not mode[eyelids.EYEBALL_FIRST_VERTEX :].any()  # göz küresi oynamaz
             assert not mode[mask == 0].any()  # göz çevresinin dışı oynamaz

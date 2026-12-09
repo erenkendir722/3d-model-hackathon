@@ -39,6 +39,9 @@ from app.pipeline.io import load_image
 VIEWS = ("front", "right45", "left45")
 # Göz köşeleri ve alt kapak. Üst kapak (159/386, 158/385, 246/466) dışarıda: göz küresi gömme yüzeyinde
 # olmadığı için ışın göz aralığından geçip çukurun dibine çarpıyor (8-10 mm geride, yapay sonuç).
+# Not (gömme v4, 9 Aralık): göz noktaları artık embedding.flame_eye_contour_targets'tan, FLAME'in gerçek göz
+# açıklığından gelir; bu betiğin göz çıktısı gömmede kullanılmaz. Döngü oturtmanın hatasını öğreniyordu: alt
+# kapak noktaları kapak kenarının ~4 mm altına düşmüştü (docs/benzerlik_plani.md, 1.8).
 EYE_MP = (33, 133, 145, 153, 173, 263, 362, 374, 380, 398)
 MIDLINE_MP = (9, 168, 6, 197, 195, 5, 4, 1, 19, 94, 2)
 # (kişinin sağı, kişinin solu) MediaPipe ayna çiftleri

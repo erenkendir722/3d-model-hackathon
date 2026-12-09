@@ -25,7 +25,8 @@ LEGACY_EMBEDDING_SOURCE = "generic_model.pkl"
 # tutmayan (eski ya da etiketsiz) önbellek yeniden üretilir.
 # 2: burun ve göz noktaları gerçek yüzlerden kalibre edildi (CALIBRATED_TEMPLATE_TARGETS)
 # 3: çapraz/profil MediaPipe görünümleri için kolumella ayrı yüzey hedefleri (CALIBRATED_OBLIQUE_TARGETS)
-EMBEDDING_VERSION = 3
+# 4: 16 göz çevresi noktası FLAME'in gerçek göz açıklığından (flame_eye_contour_targets), kalibrasyondan değil
+EMBEDDING_VERSION = 4
 OBLIQUE_MIN_YAW = 20.0  # |yaw| > 20° MediaPipe görünümlerinde çapraz kolumella hedefleri kullanılır
 OBLIQUE_COLUMELLA_MP: tuple[int, ...] = (1, 19, 94, 2)
 
@@ -92,23 +93,7 @@ CALIBRATED_TEMPLATE_TARGETS: dict[int, tuple[float, float, float]] = {
     351: (0.0047, 0.01175, 0.05838),
     198: (-0.01249, -0.00673, 0.06135),
     420: (0.01249, -0.00673, 0.06135),
-    # Tüm 16 göz çevresi noktası (köşeler + üst kapak + alt kapak: stereo üçgenleme ile çukura düşmeden kalibre)
-    33: (-0.04124, 0.01853, 0.03239),
-    263: (0.04124, 0.01853, 0.03239),
-    133: (-0.01494, 0.01695, 0.0371),
-    362: (0.01494, 0.01695, 0.0371),
-    159: (-0.03025, 0.02289, 0.03935),
-    386: (0.03025, 0.02289, 0.03935),
-    145: (-0.02912, 0.01372, 0.03928),
-    374: (0.02912, 0.01372, 0.03928),
-    158: (-0.02528, 0.02276, 0.0392),
-    385: (0.02528, 0.02276, 0.0392),
-    153: (-0.02423, 0.01449, 0.0387),
-    380: (0.02423, 0.01449, 0.0387),
-    173: (-0.01663, 0.01847, 0.03758),
-    398: (0.01663, 0.01847, 0.03758),
-    246: (-0.03978, 0.01953, 0.0343),
-    466: (0.03978, 0.01953, 0.0343),
+    # 16 göz çevresi noktası burada değil: FLAME'in gerçek göz açıklığından gelir (flame_eye_contour_targets).
     # Kulak önü (tragion: 234/454), çene köşesi (gonion: 132/361, 58/288, 172/397), menton (152) ve dudak çapaları
     234: (-0.07279, 0.00199, -0.02537),
     454: (0.07279, 0.00199, -0.02537),
@@ -136,6 +121,129 @@ CALIBRATED_OBLIQUE_TARGETS: dict[int, tuple[float, float, float]] = {
     2: (0.0, -0.02436, 0.06036),
 }
 # fmt: on
+
+# Göz çevresi (9 Aralık). Kalibre göz hedefleri, oturtmanın kendi yüzeyine ışın çarptırılarak bulunmuştu. Oturtma
+# FLAME'in göz açıklığını gerçek gözün dışına koyunca döngü bu hatayı öğrenmişti. Şablonda alt kapak noktaları kapak
+# kenarının 4,3–4,6 mm altında (kapak derisinde), dış köşe 3 mm içeride ve aşağıdaydı; 246 alt kapağa, iç köşe ve
+# 173 göz ekseninin ~5 mm altına düşüyordu. Oturtma bu çerçeveyi fotoğrafa uydurunca modelde görünen küre
+# fotoğraftaki gözden 5,1 mm dışa, 2,0 mm yukarı kayıyordu (Set B, göz açıklığı IoU 0,28). Fotoğrafın gözü kapak
+# derisine boyanıyor, kürenin dış kısmı başka görünümlerden (çoğu video) doluyordu: gözde çift görüntü.
+# Artık köşeler ve kapak noktaları FLAME'in gerçek açıklığının kenarındadır. Kapak noktalarının göz boyunca dağılımı
+# (iç köşeden dış köşeye kesir) eski kalibrasyondan kalır; MediaPipe'ın kendi düzenidir, dikey hatadan etkilenmez.
+EYE_UPPER_U: dict[int, float] = {173: 0.064, 158: 0.393, 159: 0.582, 246: 0.944}  # kişinin sağ gözü
+EYE_LOWER_U: dict[int, float] = {153: 0.353, 145: 0.539}
+EYE_INNER_MP, EYE_OUTER_MP = 133, 33
+EYE_MIRROR_MP: dict[int, int] = {
+    133: 362, 33: 263, 173: 398, 158: 385, 159: 386, 246: 466, 153: 380, 145: 374,
+}
+# FLAME'de görünen kürenin iç ucuyla göz köşesi arasında ~8 mm'lik, kapaklardan 1–2 mm gömük bir göl var; gerçek
+# gözde gözyaşı eti ve plika ~4 mm. MediaPipe iç köşesi kürenin iç ucundan bu kadar içeriye konur: fotoğrafın
+# sklerası küreye, gözyaşı eti göle düşer.
+CARUNCLE_M = 0.004
+LID_OFFSET_M = 0.0003  # hedef, görünen kürenin sınırından bu kadar dışarıda (kapağın üstünde)
+EYE_GRID_M = 0.0001
+EYEBALL_FIRST_VERTEX = 3931  # FLAME 2023: 3931–4476 sol, 4477–5022 sağ göz küresi
+EYEBALL_RANGES = {"right": (4477, 5023), "left": (3931, 4477)}  # kişinin sağı −X
+
+
+def _lid_margin_y(
+    seen: np.ndarray,
+    xs: np.ndarray,
+    ys: np.ndarray,
+    x: float,
+    upper: bool,
+    x_med: float,
+    y_med: float,
+    side: float,
+) -> float:
+    """Kapak kenarının x'teki yüksekliği: kürenin göründüğü yerde sınırın LID_OFFSET_M dışı; kürenin iç ucundan
+    1 mm dışa kadar olan iç kısımda (göl) o noktadaki kenardan iç köşeye (y_med) doğrusal."""
+
+    def edge(col: int) -> float | None:
+        rows = np.flatnonzero(seen[:, col])
+        if not len(rows):
+            return None
+        return float(ys[rows.max()] + LID_OFFSET_M if upper else ys[rows.min()] - LID_OFFSET_M)
+
+    x_b = x_med + side * 0.001  # iç uçtan 1 mm dışa: sınır burada güvenilir
+    if side * (x - x_b) >= 0:
+        y = edge(int(np.argmin(np.abs(xs - x))))
+        if y is not None:
+            return y
+    y_b = edge(int(np.argmin(np.abs(xs - x_b))))
+    if y_b is None:
+        return float(y_med)
+    x_in = x_med - side * CARUNCLE_M
+    frac = float(np.clip((x - x_in) / (x_b - x_in), 0.0, 1.0))
+    return float(y_med + frac * (y_b - y_med))
+
+
+def flame_eye_contour_targets(v_template: np.ndarray | None = None) -> dict[int, np.ndarray]:
+    """16 göz çevresi MediaPipe noktasının şablondaki yeri (metre): FLAME'in gerçek göz açıklığının kenarında.
+
+    Açıklık, önden (−Z yönünde) ortografik bakışta görünen göz küresinin sınırıdır (0,1 mm ızgara). Dış köşe
+    görünen kürenin dış ucunda, iç köşe iç ucundan CARUNCLE_M içeride, ikisi de uçtaki göz ekseni yüksekliğinde.
+    Kapak noktaları iki köşe arasında kesirle (EYE_UPPER_U, EYE_LOWER_U) ve kürenin üst/alt sınırından LID_OFFSET_M
+    dışarıda. Kürenin bitip gölün başladığı iç kısımda kapak yüksekliği köşeye doğru doğrusal iner. Hedef, o noktadan
+    önden atılan ışının çarptığı yüzeydir (kapak ya da göl). Her göz kendi küresiyle ayrı bulunur (şablon tam
+    simetrik değil: göz küresi merkezleri z'de 1,7 mm farklı)."""
+    import open3d as o3d
+
+    data = load_flame_data()
+    v = np.asarray(data.v_template if v_template is None else v_template, dtype=np.float64)
+    f = np.asarray(data.faces, dtype=np.int64)
+    any_ball = (f >= EYEBALL_FIRST_VERTEX).all(axis=1)
+    scene = o3d.t.geometry.RaycastingScene()
+    scene.add_triangles(o3d.core.Tensor(v.astype(np.float32)), o3d.core.Tensor(f.astype(np.uint32)))
+    z0 = float(v[:, 2].max()) + 0.05
+
+    def cast(xy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        o = np.column_stack([xy, np.full(len(xy), z0)])
+        d = np.tile([0.0, 0.0, -1.0], (len(xy), 1))
+        r = scene.cast_rays(o3d.core.Tensor(np.hstack([o, d]).astype(np.float32)))
+        return r["t_hit"].numpy().astype(np.float64), r["primitive_ids"].numpy().astype(np.int64)
+
+    out: dict[int, np.ndarray] = {}
+    for eye, side in (("right", -1.0), ("left", 1.0)):
+        lo, hi = EYEBALL_RANGES[eye]
+        this_ball = ((f >= lo) & (f < hi)).all(axis=1)
+        c = v[lo:hi].mean(axis=0)
+        xs = np.arange(c[0] - 0.025, c[0] + 0.025, EYE_GRID_M)
+        ys = np.arange(c[1] - 0.015, c[1] + 0.015, EYE_GRID_M)
+        gx, gy = np.meshgrid(xs, ys)
+        t, pid = cast(np.column_stack([gx.ravel(), gy.ravel()]))
+        hit = np.isfinite(t)
+        seen = np.zeros(t.shape, bool)
+        seen[hit] = this_ball[pid[hit]]
+        seen = seen.reshape(gx.shape)
+        cols = np.flatnonzero(seen.any(axis=0))
+        if len(cols) < 20:
+            raise ValueError(f"FLAME şablonunda {eye} göz küresi önden görünmüyor")
+        outward = side * xs[cols]  # + = şakağa doğru
+        c_lat, c_med = cols[int(np.argmax(outward))], cols[int(np.argmin(outward))]
+        x_lat, x_med = xs[c_lat], xs[c_med]
+        y_lat, y_med = ys[seen[:, c_lat]].mean(), ys[seen[:, c_med]].mean()
+        x_in, x_out = x_med - side * CARUNCLE_M, x_lat + side * LID_OFFSET_M
+        names = {EYE_INNER_MP: (x_in, y_med), EYE_OUTER_MP: (x_out, y_lat)}
+        for lid, upper in ((EYE_UPPER_U, True), (EYE_LOWER_U, False)):
+            for mp, u in lid.items():
+                x = x_in + u * (x_out - x_in)
+                names[mp] = (x, _lid_margin_y(seen, xs, ys, x, upper, x_med, y_med, side))
+        for mp, (x, y) in names.items():
+            # Işın küreye çarparsa (sınırın hemen yanı) göz merkezinden dışa 0,1 mm adımlarla kapağa kayılır
+            p = np.array([x, y])
+            step = p - c[:2]
+            step = step / max(float(np.linalg.norm(step)), 1e-9) * 0.0001
+            for _ in range(30):
+                th, pi = cast(p[None, :])
+                if np.isfinite(th[0]) and not any_ball[pi[0]]:
+                    break
+                p = p + step
+            else:
+                raise ValueError(f"göz noktası {mp} kapağa oturtulamadı")
+            key = mp if eye == "right" else EYE_MIRROR_MP[mp]
+            out[key] = np.array([p[0], p[1], z0 - th[0]])
+    return out
 
 
 def is_oblique_observation(obs: Any) -> bool:
@@ -669,7 +777,11 @@ def embedding_tag() -> str:
     """Önbellek etiketi: üretim sürümü + kalibre hedeflerin özeti (hedefler değişince önbellek tazelenir)."""
     import hashlib
 
-    payload = (sorted(CALIBRATED_TEMPLATE_TARGETS.items()), sorted(CALIBRATED_OBLIQUE_TARGETS.items()))
+    payload = (
+        sorted(CALIBRATED_TEMPLATE_TARGETS.items()),
+        sorted(CALIBRATED_OBLIQUE_TARGETS.items()),
+        (sorted(EYE_UPPER_U.items()), sorted(EYE_LOWER_U.items()), CARUNCLE_M, LID_OFFSET_M),
+    )
     digest = hashlib.sha1(repr(payload).encode()).hexdigest()[:10]
     return f"v{EMBEDDING_VERSION}-{digest}"
 
@@ -678,13 +790,15 @@ def template_targets(calibrated: bool = True, oblique: bool = False) -> tuple[np
     """Gömülecek MediaPipe indeksleri ve şablon çerçevesindeki 3D hedefleri (metre).
 
     Hedefler sentetik FLAME çiziminde MediaPipe'ın bulduğu noktaların anatomik çapalara TPS ile bükülmesidir.
-    `calibrated` ise CALIBRATED_TEMPLATE_TARGETS'taki noktalar gerçek yüzlerde ölçülen konumla değiştirilir;
-    `oblique` ise çapraz görünüm kolumella hedefleri (CALIBRATED_OBLIQUE_TARGETS) üzerine yazılır.
+    `calibrated` ise CALIBRATED_TEMPLATE_TARGETS'taki noktalar gerçek yüzlerde ölçülen konumla, 16 göz çevresi
+    noktası FLAME'in gerçek göz açıklığıyla (flame_eye_contour_targets) değiştirilir; `oblique` ise çapraz görünüm
+    kolumella hedefleri (CALIBRATED_OBLIQUE_TARGETS) üzerine yazılır.
     """
     from scipy.interpolate import RBFInterpolator
 
     mp_canon = _canonical_mp_points_from_flame_render()
     anchors = _find_extra_flame_anchors()
+    eye_targets = flame_eye_contour_targets() if calibrated else {}
     mp_idx_arr = np.array(FITTING_MP_INDICES, dtype=np.int64)
     if mp_canon is not None:
         anchor_keys = sorted(anchors.keys())
@@ -696,6 +810,7 @@ def template_targets(calibrated: bool = True, oblique: bool = False) -> tuple[np
         known = dict(anchors)
         if calibrated:
             known.update({k: np.asarray(val, dtype=np.float64) for k, val in CALIBRATED_TEMPLATE_TARGETS.items()})
+            known.update(eye_targets)
         anchor_keys = [k for k in FITTING_MP_INDICES if k in known]
         mp_idx_arr = np.array(anchor_keys, dtype=np.int64)
         targets = np.stack([known[k] for k in anchor_keys], axis=0)
@@ -705,6 +820,9 @@ def template_targets(calibrated: bool = True, oblique: bool = False) -> tuple[np
                 targets[row] = CALIBRATED_TEMPLATE_TARGETS[mp_i]
             if oblique and mp_i in CALIBRATED_OBLIQUE_TARGETS:
                 targets[row] = CALIBRATED_OBLIQUE_TARGETS[mp_i]
+            # göz çevresi her zaman gerçek açıklıktan (kalibrasyon çıktısında olsa da)
+            if mp_i in eye_targets:
+                targets[row] = eye_targets[mp_i]
     return mp_idx_arr, np.asarray(targets, dtype=np.float64)
 
 
