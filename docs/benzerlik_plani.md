@@ -28,15 +28,89 @@
 - [ ] Faz 4: Uygulamaya bağlama
 - [ ] Faz 5: Portföy paketi
 
-**Son ölçüm (9 Aralık, Faz 1.2 sonrası):**
-- Sayılar: profil burun konturu 1,69 mm, ±90° IoU 0,882, ΔE2000 4,28, keskinlik 0,86, yüz noktası hatası 1,45 mm, kanat konumu 0,65 mm, burun genişliği 0,52 mm, sırt sapması 0,30 mm, 8 sivri çıkıntı.
+**Son ölçüm (9 Aralık, gerçek Set B, burun ince ayarı kapalı; `make eval`, 3090):**
+- Sayılar: profil burun konturu 1,35 mm (6 profil karesi, sabit kamerayla 1,02), ±90° IoU 0,941, ΔE2000 5,35, keskinlik 0,81, yüz noktası hatası 1,84 mm, kanat konumu 0,92 mm, burun genişliği 0,94 mm, sırt sapması 0,86 mm, 0 kusur.
+- Eski sayılar (profil 1,69 mm, ΔE 4,28, yüz noktası 1,45 mm …) kopya Set B'de, yani modelin kendi girdisinde ölçülmüştü. Karşılaştırmada kullanılmaz.
 - Puan kartı (Faz 0 başlangıcı) 9,0 / 20: A1 3,0 · A2 2,5 · A3 1,0 · A4 0,5 · A5 2,0. Yeniden puanlama Faz 1 sonunda.
 - Başlangıç kaydı: `docs/sonuclar/`.
+
+**9 Aralık, 3090: Set B'nin beş ana fotoğrafı Set A'nın kopyası çıktı.**
+- `front`, `right45`, `left45`, `right90` ve `left90` Set A'dakilerle bayt bayt aynı (aynı md5, çekim saati 14:26–14:27). Gerçekten ayrık olanlar yalnız `below` ve `above` (14:37).
+- Mac'teki ölçüm açıları 3090'dakilerle 0,6° içinde aynı; yani Mac'te de böyleydi. 0.6'daki "Set A'nın 45°'leri ~31°, Set B'de 35° ve 21°" farkı fotoğraftan değil, akışla ölçümün açı tanımlarının farklı olmasından geliyordu.
+- Sonuç: Faz 0–1'deki sayılar bu beş görünümde modelin kendi girdisinde ölçüldü. Silüete oturtulan kazançlar (1.3'te profil konturu 4,42 → 1,69 mm) aşırı uyum içerebilir.
+- ✔ 9 Aralık: Set B'nin beş açısı yeniden çekildi (11:33–11:36; arka kamera 2×, 53 mm, 16:9, Set A ile aynı). Açı başına 3 kare çekildi; seçimde yalnız çekim kalitesine bakıldı (açı, keskinlik, kırpma, ifade), modelle örtüşmeye bakılmadı. MediaPipe açıları: 45°'ler +50° ve −37° (Set A'da +34° ve −16°).
+- **Gerçek Set B'de başlangıç (3090, cuda):**
+
+  | Ölçü | Faz 0 (`ab3b186`) | main (`3cab691`) | main, ince ayar kapalı |
+  |---|---|---|---|
+  | Profil burun konturu (mm) | 3,39 | 1,75 | 1,35 |
+  | Bantta en büyük (mm) | 10,79 | 4,13 | 3,70 |
+  | İşaretli kontur (+ = model önde, mm) | +2,52 | −2,24 | −0,35 |
+  | ±90° IoU | 0,913 | 0,941 | 0,941 |
+  | Burun genişliği (mm) | 0,70 | 0,97 | 0,94 |
+  | Kanat konumu (mm) | 0,73 | 0,75 | 0,92 |
+  | ΔE2000 medyanı | 5,02 | 5,35 | 5,35 |
+  | Keskinlik | 0,75 | 0,82 | 0,81 |
+  | Yüz noktası (mm) | 2,16 | 1,66 | 1,84 |
+  | Burun sırtı yanal (mm) | 0,86 | 0,84 | 0,86 |
+  | Sivri çıkıntı | 24 | 12 | 0 |
+
+  - Faz 0 modeli `ab3b186`'nın akışıyla (worktree) üretildi, bugünkü ölçüm koduyla ölçüldü.
+  - main, Faz 0'dan açıkça iyi. Ama burun ince ayarı ayrık profillerde burnu ~2 mm fazla geri çekiyor ve 12 sivrinin hepsi ondan geliyor. Önden ölçülere (yüz noktası, kanat) ise yarıyor.
+  - ΔE özeti 5,02 → 5,35 kötüleşmiş görünüyor, ama görünüm × bölge hücrelerinin çoğunda main eşit ya da iyi. Özet bölge medyanlarının medyanı olduğu için, yanak düzelince ortanca dilim dudağa kaydı. Asıl renk sorunu ışık: profillerde model 8–18 L* koyu (dudak, burun, göz çevresi).
+- Eren'in kararı (9 Aralık): önce burun ince ayarı (1.3) gerçek Set B ile yeniden ele alınır, sonra 1.1, 1.4, 1.6.
+
+**9 Aralık: burun ince ayarı (1.3) gerçek Set B ile yeniden ölçüldü. Ayrık veride ince ayarsız burun daha iyi; ince ayar varsayılan olarak kapatıldı.**
+- **Yöntem:**
+  - Oturtma bir kez yapıldı ve önbelleğe alındı. 13 varyantta yalnız ince ayar değişti; burun dışı geometri birebir aynı.
+  - Profil, Set B'nin 6 profil karesinin hepsinde ölçüldü (açı başına 3 kare). Her kare iki kamerayla ölçüldü: her modelin kendi kamerası (eval'in yöntemi) ve ince ayarsız modelden kurulan sabit kamera.
+  - Tek karelik ölçüm kararı taşımıyor: kareler arası SS 0,4 mm. Örneğin seçilen `right90` karesi, ince ayarsız model için altı karenin en kötüsüydü.
+- **Sonuç (Set B, 6 kare, sabit kamera; dilimler işaretli, + = model önde):**
+
+  | Varyant | Kontur (mm) | Üst | Orta | Alt | Yüz noktası (mm) | Kanat (mm) | Genişlik (mm) | Sivri |
+  |---|---|---|---|---|---|---|---|---|
+  | İnce ayar kapalı | **1,02** | +0,39 | −0,86 | −0,07 | 1,84 | 0,92 | 0,94 | 0 |
+  | main | 2,23 | −2,26 | −2,75 | +0,88 | 1,66 | 0,75 | 0,97 | 12 |
+  | Silüetsiz (yalnız burun noktaları + kanat) | 1,84 | +0,10 | −2,70 | +0,60 | 1,68 | 0,73 | 0,81 | 2 |
+  | Silüetsiz, yalnız ön + 45° gözlem | 1,87 | −0,40 | −2,86 | +0,65 | 1,67 | 0,60 | 0,93 | 2 |
+  | Uç terimi yok | 1,69 | −1,80 | −1,42 | +0,96 | 1,67 | 0,75 | 0,85 | 9 |
+  | Silüet ağırlığı yarım | 1,88 | −1,42 | −2,50 | +0,89 | 1,64 | 0,71 | 0,91 | 2 |
+  | 6 tur düzleştirme | 1,96 | −1,90 | −2,33 | +0,83 | 1,64 | 0,75 | 0,96 | 2 |
+
+  - Yüz noktası, kanat, genişlik ve sivri sütunları standart ölçümden (`make eval`).
+  - Her ince ayar varyantı ayrık profili kötüleştiriyor; burun sırtı 1,5–2 mm geriye gidiyor.
+  - Önden ölçülerdeki kazanç yalnız burun noktalarından geliyor; göz değişmiyor, dudak kötüleşiyor.
+- **Neden 1: Set A profillerinde arka plan beyaz.**
+  - Burun sırtında ten ile arka plan neredeyse aynı tonda (gri ~214 ve ~220). Bu yüzden kenar yok ve segmentasyon sırtı 3–5 mm kesiyor. İnce ayar bu kesik silüete oturuyor.
+  - İnce ayarın maskesi (yalnız MediaPipe) ile eval'in maskesi (MediaPipe ∪ YOLO) burun kökünde 1,7–3,3 mm ayrışıyor.
+  - Set B'de arka plan koyu (gri ~70, ten ~200). Kenar maske konturunda keskin, iki maske aynı.
+  - Set A profilleri ince ayarsız burnu sırtta +3,3 / +5,2 mm önde ölçüyor; Set B'nin altı karesi aynı burnu yerinde buluyor.
+- **Neden 2: 45°'de MediaPipe sırt noktaları.**
+  - Silüet kullanılmasa da burun noktaları sırtı ~2 mm geri itiyor. 45°'de MediaPipe'ın sırt noktası burnun yanağa teğet görünen kenarına oturuyor, orta hatta değil. Gömme onu orta hat noktası saydığı için sırt geri çekiliyor.
+  - Aynı sapma Set B'de de olduğu için MediaPipe tabanlı ölçü (45°'de burun noktası 2,9 → 2,0 mm) kendini doğruluyor. Keskin silüet ise tersini gösteriyor.
+- **Sivri çıkıntılar:**
+  - Burundaki 10 sivri silüet teriminden geliyor; silüet ağırlığı yarıya inince ya da 6 tur düzleştirmeyle kayboluyor.
+  - Glabella çevresindeki 2 sivri, burun noktaları kullanılan her varyantta kalıyor.
+  - Kanat terimi kaldırılınca sivri sayısı 17'ye çıkıyor.
+- **İnce ayarın kendi emniyet denetimi de güvenilmez:** kontur kötüleşmesini Set A profillerinde ölçüyor. Yalnız ön gözlemli varyant bu yüzden reddedildi.
+- **Karar:** `BURUN_ENABLE_NOSE_REFINE` varsayılanı `false`. `make doctor` artık yalnız açıldığında not düşüyor. Kod yerinde ve ağırlıkları adlandırıldı (`nose_refine.py`).
+- **Bedel:** alttan kanat ve genişlik kötüleşiyor (0,56 / 0,40 → 0,91 / 1,10 mm). Önden genişlik ise iyileşiyor (1,53 → 0,78 mm).
+- **İnce ayarı yeniden açmanın yolu:**
+  - Set A'nın iki profili koyu arka planla yeniden çekilir.
+  - Silüete kenar kontrastı denetimi eklenir: kenarı görüntüde doğrulanmayan satır kullanılmaz.
+  - 45° görünümlerde orta hat sırt noktaları bırakılır.
+  - Bunlar gerçek Set B'de 6 kareyle yeniden ölçülür.
+- 3090'da kopya Set B ile ilk ölçüm (cuda): profil 1,635 mm, IoU 0,874, ΔE 4,70, keskinlik 0,865, yüz noktası 1,435 mm, kanat 0,744 mm, genişlik 0,622 mm, sırt 0,316 mm, 12 sivri.
+  - Mac'e göre ΔE farkı (4,28 → 4,70) platformdan geliyor: bölge medyanlarının medyanı kırılgan, burun bölgesinin medyanı 4,28 → 4,75 oynadı.
+  - İki cuda çalıştırması aynı geometriyi veriyor; ΔE ±0,001 oynuyor. YOLO CPU'da çalışınca profil konturu 1,635 → 1,556 mm oluyor. Karşılaştırmalar yalnız aynı makinede ve cuda ile yapılır.
+- Göz tanısı (bütün görünümlerde, ayrık `below` ve `above` dahil): modelin kapak açıklığı fotoğraftakinden 2,4–4,2 mm büyük; fark üst kapakta, alt kapak doğru. 1.1'in kapak maddesi bunu hedefler.
 
 **Sırada:**
 - 9 Aralık'tan itibaren 3090'da (§9): önce Faz 1'in açık maddeleri, sonra fazlar sırayla.
 - Faz 1'in kalan maddeleri: 1.1, 1.4, 1.6.
-- Renk kapısı tutmuyor (4,28; hedef ≤ 4). Fark çözünürlükten değil ışık ve pozlamadan gelir; aday kollar 1.2 notunda.
+- Set B'nin profil ölçüsü açı başına 3 kareye çıkarılsın: tek karenin SS'si 0,4 mm, kararı taşımıyor (Durum, 9 Aralık).
+- Set A'nın iki profili koyu arka planla yeniden çekilirse silüetli burun ince ayarı yeniden denenir (Durum, 9 Aralık).
+- Renk kapısı tutmuyor (gerçek Set B'de 5,35; hedef ≤ 4). Set B başka gün ve başka ışıkta çekildi; fark çözünürlükten değil ışık ve pozlamadan gelir. Aday kollar 1.2 notunda.
 - Kafa arkası ve ense gözle kontrol edilecek (A2).
 - Açık: önden burun genişliği 0,28 → 0,52 mm (1.6 ile).
 
@@ -120,7 +194,7 @@ Video ve ±90° fotoğraflar artık zorunlu girdi. En yüksek benzerlik için ik
 
 **Ortam:**
 - Eşit ve yumuşak ışık: pencereye dönük ya da iki yandan aydınlatma; flaş yok.
-- Sade arka plan, gözlük yok.
+- Sade ve tenden belirgin biçimde koyu arka plan, gözlük yok. Beyaz duvar olmaz: 8 Aralık Set A profillerinde burun sırtı arka planla aynı tondaydı ve segmentasyon sırtı 3–5 mm kesti (9 Aralık ölçümü, Durum).
 - Nötr ifade, ağız kapalı.
 - Saç her zamanki gibi; alın mümkünse açık.
 
@@ -303,6 +377,7 @@ Amaç: Yol 2'ye de taşınacak iyileştirmeleri yapmak ve Yol 2 başarısız olu
     - Çapraz kalibre gömme: YOLO noktalarının hangi gömmeye uyduğuna dair kanıt yok, denenmedi.
   - Mutlak kontur sınırı konmadı. Yeni hizanın artık sınırı (≤ 8 px) ve göreli kötüleşme denetimi (> 0,5 mm) bozuk silüeti zaten eliyor; mutlak bir sınır büyük burunlu birinde tam gereken silüeti atardı.
   - Açık kalan: önden burun genişliği (başlangıç 0,28 → 0,52 mm). A4 işi 1.6 ile birlikte ele alınacak.
+  - ✔ 9 Aralık, 3. adım (gerçek Set B ile yeniden ölçüm): yukarıdaki kazançlar modelin kendi girdisinde ölçülmüştü (kopya Set B). Ayrık Set B'de ince ayar profili kötüleştirdi; varsayılan kapatıldı. Varyantlar, nedenler ve yeniden açmanın yolu Durum bölümünde.
 - [ ] 1.4 Yol 1'de şekil:
   - FLAME'in ilk 100 şekil bileşeni yerine hepsi, uygun bir öncülle kullanılsın.
   - Çıktı nötr ifadede kalsın, ama kameralar nötr mesh'e göre yeniden çözülsün; bu, doku kaymasını önler.
@@ -464,16 +539,19 @@ Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
   - MediaPipe dosyalarını `make models` indirir.
 
 **3090'da:**
-- [ ] Repoyu klonla:
+- [x] Repoyu klonla:
   ```bash
   git clone https://github.com/erenkendir722/3d-model-hackathon.git
   cd 3d-model-hackathon
   ```
-- [ ] Kurulum: `make setup setup-pipeline setup-ml models`.
+- [x] Kurulum: `make setup setup-pipeline setup-ml models`.
+  - ✔ 9 Aralık: 1,5 dk sürdü; torch 2.15.0+cu132, sürücü 580.196.07, RTX 3090 Ti.
+  - Laboratuvar makinesinde `~/.bashrc` ROS Humble'ı yüklüyor ve PYTHONPATH'i Python 3.10 paketlerine çeviriyor. pytest bunların eklentileriyle çöktüğü için Makefile PYTHONPATH'i alt süreçlere geçirmez (`unexport PYTHONPATH`). `make` dışında Python çalıştırırken `env -u PYTHONPATH` kullanılır.
   - `uv.lock`'taki torch 2.15, Linux'ta PyPI'den CUDA 13 ile gelir (`nvidia-cuda-runtime` 13.2). NVIDIA sürücüsü ≥ 580 olmalı; sürüm `nvidia-smi` ile görülür.
   - Sürücü eskiyse torch cu128 indeksinden kurulur (sürücü ≥ 570). `pyproject.toml`'da henüz CUDA indeksi yok. `PLAN.md` §13'teki örnek Windows içindi; Linux için `marker` değiştirilir.
-- [ ] Varlıkları ve veriyi USB'den yerine koy. `make doctor` yeşil olmalı ve cihaz `cuda` görünmeli.
-- [ ] Claude Code'u aç ve ilk mesaj olarak aşağıdakini olduğu gibi yapıştır:
+- [x] Varlıkları ve veriyi USB'den yerine koy. `make doctor` yeşil olmalı ve cihaz `cuda` görünmeli.
+  - ✔ 9 Aralık: ilk denemede torch CUDA'yı göremedi (hata 804). Ubuntu'nun otomatik güncellemesi NVIDIA kütüphanelerini 580.178 → 580.196 yükseltmişti, kernel modülü eski kalmıştı. Yeniden başlatınca `make doctor` yeşil. Hata yine çıkarsa `cat /proc/driver/nvidia/version` ile `modinfo -F version nvidia` karşılaştırılır.
+- [x] Claude Code'u aç ve ilk mesaj olarak aşağıdakini olduğu gibi yapıştır:
 
 ```
 Ben Eren. Burun 3D'yi portföy için en yüksek benzerliğe taşıyoruz; tek başıma çalışıyorum.

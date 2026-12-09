@@ -54,6 +54,7 @@ IMPACT = {
 }
 # Varsayılandan sapınca sarı not düşülen kalite ayarları (app/config.py)
 QUALITY_SETTINGS = (
+    "enable_nose_refine",  # varsayılan kapalı (docs/benzerlik_plani.md, 1.3)
     "texture_size",
     "texture_multiband",
     "texture_video_tone",
@@ -135,13 +136,11 @@ def device_row() -> Row:
 
 
 def settings_rows() -> list[Row]:
-    """Kapalı burun ince ayarı kırmızı (oturtma ve YOLO anahtarları bileşen satırlarında); sapmalar sarı."""
+    """Varsayılandan sapan ayarlar sarı (oturtma ve YOLO anahtarları bileşen satırlarında)."""
     from app.config import Settings, get_settings
 
     settings = get_settings()
     rows: list[Row] = []
-    if not settings.enable_nose_refine:
-        rows.append(Row(FAIL, "Ayar", "BURUN_ENABLE_NOSE_REFINE=false: burun ince ayarı kapalı"))
     for name in QUALITY_SETTINGS:
         value, default = getattr(settings, name), Settings.model_fields[name].default
         if value != default:

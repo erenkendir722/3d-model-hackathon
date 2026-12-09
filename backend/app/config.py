@@ -19,7 +19,11 @@ class Settings(BaseSettings):
     enable_classifiers: bool = True  # YOLO26s-seg (gözlük, alın, burun kapalı, ten maskesi) ve YOLO26s-pose
     # FLAME oturtma. Kapalıysa yer tutucu kafa çıkar: arayüz geliştirme ya da test günü acil durum anahtarı.
     enable_fitting: bool = True
-    enable_nose_refine: bool = True  # profil silüetiyle burun ince ayarı (oturtma açıkken)
+    # Profil silüeti ve burun noktalarıyla burun ince ayarı (oturtma açıkken). Varsayılan kapalı (9 Aralık, gerçek
+    # Set B'de 6 profil karesi, sabit kamera): burun konturu ince ayarsız 1,02 mm, ince ayarla 2,23 mm; 12 sivri
+    # çıkıntının hepsi ince ayardan. Set A profillerinde beyaz arka plan burun kemerini siliyor, 45°'deki MediaPipe
+    # sırt noktaları da sırtı ~2 mm geri itiyor (docs/benzerlik_plani.md, 1.3).
+    enable_nose_refine: bool = False
     # Doku atlası (texel). 4096'da texel yüzde ~0,13 mm. Renk, fotoğrafın en çok atlas kenarı kadar hâlinden
     # örneklenir; 12 MP'lik telefon fotoğrafı tam çözünürlükte (orchestrator._texture_sources). Set B'de
     # (9 Aralık, Faz 1.2) 3072 ve 2400 px'e göre keskinlik 0,80 → 0,86. Doku 38 → 73 sn (kafa arkası

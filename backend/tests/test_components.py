@@ -151,12 +151,12 @@ def test_doctor_hepsi_yerindeyse_0_doner(assets, quiet_doctor, capsys):
     assert "Sonuç: hazır" in capsys.readouterr().out
 
 
-def test_doctor_ayar_sapmasi_not_kapali_ince_ayar_kirmizi(assets, quiet_doctor, monkeypatch, capsys):
+def test_doctor_ayar_sapmasi_not(assets, quiet_doctor, monkeypatch, capsys):
     _assets(assets)
     monkeypatch.setenv("BURUN_TEXTURE_SIZE", "2048")
-    monkeypatch.setenv("BURUN_ENABLE_NOSE_REFINE", "false")
+    monkeypatch.setenv("BURUN_ENABLE_NOSE_REFINE", "true")  # varsayılan kapalı: açmak sapmadır, hata değil
     get_settings.cache_clear()
-    assert doctor.main(["--hafif"]) == 1
+    assert doctor.main(["--hafif"]) == 0
     out = capsys.readouterr().out
     assert "! Ayar" in out and "BURUN_TEXTURE_SIZE=2048" in out
-    assert "✖ Ayar" in out and "BURUN_ENABLE_NOSE_REFINE=false" in out
+    assert "BURUN_ENABLE_NOSE_REFINE=True (varsayılan False)" in out and "✖ Ayar" not in out

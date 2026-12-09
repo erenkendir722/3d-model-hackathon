@@ -24,8 +24,8 @@ PIVOT = {"nasion": [0.0, 0.03, 0.09], "pronasale": [0.0, 0.0, 0.11], "subnasale"
 
 @pytest.fixture(autouse=True)
 def _settings(monkeypatch) -> Iterator[None]:
-    for name in ("BURUN_ENABLE_FITTING", "BURUN_ENABLE_NOSE_REFINE"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("BURUN_ENABLE_FITTING", raising=False)
+    monkeypatch.setenv("BURUN_ENABLE_NOSE_REFINE", "true")  # varsayılan kapalı; buradaki testler ince ayar yolunu sınar
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -275,8 +275,12 @@ def test_ince_ayar_basarisizsa_oturtmanin_burnu_kalir(monkeypatch, refine):
     assert ctx.cameras == fitted_cameras and ctx.pivot == PIVOT
 
 
-def test_ince_ayar_kapaliysa_calismaz(monkeypatch):
-    monkeypatch.setenv("BURUN_ENABLE_NOSE_REFINE", "false")
+@pytest.mark.parametrize("value", ["false", None])  # None: varsayılan (kapalı)
+def test_ince_ayar_kapaliysa_calismaz(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv("BURUN_ENABLE_NOSE_REFINE", raising=False)
+    else:
+        monkeypatch.setenv("BURUN_ENABLE_NOSE_REFINE", value)
     get_settings.cache_clear()
     calls = []
     ctx = _fitted(monkeypatch, refine=lambda *a: calls.append(1))

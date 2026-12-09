@@ -89,7 +89,7 @@ Değişkenler kabuktan ya da repo kökündeki `.env`'den okunur.
 | `BURUN_PORT` | `8000` | Makinedeki port |
 | `BURUN_DEVICE` | `auto` | `auto` · `cpu` · `cuda` |
 | `BURUN_ENABLE_FITTING` | `true` | `false`: FLAME oturtma kapalı, yer tutucu kafa (acil durum anahtarı) |
-| `BURUN_ENABLE_NOSE_REFINE` | `true` | Profil silüetiyle burun ince ayarı |
+| `BURUN_ENABLE_NOSE_REFINE` | `false` | Profil silüetiyle burun ince ayarı (Set B'de profili kötüleştirdiği için kapalı; `docs/benzerlik_plani.md`, 1.3) |
 | `BURUN_TEXTURE_SIZE` | `4096` | Doku çözünürlüğü (texel). Renk fotoğrafın en çok bu kenardaki hâlinden örneklenir; 12 MP'lik fotoğraf tam çözünürlükte. Bellek ya da süre sıkışırsa `3072` ya da `2048` |
 | `BURUN_TEXTURE_EQUALIZE` | `false` | `true`: görünümler arası renk eşitleme (L\*a\*b\*). Dokuya ~0,2 sn ekler (5 fotoğraf, 2048 px) |
 | `BURUN_VIDEO_MAX_FRAMES` | `24` | Videodan alınan aday kare sayısı (zaman dilimi başına en net kare; her biri MediaPipe'tan geçer, oturtmaya en çok 7'si girer). Süre 10 dk sınırına yaklaşırsa `12` |

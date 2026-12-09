@@ -67,6 +67,13 @@ UNFOLD_MAX_ITER = 60
 # Optimizasyon içinde daha güçlü Laplace (125 → 400) her ölçüde daha kötüydü.
 OFFSET_SMOOTH_ITERS = 3
 OFFSET_SMOOTH_LAMBDA = 0.5
+# Kayıp terimlerinin ağırlıkları (refine_nose içinde)
+LANDMARK_WEIGHT = 1.4  # çok açılı yoğun burun noktaları
+YOLO_OBS_WEIGHT = 0.25  # YOLO-pose gözleminin MediaPipe'a göre payı (nokta teriminin içinde)
+TIP_APEX_WEIGHT = 0.65  # profil silüetinin tepesi → pronasale (silüet teriminin içinde)
+ALAR_SPAN_WEIGHT = 0.9  # önden YOLO-seg kanat genişliği
+LAPLACE_WEIGHT = 125.0
+OFFSET_MAG_WEIGHT = 3.0
 
 
 @dataclass
@@ -532,7 +539,7 @@ def refine_nose(
             continue
         sel_t = torch.as_tensor(np.flatnonzero(ok), dtype=torch.long, device=device)
         tgt = torch.tensor(ob.landmarks_px[nose_mp_idx][ok], dtype=torch.float32, device=device)
-        obs_w = 0.25 if ob.source == "yolo_pose" else 1.0
+        obs_w = YOLO_OBS_WEIGHT if ob.source == "yolo_pose" else 1.0
         obs_cam_cache.append((kt, rt, tt, diag, tgt, sel_t, is_oblique_observation(ob), obs_w))
     has_obl_obs = any(item[6] for item in obs_cam_cache)
 
@@ -578,7 +585,7 @@ def refine_nose(
                 px = (c_pts @ kt.T)[:, :2] / c_pts[:, 2:3].clamp(min=1e-4)
                 lm_loss = lm_loss + obs_w * f_nn.huber_loss(px / diag, tgt / diag, delta=0.015)
                 lm_w_sum += obs_w
-            loss = loss + 1.4 * (lm_loss / max(lm_w_sum, 1e-6))
+            loss = loss + LANDMARK_WEIGHT * (lm_loss / max(lm_w_sum, 1e-6))
 
         # Terim 2: ±90° profil silüeti (burun kökü/sırtı + uç/infratip yuvarlaklığı + tepe çıkıklığı).
         if prof_cache:
@@ -605,7 +612,9 @@ def refine_nose(
                     c_prn = prn_3d @ rt.T + tt
                     px_prn = (c_prn @ kt.T)[0, :2] / c_prn[0, 2].clamp(min=1e-4)
                     # Uç yatay çıkıklığını silüet tepesine tam oturt
-                    p_loss = p_loss + 0.65 * f_nn.huber_loss(px_prn[0] / diag, tip_xy_t[0] / diag, delta=0.012)
+                    p_loss = p_loss + TIP_APEX_WEIGHT * f_nn.huber_loss(
+                        px_prn[0] / diag, tip_xy_t[0] / diag, delta=0.012
+                    )
             loss = loss + PROF_WEIGHT * (p_loss / float(len(prof_cache)))
 
         # Terim 3: Önden YOLO-seg burun kanadı genişliği (A4)
@@ -615,12 +624,12 @@ def refine_nose(
             c_pts = al_pts @ rt.T + tt
             px = (c_pts @ kt.T)[:, :2] / c_pts[:, 2:3].clamp(min=1e-4)
             tgt_x = torch.tensor(front_alar_span_px, dtype=torch.float32, device=device)
-            loss = loss + 0.9 * f_nn.huber_loss(px[:, 0] / diag, tgt_x / diag, delta=0.015)
+            loss = loss + ALAR_SPAN_WEIGHT * f_nn.huber_loss(px[:, 0] / diag, tgt_x / diag, delta=0.015)
 
         # Terim 4: Diferansiyel Laplace yüzey pürüzsüzlüğü + yumuşak ofset cezası (kemer ve ucu bastırmasın)
         lap_reg = differential_laplacian_loss(v_cur, v_base_t, src_t, dst_t, deg_t, vertex_weights=lap_w_t)
         mag_reg = (delta**2).mean()
-        loss = loss + 125.0 * lap_reg + 3.0 * mag_reg
+        loss = loss + LAPLACE_WEIGHT * lap_reg + OFFSET_MAG_WEIGHT * mag_reg
 
         # Terim 5: üst dudak subnasale'nin yer değiştirmesini sönüm ağırlığıyla izler (subnasale'ye geri etki
         # yok: detach). Laplace tek başına bunu 90 adımda dudağa yayamıyor.
@@ -633,7 +642,9 @@ def refine_nose(
 
     with torch.no_grad():
         delta_final = offset(raw_delta).detach().cpu().numpy().astype(np.float64)
-    delta_final = _smooth_offsets(delta_final, faces, envelope_np, compute_mirror_map())
+    delta_final = _smooth_offsets(
+        delta_final, faces, envelope_np, compute_mirror_map(), OFFSET_SMOOTH_ITERS, OFFSET_SMOOTH_LAMBDA
+    )
     v_refined = (v_base_np + delta_final).astype(np.float32)
     if UNFOLD_MAX_ITER > 0:
         v_refined, n_left, n_iter = _unfold_flipped(
