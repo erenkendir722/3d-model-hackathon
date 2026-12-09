@@ -10,14 +10,14 @@
 | Faz | Ne | Makine | İş günü | Çıkış |
 |---|---|---|---|---|
 | 0 | Toparlama ve ölçüm altyapısı | Mac | 2–3 | Başlangıç sayıları ve puan kartı |
-| 1 | Kalıcı kazançlar ve güvenlik ağı | Mac | 3–5 | `v1.1` |
+| 1 | Kalıcı kazançlar ve güvenlik ağı | Mac → **3090** | 3–5 | `v1.1` |
 | 2 | Videodan tarama ve FLAME kaydı | **3090** | 7–12 | `v1.2` |
 | 3 | Fotometrik ince ayar ve ayrıntı | **3090** | 4–7 | `v1.3` |
 | 4 | Uygulamaya bağlama | Mac ya da 3090 | 4–6 | `v2.0` |
 | 5 | Portföy paketi | Mac | 2–3 | README, demo videosu |
 | | **Toplam** | | **22–36** | |
 
-**3090'a geçiş Faz 2'nin başında** (§9). Faz 0 ve Faz 1 Mac'te yapılır.
+**3090'a geçiş 9 Aralık'ta, Faz 1 sürerken** (Eren'in kararı; plan Faz 2'nin başını öngörüyordu, §9). Faz 0, 1.2 ve 1.3 Mac'te yapıldı. Faz 1'in açık maddeleri ve ardından fazlar sırayla 3090'da yapılır.
 
 ## Durum
 
@@ -34,6 +34,7 @@
 - Başlangıç kaydı: `docs/sonuclar/`.
 
 **Sırada:**
+- 9 Aralık'tan itibaren 3090'da (§9): önce Faz 1'in açık maddeleri, sonra fazlar sırayla.
 - Faz 1'in kalan maddeleri: 1.1, 1.4, 1.6.
 - Renk kapısı tutmuyor (4,28; hedef ≤ 4). Fark çözünürlükten değil ışık ve pozlamadan gelir; aday kollar 1.2 notunda.
 - Kafa arkası ve ense gözle kontrol edilecek (A2).
@@ -240,7 +241,7 @@ Amaç: hackathondan kalanları toparlamak, her değişikliği ölçebilen altyap
 - Başlangıç sayıları ve puan kartı kayıtlı.
 - §2.2'deki hedefler bu sayılara göre güncellenmiş.
 
-### Faz 1: Kalıcı kazançlar ve güvenlik ağı [Mac, 3–5 gün]
+### Faz 1: Kalıcı kazançlar ve güvenlik ağı [Mac → 3090, 3–5 gün]
 
 Amaç: Yol 2'ye de taşınacak iyileştirmeleri yapmak ve Yol 2 başarısız olursa gösterilebilecek bir `v1.1` çıkarmak.
 
@@ -316,7 +317,7 @@ Amaç: Yol 2'ye de taşınacak iyileştirmeleri yapmak ve Yol 2 başarısız olu
 
 ### Faz 2: Videodan tarama ve FLAME kaydı [3090, 7–12 gün]
 
-**Bu fazın başında 3090'a geç (§9).**
+**3090'da yapılır; geçiş Faz 1 sürerken yapıldı (9 Aralık, §9).**
 
 Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
 
@@ -449,7 +450,7 @@ Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
 
 ## 9. 3090'a geçiş
 
-**Ne zaman:** Faz 2'nin başında.
+**Ne zaman:** 9 Aralık, Faz 1 sürerken (Eren'in kararı). Plan başta Faz 2'nin başını öngörüyordu.
 
 **Makine:** üniversite laboratuvarındaki Linux bilgisayar, RTX 3090 (24 GB).
 
@@ -477,7 +478,8 @@ Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
 ```
 Ben Eren. Burun 3D'yi portföy için en yüksek benzerliğe taşıyoruz; tek başıma çalışıyorum.
 docs/benzerlik_plani.md ve CLAUDE.md'yi oku. Durum bölümünde biten fazlar ve son ölçümler var.
-Bu makine RTX 3090'lı laboratuvar bilgisayarı. Faz 2'nin ilk açık maddesinden devam et.
+Bu makine RTX 3090'lı laboratuvar bilgisayarı. Durum bölümündeki ilk açık maddeden devam et:
+önce Faz 1'in açık maddeleri, sonra fazlar sırayla.
 Önce git senkronu ve make doctor. Yüz verisine bakma; sayılarla çalış.
 ```
 
