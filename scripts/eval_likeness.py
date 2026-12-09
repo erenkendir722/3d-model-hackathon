@@ -47,6 +47,7 @@ LABELS: dict[str, tuple[str, str]] = {  # anahtar → (Türkçe ad, birim)
     "nose_width_mm": ("Burun genişliği hatası", "mm"),
     "alar_position_mm": ("Kanat konumu hatası", "mm"),
     "color_de2000_median": ("Renk farkı ΔE2000 (bölge medyanı)", ""),
+    "color_de2000_rel_median": ("  göreli (görünüm pozlaması ayrık)", ""),
     "sharpness_ratio": ("Keskinlik oranı (model/foto)", ""),
     "landmark_mm": ("Yüz noktası hatası", "mm"),
     "ridge_lateral_mm": ("Burun sırtı yanal sapma", "mm"),
@@ -163,7 +164,7 @@ def render_report(doc: dict[str, Any], json_path: Path, timings: dict[str, float
         f"  {'Ölçü':40} {'Değer':>10}  {'Hedef':>8}  Durum",
     ]
     for key, (label, unit) in LABELS.items():
-        target = doc["targets"][key]
+        target = doc["targets"].get(key, {"target": "", "met": None})  # hedefsiz ölçü: yalnız tanı
         mark = {True: "✔", False: "✖", None: "·"}[target["met"]]
         goal = target["target"].replace("<=", "≤").replace(">=", "≥")
         lines.append(f"  {label:40} {_fmt(s.get(key), unit):>10}  {goal:>8}  {mark}")
@@ -184,6 +185,11 @@ def render_report(doc: dict[str, Any], json_path: Path, timings: dict[str, float
             "",
             "  ΔE2000 bölge bölge: " + " · ".join(f"{REGION_NAMES[k]} {v:.1f}" for k, v in regions.items()),
         ]
+    regions_rel = s.get("color_de2000_rel_by_region") or {}
+    if regions_rel:
+        lines.append(
+            "            göreli: " + " · ".join(f"{REGION_NAMES[k]} {v:.1f}" for k, v in regions_rel.items())
+        )
     lines.append("")
     for slot, view in doc["views"].items():
         text = STATUS_TEXT.get(view.get("status", "error"), view.get("status"))

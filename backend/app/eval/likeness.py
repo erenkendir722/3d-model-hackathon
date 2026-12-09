@@ -72,6 +72,11 @@ BACKFACE_DOT = -0.15  # multiview_fit._solve_view_pnp ile aynı
 OCCLUSION_TOL_M = 0.003  # yüz noktası çizimdeki derinlikten bu kadar gerideyse görünmez sayılır
 MIN_REGION_PX = 200
 COLOR_BLUR_SIGMA_PX = 1.5  # gözenek ölçeği ve alt piksel hizası renk farkına girmesin
+# Göreli renk farkı: görünüm başına tek kanal kazancı (doğrusal RGB: pozlama ve beyaz dengesi) modelden fotoğrafa
+# uydurulur, kalan fark bölge bölge ölçülür. Set A ile Set B ayrı oturumlarda çekildi; telefonun otomatik
+# pozlaması yüzü oturuma ve arka plana göre birkaç L* farklı tutuyor. Mutlak ΔE bu farkı da ölçer, göreli ΔE
+# yalnız dokunun bölgeler arası tutarlılığını (leke, dikiş, yanlış bölge rengi).
+COLOR_GAIN_RANGE = (0.5, 2.0)
 EDGE_MARGIN_PX = 4  # silüet kenarı (çizimin boş arka planı) ölçüme girmez
 
 # §2.2 son hedefleri: docs/benzerlik_plani.md ile aynı tutulur (8 Aralık'ta başlangıç ölçümüne göre güncellendi).
@@ -508,6 +513,14 @@ def color_errors(render: Render, photo_rgb: np.ndarray, masks: Any, regions: np.
             de[name] = float(np.median(metrics.ciede2000(lab_model[sel], lab_photo[sel])))
             dl[name] = float((lab_model[sel, 0] - lab_photo[sel, 0]).mean())
     out: dict[str, Any] = {"color_de2000": de, "lightness_diff": dl}
+    lab_rel = relative_lab(model_blur, blur(photo), valid & (regions >= 0))
+    if lab_rel is not None:
+        rel: dict[str, float] = {}
+        for i, name in enumerate(REGIONS):
+            sel = valid & (regions == i)
+            if int(sel.sum()) >= MIN_REGION_PX:
+                rel[name] = float(np.median(metrics.ciede2000(lab_rel[sel], lab_photo[sel])))
+        out["color_de2000_rel"] = rel
     face = valid & np.isin(regions, [REGIONS.index(r) for r in SHARPNESS_REGIONS])
     sharp = metrics.sharpness_ratio(
         metrics.srgb_to_lab(render.rgb)[..., 0], metrics.srgb_to_lab(photo)[..., 0], face, MIN_REGION_PX
@@ -515,6 +528,17 @@ def color_errors(render: Render, photo_rgb: np.ndarray, masks: Any, regions: np.
     if sharp is not None:
         out["sharpness_ratio"] = sharp
     return out
+
+
+def relative_lab(model_rgb: np.ndarray, photo_rgb: np.ndarray, mask: np.ndarray) -> np.ndarray | None:
+    """Modelin L*a*b*'ı, maskedeki piksellerde fotoğrafa uydurulmuş tek kanal kazancıyla (doğrusal RGB, medyan
+    oranı; COLOR_GAIN_RANGE'e kırpılır). Maske küçükse None."""
+    if int(mask.sum()) < MIN_REGION_PX:
+        return None
+    lin_m, lin_p = metrics.srgb_to_linear(model_rgb), metrics.srgb_to_linear(photo_rgb)
+    gain = np.median(lin_p[mask], axis=0) / np.maximum(np.median(lin_m[mask], axis=0), 1e-6)
+    gain = np.clip(gain, *COLOR_GAIN_RANGE)
+    return metrics.srgb_to_lab(metrics.linear_to_srgb(lin_m * gain))
 
 
 # ---------------------------------------------------------------- akış
@@ -632,13 +656,17 @@ def summarize(views: dict[str, dict[str, Any]], defects: dict[str, Any]) -> dict
         return float(np.mean(xs)) if xs else None
 
     by_region: dict[str, float] = {}
+    by_region_rel: dict[str, float] = {}
     light: dict[str, float] = {}
     for name in REGIONS:
         de = [v["color_de2000"][name] for v in views.values() if name in v.get("color_de2000", {})]
+        rel = [v["color_de2000_rel"][name] for v in views.values() if name in v.get("color_de2000_rel", {})]
         dl = [v["lightness_diff"][name] for v in views.values() if name in v.get("lightness_diff", {})]
         if de:
             by_region[name] = float(np.median(de))
             light[name] = float(np.mean(dl))
+        if rel:
+            by_region_rel[name] = float(np.median(rel))
     sharp = _values(views, "sharpness_ratio")
     ridge = _values(views, "ridge_lateral_mm", RIDGE_VIEWS)
     return {
@@ -652,6 +680,8 @@ def summarize(views: dict[str, dict[str, Any]], defects: dict[str, Any]) -> dict
         "alar_position_mm": mean(_values(views, "alar_position_mm", NOSE_BASE_VIEWS)),
         "color_de2000_median": float(np.median(list(by_region.values()))) if by_region else None,
         "color_de2000_by_region": by_region,
+        "color_de2000_rel_median": float(np.median(list(by_region_rel.values()))) if by_region_rel else None,
+        "color_de2000_rel_by_region": by_region_rel,
         "lightness_diff_by_region": light,
         "sharpness_ratio": float(np.median(sharp)) if sharp else None,
         # MediaPipe ile YOLO-pose noktaları aynı tanımda değil; YOLO profil hatası ayrı (tanı, hedefsiz)

@@ -20,11 +20,21 @@ _SRGB_TO_XYZ = np.array(
 _D65_WHITE = np.array([0.95047, 1.0, 1.08883])
 
 
+def srgb_to_linear(rgb: np.ndarray) -> np.ndarray:
+    """sRGB (0–1) → doğrusal ışık (0–1). Biçim korunur."""
+    c = np.clip(np.asarray(rgb, np.float64), 0.0, 1.0)
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def linear_to_srgb(linear: np.ndarray) -> np.ndarray:
+    """Doğrusal ışık → sRGB (0–1; 1'in üstü kırpılır). Biçim korunur."""
+    c = np.clip(np.asarray(linear, np.float64), 0.0, 1.0)
+    return np.where(c <= 0.0031308, 12.92 * c, 1.055 * c ** (1 / 2.4) - 0.055)
+
+
 def srgb_to_lab(rgb: np.ndarray) -> np.ndarray:
     """sRGB (0–1, son eksen R, G, B) → CIE L*a*b* (D65). Biçim korunur."""
-    c = np.clip(np.asarray(rgb, np.float64), 0.0, 1.0)
-    linear = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
-    xyz = linear @ _SRGB_TO_XYZ.T / _D65_WHITE
+    xyz = srgb_to_linear(rgb) @ _SRGB_TO_XYZ.T / _D65_WHITE
     eps, kappa = 216 / 24389, 24389 / 27
     f = np.where(xyz > eps, np.cbrt(xyz), (kappa * xyz + 16) / 116)
     return np.stack(

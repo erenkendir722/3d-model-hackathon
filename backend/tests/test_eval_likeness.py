@@ -54,6 +54,23 @@ def test_srgb_to_lab_known_colors() -> None:
     np.testing.assert_allclose(lab, [[100, 0, 0], [53.241, 80.092, 67.203], [0, 0, 0]], atol=2e-3)
 
 
+def test_relative_color_ignores_view_exposure_but_keeps_patches() -> None:
+    rng = np.random.default_rng(0)
+    photo = rng.uniform(0.3, 0.7, (60, 80, 3))
+    mask = np.ones((60, 80), bool)
+    model = metrics.linear_to_srgb(metrics.srgb_to_linear(photo) * np.array([1.3, 1.2, 1.1]))  # pozlama, beyaz
+    lab_photo = metrics.srgb_to_lab(photo)
+    assert np.median(metrics.ciede2000(metrics.srgb_to_lab(model), lab_photo)) > 4
+    rel = likeness.relative_lab(model, photo, mask)
+    assert rel is not None and np.median(metrics.ciede2000(rel, lab_photo)) < 0.3
+    patched = model.copy()
+    patched[:20, :20] = np.clip(patched[:20, :20] * 1.25, 0.0, 1.0)  # dokuda açık leke
+    rel = likeness.relative_lab(patched, photo, mask)
+    de = metrics.ciede2000(rel, lab_photo)
+    assert np.median(de[:20, :20]) > 8 and np.median(de[30:, 30:]) < 1.5  # leke kazancı az kaydırır
+    assert likeness.relative_lab(model, photo, np.zeros_like(mask)) is None
+
+
 def test_sharpness_ratio_drops_when_blurred() -> None:
     import cv2
 
@@ -443,6 +460,7 @@ def test_identical_model_scores_near_perfect(scene: _Scene, tmp_path: Path) -> N
     assert summary["nose_width_mm"] < 0.05 and summary["alar_position_mm"] < 0.05
     assert summary["ridge_lateral_mm"] < 0.05
     assert summary["color_de2000_median"] < 1.5  # JPEG + bulanıklık farkı kadar
+    assert summary["color_de2000_rel_median"] < 1.5
     assert 0.9 < summary["sharpness_ratio"] < 1.1
     assert summary["defects_total"] == 0
     assert all(result["targets"][k]["met"] for k in ("landmark_mm", "profile_contour_mm", "defects_total"))
