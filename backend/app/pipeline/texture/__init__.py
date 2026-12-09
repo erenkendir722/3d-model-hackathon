@@ -71,7 +71,11 @@ class BakeResult:
 OVERLAP_MIN_WEIGHT = 0.2
 # Video karesi ağırlık çarpanı: fotoğrafın iyi gördüğü yerde geri planda kalır, yalnız fotoğrafın eğik ya da hiç
 # görmediği yeri doldurur. Ön video karesi ön fotoğrafla aynı açıdadır; eşit ağırlıkta ikisi ortalanıp bulanıklaşıyordu.
-VIDEO_VIEW_WEIGHT = 0.3
+# 0,15'te yüzeye ~50°'ye kadar eğik bakan fotoğraf, dik bakan video karesine baskın gelir. 0,3'te yanaklar ve şakaklar
+# video karelerinden geliyordu: kareler bulanık ve otomatik pozlamaları fotoğraflardan ±6 L* farklı (Set A: sol
+# şakakta 25 × 56 mm'lik açık şerit). Set B (9 Aralık): keskinlik 0,82 → 0,89, dokunun en iyi fotoğraftan sapması
+# (üst yüz, 5 mm hücre) std 4,1 → 2,4 L*; göreli renk farkı medyanı 5,16 → 5,14.
+VIDEO_VIEW_WEIGHT = 0.15
 # Çok bantlı harmanlamada görünüm baskınlığı: ağırlık × (w / w_max)^q. İnce bantlarda (gözenek, kirpik) her texel'i
 # en iyi gören tek görünüm verir; kaba bantlarda (renk, ışık) ağırlık piramitte bulanıklaştığı için yine geniş karışır.
 # Ölçüm (ön fotoğraf, yanak/çene): eşit ağırlıkta 1-2 mm kayık görünümler ortalanınca keskinlik yarıya düşüyordu.

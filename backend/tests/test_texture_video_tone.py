@@ -145,8 +145,9 @@ def test_bake_matches_video_frames_to_photos() -> None:
     atlas = _placeholder_atlas()
     photo, photo_m = _portrait(62.0, 14.0, 14.0, 22.0)
     video, video_m = _portrait(83.0, 22.0, 16.5, 25.5)
-    views = [(_camera("front", 0), photo), (_camera("right45", 45), photo), (_camera("video_0", 70), video)]
-    masks = {"front": photo_m, "right45": photo_m, "video_0": video_m}
+    # İkinci fotoğraf öbür yanda: ölçülen sağ yanağı yalnız video karesi dik görür (fotoğraf baskın gelmesin)
+    views = [(_camera("front", 0), photo), (_camera("left45", -45), photo), (_camera("video_0", 70), video)]
+    masks = {"front": photo_m, "left45": photo_m, "video_0": video_m}
     target = _to_lab(photo[400:401, 300].astype(np.float32))[0]
 
     def side_delta(video_tone: bool) -> float:

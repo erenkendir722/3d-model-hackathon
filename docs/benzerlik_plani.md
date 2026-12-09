@@ -28,8 +28,9 @@
 - [ ] Faz 4: Uygulamaya bağlama
 - [ ] Faz 5: Portföy paketi
 
-**Son ölçüm (9 Aralık, gerçek Set B, açı başına 3 kare, göz kapakları oturtuluyor, burun ince ayarı kapalı; `make eval`, 3090):**
-- Sayılar: profil burun konturu 1,12 mm (sabit kamerayla 1,02; 1.1 bloğu), ±90° IoU 0,927, ΔE2000 5,37, keskinlik 0,82, yüz noktası hatası 1,63 mm, göz kapağı açıklığı farkı 0,57 mm, kanat konumu 0,68 mm, burun genişliği 0,70 mm, sırt sapması 0,59 mm, 0 kusur.
+**Son ölçüm (9 Aralık, gerçek Set B, açı başına 3 kare, göz kapakları oturtuluyor, burun ince ayarı kapalı, video ağırlığı 0,15; `make eval`, 3090):**
+- Sayılar: profil burun konturu 1,12 mm (sabit kamerayla 1,02; 1.1 bloğu), ±90° IoU 0,927, ΔE2000 5,38 (göreli 5,14), keskinlik 0,89, yüz noktası hatası 1,63 mm, göz kapağı açıklığı farkı 0,57 mm, kanat konumu 0,68 mm, burun genişliği 0,70 mm, sırt sapması 0,59 mm, 0 kusur.
+- Doku kusurlarından (1.7) önce (`9d7f187`): ΔE 5,37 (göreli 5,16), keskinlik 0,82; öbür ölçüler aynı.
 - Ön, ±45° ve ±90° her biri 3 karenin ortalaması; alttan ve üstten tek kare. Tek kareli eski ölçümle (profil 1,35 mm, IoU 0,941 …) karşılaştırılmaz.
 - Kapaklardan önce (`054e07b`): profil 1,02 mm (işaretli −0,13; sağ 1,21, sol 0,83), IoU 0,927, ΔE 5,46, keskinlik 0,82, yüz noktası 1,82 mm, kapak açıklığı 2,97 mm, kanat 0,94 mm, genişlik 0,83 mm, sırt 0,53 mm, 0 kusur.
 - Aynı ölçümde ince ayar açıkken (`3cab691`'in varsayılanı): profil 2,25 mm, yüz noktası 1,60 mm, kanat 0,76 mm, genişlik 0,74 mm, 12 sivri.
@@ -140,15 +141,49 @@
 - **Bakış yönü maddesi bırakıldı:** FLAME göz küresi tam küreye 0,26 mm içinde uyuyor (kornea çıkıntısı yok, ön kutup +0,04 mm). Döndürmek yüzeyi değiştirmez; iris zaten dokudan geliyor.
 - **Gözle kontrol (Eren):** kapakların şekli; özellikle iç ve dış köşe çevresi ile kaş altı.
 
+**9 Aralık: doku kusurları (1.7). Görülmeyen boyun tek alandan doluyor; yanak ve şakaklarda video kareleri yerine fotoğraflar baskın.**
+- **Neden:** 1.1'in gözle kontrolünde Eren'in ekran görüntülerinde şunlar vardı: boyun tabanında düz renkli bloklar ve kırık kenar, sağ kulakta parçalı doku, alında ve şakakta açık renk dikdörtgen leke, tepede çizgi ve koyu yama. Faz 1 çıkış kapısı A2 ≥ 3 ve A5 ≥ 3 istiyor.
+- **Yöntem:** doku tanı aracı (yalnız sayı). Akış Set A ile çalışır, `bake_texture`'ın ara dizileri yakalanır: texel başına kaynak (görünüm, bölge dolgusu, kafa arkası dolgusu, push-pull), baskın görünüm ve son renk. Bölge başına sınıf oranı, L* dağılımı ve 2 mm vokselde komşu |ΔL*| (dikiş) ölçülür. Üst yüzde 5 mm hücrede son dokunun en iyi fotoğraftan (en yüksek ağırlıklı) sapması lekeyi verir.
+- **Boyun tabanı:**
+  - Hiçbir görünüm görmüyor. Önü ayrı bir dolguyla (en yakın görülen boyun derisi, 15 mm'den uzakta onun medyanı) düz L* 36'ya, arkası kafa arkası dolgusuyla L* 46'ya boyanıyordu. Buluştukları yerde 10 L* dikiş vardı.
+  - Artık görülmeyen bütün boyun kafa arkası dolgusunun harmonik alanından ve ayna ayrıntısından doluyor (`hair_fill.NECK_Y`). Taban L* 44/46/48 (p10/50/90), dikiş yok. Eski dolgu yalnız yedek.
+  - Kenarın kırıklığı geometride değil: alt halka 30 vertex, kenar ~20 mm, yükseklik açıyla düzgün değişiyor (önde −179, yanlarda −115 mm). FLAME'in kaba konturu; topoloji sabit olduğu için dokunulmadı.
+- **Şakak lekesi:**
+  - Sol şakakta 25 × 56 mm'lik dikey bir şerit en iyi fotoğraftan 10 L* açıktı; hücrelerinin %70'ini `video_1` dokuyordu.
+  - Video kareleri tek bir ton eğrisinden geçiyor, ama otomatik pozlamaları kare başına ±6 L* oynuyor (`video_1` +6). Kareler fotoğraflardan da bulanık.
+  - Video ağırlığı 0,3 → 0,15 (`VIDEO_VIEW_WEIGHT`). Artık yüzeye ~50°'ye kadar eğik bakan fotoğraf, dik bakan video karesine baskın geliyor.
+
+  | Video ağırlığı | Keskinlik | Leke std (L*) | Göreli ΔE | Göreli yanak | Göreli burun |
+  |---|---|---|---|---|---|
+  | 0,3 (önce) | 0,82 | 4,06 | 5,16 | 3,85 | 6,40 |
+  | 0,2 | 0,87 | 2,96 | 5,15 | 4,04 | 6,13 |
+  | **0,15** | **0,89** | 2,35 | 5,14 | 4,19 | 6,02 |
+  | 0,08 | 0,90 | 2,10 | 5,14 | 4,28 | 6,17 |
+
+  - Leke std: üst yüzde 5 mm hücrelerde son doku − en iyi fotoğraf.
+  - Yanaktaki göreli artış tek görünümden (`left90` 3,85 → 4,19): sol yanak artık 45° fotoğraftan geliyor. Set A'da kamera sola gittikçe sol yan daha parlak görünüyor (`left45` +2,8, `video_1` +6 L*); hangisinin doğru olduğu belirsiz.
+- **Ölçüme göreli renk farkı eklendi (`make eval`, "göreli"):** görünüm başına tek kanal kazancı (doğrusal RGB; pozlama ve beyaz dengesi) modelden fotoğrafa uydurulur, kalan fark ölçülür. Set B koyu arka planla çekildiği için telefon yüzü Set A'dakinden parlak tutuyor; mutlak ΔE daha parlak dokuyu ödüllendiriyordu. Göreli 5,14, mutlak 5,38: renk farkının çoğu genel pozlama değil, bölgesel.
+- **Sonuç (`make eval`):** keskinlik 0,82 → 0,89, ΔE 5,37 → 5,38, göreli ΔE 5,16 → 5,14. Geometri ölçüleri aynı, akış 54 sn.
+- **Denenip alınmayanlar:**
+  - Renk eşitleme (`texture_equalize`; bütün görünümler ön fotoğrafa): her bölge ~2 L* koyulaştı. Alın ΔE 3,9 → 5,6, yanak 4,3 → 5,2, keskinlik 0,82 → 0,77.
+  - Yalnız video karelerinin pozlamasını fotoğraflara uydurmak (kare başına L*a*b*): şeridi kısalttı ama göreli ΔE'de yanak 3,85 → 4,69 ve alın 3,21 → 3,60 kötüleşti (burun 6,40 → 5,47 iyileşti). Yalnız L ile de benzer. Video ağırlığı 0,15 ile birlikte kazancı kalmıyor.
+  - Kulak başına tek görünüm (o kulağı en çok gören fotoğraf): 45°'den kulak ΔE iyileşti (4,9 → 4,3), 90°'den kötüleşti (6,3 → 6,8).
+- **Açık:**
+  - Kulak: %73'ü 90° profillerden, sağ kulağın %18'i `right45`'ten geliyor; ikisinin buluştuğu yerde 4,4 L* dikiş var (kulak içinde 2,4). FLAME kulağı gerçek kulağa oturmadığı için iki açı aynı kulağı farklı yere yapıştırıyor. Kalıcı çözüm geometride (Faz 2).
+  - Tepe: dolgu ile görülen saç arasında L* sıçraması yok (sınırın 8 mm içinde iki yan da medyan 9–10). Ayna ayrıntısı saçta %92 isabet ediyor. Görüntüdeki çizgi ve koyu yama sayıyla yakalanamadı.
+  - Burun ucundaki parlama dokuya işlenmiş (Faz 3).
+- **Gözle kontrol (Eren):** boyun tabanı, şakaklar, yanaklar ve tepe.
+
 **Sırada:**
 - 9 Aralık'tan itibaren 3090'da (§9): önce Faz 1'in açık maddeleri, sonra fazlar sırayla.
 - Faz 1'in kalan maddeleri: 1.4, 1.6.
+- 1.7'nin açıkları: kulak dokusu (geometri) ve tepe (gözle kontrol); Durum'da.
 - Ölçüm: profil kontur hizası göz bölgesine duyarlı (1.1'de `right90` 1. kare). Hizadan göz bölgesi çıkarılabilir.
 - ✔ 9 Aralık: Set B ölçümü açı başına 3 kare. `make eval` bir açının `<açı>_2`, `<açı>_3` karelerini de ölçüp ortalar; JSON'da `frames` ve kare kare `frame_values` durur. Aynı anda başlayan ölçümler artık ayrı klasöre yazılır (`-2` eki).
 - ✔ 9 Aralık: `make eval` göz kapağı açıklığını da ölçer (1.1). Ölçü: kapak orta noktaları arası, fotoğraftaki alt → üst kapak yönünde. Model − foto, + = model daha açık; üst kapağın yeri ayrıca. Şimdilik yalnız tanı, hedefi yok.
 - Set A'nın iki profili koyu arka planla yeniden çekilirse silüetli burun ince ayarı yeniden denenir (Durum, 9 Aralık).
-- Renk kapısı tutmuyor (gerçek Set B'de 5,35; hedef ≤ 4). Set B başka gün ve başka ışıkta çekildi; fark çözünürlükten değil ışık ve pozlamadan gelir. Aday kollar 1.2 notunda.
-- Kafa arkası ve ense gözle kontrol edilecek (A2).
+- Renk kapısı tutmuyor (gerçek Set B'de 5,38, göreli 5,14; hedef ≤ 4). Set B başka gün ve başka ışıkta çekildi. Göreli ölçü genel pozlamayı ayırınca fark yalnız 0,24 düşüyor: kalan fark bölgesel (ışığın yönü ve dokunun bölgeler arası tutarlılığı).
+- Kafa arkası, ense ve boyun gözle kontrol edilecek (A2).
 - Açık: önden burun genişliği 0,28 → 0,52 mm (1.6 ile).
 
 **Başlangıçtaki repo durumu (8 Aralık):**
@@ -392,7 +427,7 @@ Amaç: Yol 2'ye de taşınacak iyileştirmeleri yapmak ve Yol 2 başarısız olu
       - Ayna noktası önce yüzeye izdüşürülüyor. Böylece dolgu 13,5 sn sürüyor.
   - Kapı: ΔE ≤ 4 tutmadı (4,28). Fark çözünürlükten değil, ışık ve pozlamadan geliyor.
     - Profillerde model fotoğraftan koyu: dudak −17/−19 L*, göz çevresi −15/−10 L*, burun −10/−7 L*.
-    - Aday kollar (henüz denenmedi): renk eşitleme (`texture_equalize`), video ağırlığı (`VIDEO_VIEW_WEIGHT`), videonun tam çözünürlüklü kareleri.
+    - Aday kollar: renk eşitleme (`texture_equalize`), video ağırlığı (`VIDEO_VIEW_WEIGHT`), videonun tam çözünürlüklü kareleri. 9 Aralık (1.7): eşitleme kötüleştirdi; video ağırlığı 0,3 → 0,15 alındı (keskinlik 0,82 → 0,89).
 - [x] 1.3 Yol 1'de burun (8 Aralık; profil burun konturu 4,42 → 1,69 mm):
   - 0.2'de worktree ile gelen dönmeli profil hizası (`profile_align.register_profile`) bugün yalnız dokuda kullanılıyor; burun ince ayarına da bağlansın.
   - Hiza tutmazsa silüet kullanılmasın ve uyarı verilsin.
@@ -420,6 +455,11 @@ Amaç: Yol 2'ye de taşınacak iyileştirmeleri yapmak ve Yol 2 başarısız olu
   - Çıktı nötr ifadede kalsın, ama kameralar nötr mesh'e göre yeniden çözülsün; bu, doku kaymasını önler.
 - [ ] 1.5 Her maddeyi ölç; Set B'de kötüleştireni geri al.
 - [ ] 1.6 A4 için ölçü: alttan görünüme burun deliği şekli ve rengi ölçüsü (ör. FLAME burun deliği bölgesinde şekil örtüşmesi ve ΔE). Faz 0 puan kartında A4 0,5'ti; not "burun delikleri yanlış, yanlış çizilmiş", oysa genişlik ve kanat ölçüleri hedefin içindeydi.
+- [x] 1.7 Doku kusurları (9 Aralık; 1.1'in gözle kontrolünden; keskinlik 0,82 → 0,89; yöntem ve sayılar Durum'da):
+  - ✔ Boyun tabanı: görülmeyen boyun kafa arkası dolgusunun alanından doluyor; düz renk ve 10 L* dikiş kalktı.
+  - ✔ Alın ve şakak lekesi: video ağırlığı 0,3 → 0,15; fotoğraflar baskın.
+  - ✔ Ölçüm: göreli renk farkı (görünüm pozlaması ayrık).
+  - Açık: kulak dokusu (geometri, Faz 2), tepedeki çizgi (gözle kontrol).
 
 **Çıkış kapısı:**
 - Set B'de renk farkı, keskinlik, profil kontur hatası ve simetri Faz 0'a göre iyileşmiş.
