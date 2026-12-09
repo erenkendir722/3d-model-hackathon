@@ -142,3 +142,89 @@ def test_kapak_oturtmasi_sablonda_ya_da_gozlemsiz_calismaz() -> None:
     )
     assert eyelids.fit_eyelids(fit, {}) is None
     assert eyelids.fit_eyelids(fit, None) is None
+
+
+@needs_flame
+def test_goz_bolgesi_agirligi_kureyi_tasir_orta_hatti_tutar() -> None:
+    data = load_flame_data()
+    verts = data.v_template.astype(np.float64)
+    modes = eyelids.eye_shift_modes(verts, np.asarray(data.faces), data.j_regressor)
+    joints = np.asarray(data.j_regressor) @ verts
+    mid_x = 0.5 * (joints[3, 0] + joints[4, 0])
+    head = np.arange(len(verts)) < eyelids.EYEBALL_FIRST_VERTEX
+    midline = head & (np.abs(verts[:, 0] - mid_x) < 5e-4)
+    for e, eye in enumerate(eyelids.EYES):
+        other = eyelids.EYEBALL_VERTICES[eyelids.EYES[1 - e]]
+        x_mode = 1000.0 * modes[e, 0, :, 0]  # mm / mm
+        assert np.allclose(x_mode[eyelids.EYEBALL_VERTICES[eye]], 1.0)  # küre katı taşınır
+        assert np.allclose(x_mode[other], 0.0)
+        assert np.abs(x_mode[midline]).max() < 1e-3  # burun sırtı orta hattı yerinde
+        assert np.allclose(modes[e, :, :, 2], 0.0)  # yalnız yüz düzleminde
+
+
+@needs_flame
+def test_goz_bolgesi_kaymasi_sentetik_sahnede_geri_bulunur() -> None:
+    data = load_flame_data()
+    faces = np.asarray(data.faces)
+    verts = data.v_template.astype(np.float64)
+    lid = eyelids.lid_modes()
+    shift = eyelids.eye_shift_modes(verts, faces, data.j_regressor)
+    # sağ göz (−X) içe = +x, sol göz içe = −x; aşağı ve zıt dönme (kantal eğim); kapaklar biraz oynar
+    truth = {"right": (1.0, 0.2, 1.5, -0.8, -2.0), "left": (0.5, -0.2, -1.5, -0.8, 2.0)}
+    shown = verts.copy()
+    for e, eye in enumerate(eyelids.EYES):
+        t = truth[eye]
+        shown += t[0] * lid[e, 0] + t[1] * lid[e, 1]
+        shown += t[2] * shift[e, 0] + t[3] * shift[e, 1] + t[4] * shift[e, 2]
+
+    emb0 = load_mp_flame_embedding()
+    cameras, observations = [], {}
+    for slot, yaw in (("front", 0.0), ("right45", 35.0), ("left45", -35.0)):
+        cam = _camera(slot, yaw)
+        obs = FaceObservation(
+            landmarks_px=np.full((478, 2), np.nan, dtype=np.float32),
+            landmarks_3d=np.zeros((478, 3), dtype=np.float32),
+            yaw=yaw,
+        )
+        emb = emb0.for_view(is_oblique_observation(obs))
+        obs.landmarks_px[emb.mp_indices] = _pixels(cam, emb.evaluate_numpy(shown, faces))
+        cameras.append(cam)
+        observations[slot] = obs
+    fit = SimpleNamespace(
+        vertices=verts.astype(np.float32),
+        faces=faces,
+        cameras=cameras,
+        scale_factor=1.0,
+        frame_rotation=np.eye(3),
+        used_template=False,
+    )
+
+    result = eyelids.fit_eyelids(fit, observations)
+
+    assert result is not None
+    for eye in eyelids.EYES:
+        t = truth[eye]
+        x, y, rot = result.shifts[eye]
+        # Ortak kayma geometriyle görünüm kaymaları arasında öncüllere göre paylaşılır (~%88'i geometriye);
+        # dönmeyi görünüm kayması taklit edemez, tam bulunur.
+        assert 0.75 * abs(t[2]) < abs(x) <= abs(t[2]) + 0.05 and np.sign(x) == np.sign(t[2])
+        assert 0.75 * abs(t[3]) < abs(y) <= abs(t[3]) + 0.05 and np.sign(y) == np.sign(t[3])
+        assert rot == pytest.approx(t[4], abs=0.2)
+        assert result.amounts_mm[eye] == pytest.approx(t[:2], abs=0.15)
+    assert result.residual_after_mm < 0.1
+
+
+@needs_flame
+def test_goz_bolgesi_kaymasi_sinirlarda_kusursuz() -> None:
+    """Sınırların köşesinde (±3 mm içe, 1 mm aşağı, ±4° zıt dönme) şablonda sivri çıkıntı ya da ters üçgen yok."""
+    from app.eval.defects import mesh_defects
+    from app.eval.likeness import REGIONS, flame_region_labels
+
+    data = load_flame_data()
+    faces = np.asarray(data.faces, dtype=np.int64)
+    verts = data.v_template.astype(np.float64)
+    m = eyelids.eye_shift_modes(verts, faces, data.j_regressor)
+    tx, rot = eyelids.TRANSLATE_RANGE_MM[1], eyelids.ROTATE_RANGE_DEG[1]
+    out = verts + tx * m[0, 0] - 1.0 * m[0, 1] - rot * m[0, 2] - tx * m[1, 0] - 1.0 * m[1, 1] + rot * m[1, 2]
+    defects = mesh_defects(out, faces, faces, flame_region_labels(), REGIONS)
+    assert defects["spikes"] == 0 and defects["flipped_faces"] == 0

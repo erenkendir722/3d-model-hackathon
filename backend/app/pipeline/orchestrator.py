@@ -225,9 +225,10 @@ def _with_eyelids(ctx: Context, fit: Any) -> Any:
         log.exception("kapak oturtması başarısız; oturtmanın kapakları kalıyor")
         return fit
     log.info(
-        "kapaklar (mm; üst iner, alt çıkar): %s · %d görünüm · kapak noktası hatası %.2f → %.2f mm · "
-        "küreden itilen vertex %d",
+        "kapaklar (mm; üst iner, alt çıkar): %s · göz bölgesi (x mm, y mm, dönme °): %s · %d görünüm · "
+        "kapak noktası hatası %.2f → %.2f mm · küreden itilen vertex %d",
         {eye: tuple(round(a, 2) for a in amount) for eye, amount in result.amounts_mm.items()},
+        {eye: tuple(round(a, 2) for a in shift) for eye, shift in getattr(result, "shifts", {}).items()},
         len(result.views),
         result.residual_before_mm,
         result.residual_after_mm,

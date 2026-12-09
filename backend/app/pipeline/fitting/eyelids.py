@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import functools
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -56,6 +56,20 @@ IRLS_ITERS = 6
 MAX_YAW_DEG = 60.0  # daha yandan görünümlerde MediaPipe kapak noktaları güvenilmez
 EYE_OUTWARD_DEG = 15.0  # gözün baktığı yön, kanonik +Z'den yana açı
 FACING_RANGE = (0.4, 0.8)  # kameraya dönüklük (cos): altında göz sayılmaz, üstünde tam ağırlık
+# Göz bölgesi kaydırma (1.8'in açığı, 9 Aralık). Gömme v4'ten sonra da modelin göz açıklığı fotoğraftakinden ~2,5 mm
+# dışa kayıktı ve kantal eğimi tutmuyordu: FLAME şekil uzayı göz aralığını burnu bozmadan veremiyor (300 şekil
+# bileşeni de değiştirmedi). Göz bölgesi (kapaklar, köşeler, göz küresi) yüz düzleminde kaydırılır ve göz merkezi
+# çevresinde döndürülür. Görünüm başına kaymalar kamera hatasını taşımaya devam eder; bütün görünümlerde ortak kalan
+# kayma, öncülü daha zayıf olan geometriye geçer.
+GEOMETRY_PRIOR = 0.02  # kaydırma (mm²) ve dönme (derece²) başına
+# Kaydırma ağırlığı kapak maskesinden geniş söner (elips oranı 1 → 2,2) ve göz çukurunu küreyle birlikte taşır
+# (merkezin 12 mm gerisine kadar tam, 20 mm'de sıfır). Şablonda kusur sayımı (ters üçgen + sivri), iki göz içe ve
+# zıt dönmeyle: kapak maskesiyle ±3 mm / 4°'de 2, ±4 mm / 6°'da 17 sivri; bu ağırlıkla 0 ve 4. Sınırlar kusursuz
+# kalan zarftır.
+SHIFT_FADE_RATIO = 2.2
+SHIFT_BACK_M = (-0.020, -0.012)
+TRANSLATE_RANGE_MM = (-3.0, 3.0)
+ROTATE_RANGE_DEG = (-4.0, 4.0)
 
 
 def _smoothstep(x: np.ndarray) -> np.ndarray:
@@ -78,6 +92,48 @@ def lid_mask(vertices: np.ndarray, j_regressor: np.ndarray, eye: str) -> np.ndar
     w = w * _smoothstep((depth - back_zero) / (back_full - back_zero))
     w[EYEBALL_FIRST_VERTEX:] = 0.0
     return w
+
+
+def eye_region_weight(vertices: np.ndarray, j_regressor: np.ndarray, eye: str, inner_x: float) -> np.ndarray:
+    """(V,) [0, 1] göz bölgesi kaydırma ağırlığı: göz çevresinde elips, burun ortasına doğru sönümlü; o gözün
+    küresi 1.
+
+    Sönüm orta hattan iç köşeye kadar (smoothstep): iç köşe tam kayar, orta hat yerinde kalır. Böylece iki göz
+    içe kayınca burun sırtı ezilmez; arada kalan doku yumuşakça sıkışır."""
+    v = np.asarray(vertices, dtype=np.float64)
+    joints = np.asarray(j_regressor, dtype=np.float64) @ v
+    mid_x = 0.5 * float(joints[EYE_JOINT["right"], 0] + joints[EYE_JOINT["left"], 0])
+    reach = max(abs(inner_x - mid_x), 1e-3)
+    ratio, depth = _ellipse(v, j_regressor, eye)
+    w = _smoothstep((SHIFT_FADE_RATIO - ratio) / (SHIFT_FADE_RATIO - 1.0))
+    w = w * _smoothstep((depth - SHIFT_BACK_M[0]) / (SHIFT_BACK_M[1] - SHIFT_BACK_M[0]))
+    w = w * _smoothstep(np.abs(v[:, 0] - mid_x) / reach)
+    w[EYEBALL_FIRST_VERTEX:] = 0.0
+    w[EYEBALL_VERTICES[eye]] = 1.0  # göz küresi katı taşınır
+    return w
+
+
+def eye_shift_modes(vertices: np.ndarray, faces: np.ndarray, j_regressor: np.ndarray) -> np.ndarray:
+    """(göz, tür, V, 3) göz bölgesi modları, verilen mesh'in çerçevesinde: x kaydırma ve y kaydırma (metre / mm),
+    göz merkezi çevresinde yüz düzleminde dönme (metre / derece)."""
+    from app.pipeline.flame.embedding import load_mp_flame_embedding
+
+    v = np.asarray(vertices, dtype=np.float64)
+    emb = load_mp_flame_embedding()
+    pos = {int(m): i for i, m in enumerate(emb.mp_indices)}
+    pts = emb.evaluate_numpy(v, np.asarray(faces))
+    joints = np.asarray(j_regressor, dtype=np.float64) @ v
+    modes = np.zeros((len(EYES), 3, len(v), 3))
+    for e, eye in enumerate(EYES):
+        inner = LID_MP[eye][3][1]  # köşeler (dış, iç)
+        w = eye_region_weight(v, j_regressor, eye, float(pts[pos[inner], 0]))
+        rel = v - joints[EYE_JOINT[eye]]
+        rad = math.radians(1.0)
+        modes[e, 0, :, 0] = 0.001 * w
+        modes[e, 1, :, 1] = 0.001 * w
+        modes[e, 2, :, 0] = -rad * rel[:, 1] * w
+        modes[e, 2, :, 1] = rad * rel[:, 0] * w
+    return modes
 
 
 @functools.lru_cache(maxsize=1)
@@ -147,6 +203,8 @@ class EyelidResult:
     residual_before_mm: float  # kapak noktalarının ortalama hatası (görünüm kayması çözülmüş)
     residual_after_mm: float
     pushed_vertices: int = 0  # göz küresinden dışarı itilen vertex sayısı (keep_outside_eyeballs)
+    # göz → (x kayması mm, y kayması mm, dönme derece); kanonik çerçevede, + x = kişinin solu, + y = yukarı
+    shifts: dict[str, tuple[float, float, float]] = field(default_factory=dict)
 
 
 def _project(cam: dict[str, Any], pts: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -164,30 +222,38 @@ def _project(cam: dict[str, Any], pts: np.ndarray) -> tuple[np.ndarray, np.ndarr
 
 
 def _solve(
-    jac: list[np.ndarray], res: list[np.ndarray], weights: list[float], view_of: list[int], n_views: int
+    jac: list[np.ndarray],
+    res: list[np.ndarray],
+    weights: list[float],
+    view_of: list[int],
+    n_views: int,
+    priors: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Bir göz için genlikler (2,) ve görünüm kaymaları (n_views, 2). Girdi nokta başına: jac (2, 2) mm/mm,
-    res (2,) mm, ağırlık, görünüm sırası. Huber ağırlıklı en küçük kare (IRLS)."""
-    n = 2 + 2 * n_views
+    """Bir göz için genlikler (P,) ve görünüm kaymaları (n_views, 2). Girdi nokta başına: jac (2, P), res (2,) mm,
+    ağırlık, görünüm sırası. priors: genlik başına öncül (varsayılan iki kapak modu). Huber ağırlıklı en küçük kare
+    (IRLS)."""
+    amount_prior = np.full(2, AMOUNT_PRIOR) if priors is None else np.asarray(priors, dtype=np.float64)
+    p = len(amount_prior)
+    n = p + 2 * n_views
     prior = np.full(n, SHIFT_PRIOR)
-    prior[:2] = AMOUNT_PRIOR
+    prior[:p] = amount_prior
     robust = np.ones(len(res))
     theta = np.zeros(n)
     for _ in range(IRLS_ITERS):
         h, g = np.diag(prior), np.zeros(n)
         for i, (j, r) in enumerate(zip(jac, res, strict=True)):
             row = np.zeros((2, n))
-            row[:, :2] = j
-            row[:, 2 + 2 * view_of[i] : 4 + 2 * view_of[i]] = np.eye(2)
+            row[:, :p] = j
+            row[:, p + 2 * view_of[i] : p + 2 + 2 * view_of[i]] = np.eye(2)
             w = weights[i] * robust[i]
             h += w * row.T @ row
             g += w * row.T @ r
         theta = np.linalg.solve(h, g)
         for i, (j, r) in enumerate(zip(jac, res, strict=True)):
-            shift = theta[2 + 2 * view_of[i] : 4 + 2 * view_of[i]]
-            err = float(np.linalg.norm(r - j @ theta[:2] - shift))
+            shift = theta[p + 2 * view_of[i] : p + 2 + 2 * view_of[i]]
+            err = float(np.linalg.norm(r - j @ theta[:p] - shift))
             robust[i] = 1.0 if err <= HUBER_MM else HUBER_MM / err
-    return theta[:2], theta[2:].reshape(n_views, 2)
+    return theta[:p], theta[p:].reshape(n_views, 2)
 
 
 def _residual(
@@ -228,6 +294,7 @@ def fit_eyelids(fit: Any, observations: dict[str, Any] | None) -> EyelidResult |
         "left": np.array([side, 0.0, math.cos(math.radians(EYE_OUTWARD_DEG))]),
     }
     emb0 = load_mp_flame_embedding()
+    shift_modes = eye_shift_modes(verts, faces, j_reg)  # (göz, 3, V, 3)
     cams = {c["view"]: c for c in fit.cameras}
     data: dict[str, tuple[list, list, list, list]] = {eye: ([], [], [], []) for eye in EYES}
     views: list[str] = []
@@ -241,8 +308,12 @@ def fit_eyelids(fit: Any, observations: dict[str, Any] | None) -> EyelidResult |
         pos = {int(m): i for i, m in enumerate(emb.mp_indices)}
         pts = emb.evaluate_numpy(verts, faces).astype(np.float64)
         mode_pts = np.stack(
-            [[emb.evaluate_numpy(modes[e, k], faces).astype(np.float64) for k in range(2)] for e in range(2)]
-        )  # (göz, tür, nokta, 3)
+            [
+                [emb.evaluate_numpy(modes[e, k], faces).astype(np.float64) for k in range(2)]
+                + [emb.evaluate_numpy(shift_modes[e, k], faces).astype(np.float64) for k in range(3)]
+                for e in range(2)
+            ]
+        )  # (göz, tür: üst, alt, x, y, dönme; nokta, 3)
         px, z, dpx = _project(cam, pts)
         center = -np.asarray(cam["R"], dtype=np.float64).T @ np.asarray(cam["t"], dtype=np.float64).reshape(3)
         used = False
@@ -262,7 +333,7 @@ def fit_eyelids(fit: Any, observations: dict[str, Any] | None) -> EyelidResult |
                 if not (valid and np.isfinite(target).all() and z[i] > 0):
                     continue
                 mm_per_px = 1000.0 * z[i] / float(np.asarray(cam["K"])[0, 0])
-                jac.append(mm_per_px * dpx[i] @ mode_pts[e, :, i].T)  # (2, 2): görüntüde mm / genlik mm
+                jac.append(mm_per_px * dpx[i] @ mode_pts[e, :, i].T)  # (2, 5): görüntüde mm / genlik
                 res.append(mm_per_px * (target - px[i]))
                 wts.append(weight)
                 view_of.append(len(views))
@@ -274,19 +345,32 @@ def fit_eyelids(fit: Any, observations: dict[str, Any] | None) -> EyelidResult |
 
     out = verts.copy()
     amounts: dict[str, tuple[float, float]] = {}
+    shifts: dict[str, tuple[float, float, float]] = {}
+    priors = np.array([AMOUNT_PRIOR, AMOUNT_PRIOR, GEOMETRY_PRIOR, GEOMETRY_PRIOR, GEOMETRY_PRIOR])
     before, after, total = 0.0, 0.0, 0.0
     for e, eye in enumerate(EYES):
         jac, res, wts, view_of = data[eye]
         if not res:
             amounts[eye] = (0.0, 0.0)
+            shifts[eye] = (0.0, 0.0, 0.0)
             continue
-        raw, _ = _solve(jac, res, wts, view_of, len(views))
-        amount = np.array([np.clip(raw[0], *UPPER_RANGE_MM), np.clip(raw[1], *LOWER_RANGE_MM)])
-        amounts[eye] = (float(amount[0]), float(amount[1]))
-        out += amount[0] * modes[e, 0] + amount[1] * modes[e, 1]
+        raw, _ = _solve(jac, res, wts, view_of, len(views), priors)
+        theta = np.array(
+            [
+                np.clip(raw[0], *UPPER_RANGE_MM),
+                np.clip(raw[1], *LOWER_RANGE_MM),
+                np.clip(raw[2], *TRANSLATE_RANGE_MM),
+                np.clip(raw[3], *TRANSLATE_RANGE_MM),
+                np.clip(raw[4], *ROTATE_RANGE_DEG),
+            ]
+        )
+        amounts[eye] = (float(theta[0]), float(theta[1]))
+        shifts[eye] = (float(theta[2]), float(theta[3]), float(theta[4]))
+        out += theta[0] * modes[e, 0] + theta[1] * modes[e, 1]
+        out += theta[2] * shift_modes[e, 0] + theta[3] * shift_modes[e, 1] + theta[4] * shift_modes[e, 2]
         weight = float(sum(wts))
-        before += weight * _residual(jac, res, wts, view_of, len(views), np.zeros(2))
-        after += weight * _residual(jac, res, wts, view_of, len(views), amount)
+        before += weight * _residual(jac, res, wts, view_of, len(views), np.zeros(5))
+        after += weight * _residual(jac, res, wts, view_of, len(views), theta)
         total += weight
     pushed = keep_outside_eyeballs(verts, out)
     return EyelidResult(
@@ -296,6 +380,7 @@ def fit_eyelids(fit: Any, observations: dict[str, Any] | None) -> EyelidResult |
         residual_before_mm=before / total if total else 0.0,
         residual_after_mm=after / total if total else 0.0,
         pushed_vertices=pushed,
+        shifts=shifts,
     )
 
 
@@ -312,14 +397,16 @@ def keep_outside_eyeballs(before: np.ndarray, after: np.ndarray) -> int:
 
     İfade uzayında kapak kürenin üstünde tam kaymıyor: 3 mm inişte 7–17 vertex küreye ~1 mm daha giriyordu
     (FLAME şablonu, 9 Aralık). Bir vertex, küreye göre önceki derinliğinden (dışarıdaysa yüzeyden) daha içeri
-    giremez. Dönen: itilen vertex sayısı."""
+    giremez. Küre göz bölgesi kaydırmasıyla taşındıysa derinlik taşınmış küreye göre ölçülür. Dönen: itilen
+    vertex sayısı."""
     pushed = 0
     moved = np.flatnonzero(
         np.linalg.norm(after[:EYEBALL_FIRST_VERTEX] - before[:EYEBALL_FIRST_VERTEX], axis=1) > 0
     )
     for eye in EYES:
-        center, radius = eyeball_sphere(before, eye)
-        rel_before = before[moved] - center
+        center_before, radius = eyeball_sphere(before, eye)
+        center, _ = eyeball_sphere(after, eye)  # göz bölgesi kaydırmasında küre de taşınır
+        rel_before = before[moved] - center_before
         rel_after = after[moved] - center
         dist_before = np.linalg.norm(rel_before, axis=1)
         dist_after = np.linalg.norm(rel_after, axis=1)
