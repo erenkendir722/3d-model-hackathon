@@ -30,7 +30,7 @@ import numpy as np
 from app.eval import metrics
 from app.eval.glb import EvalModel, ModelError
 from app.eval.render import Render, Renderer
-from app.pipeline.texture.projection import FLAME_HEAD_VERTEX_COUNT, Camera, project
+from app.pipeline.texture.projection import FLAME_HEAD_VERTEX_COUNT, MP_EYE_CONTOURS, Camera, project
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +54,12 @@ ALAR_MP = (
 WIDTH_MP = (129, 358)
 # Kapak orta noktaları (üst, alt): kişinin sağ ve sol gözü. Açıklık bu iki çiftin ortalamaları arasıdır (1.1)
 EYE_LID_MP = (((159, 158), (145, 153)), ((386, 385), (374, 380)))
+# Göz açıklığı örtüşmesi (gömmeden bağımsız): MediaPipe göz konturu ↔ o gözün FLAME küresi (vertex aralığı) ve
+# dışa bakış yönü (x işareti). Kişinin sağ gözü −X'te, küresi 4477–5022.
+EYE_OPENING = ((MP_EYE_CONTOURS[0], (4477, 5023), -1.0), (MP_EYE_CONTOURS[1], (3931, 4477), 1.0))
+EYE_OUTWARD_DEG = 15.0  # gözün baktığı yön kanonik +Z'den bu kadar dışa (fitting/eyelids.py ile aynı)
+EYE_OPENING_MIN_FACING = 0.6  # bu yönle kameraya yön arasındaki cos; altında göz sayılmaz (çaprazda uzak göz)
+EYE_OPENING_MIN_PX = 50
 
 MIN_PNP_POINTS = 6
 # YOLO-pose'un (profil) 18 noktasının çoğu burunda. PnP yalnız burun dışı yakın taraf noktalarını kullanır: burun
@@ -122,6 +128,7 @@ FRAME_SPREAD_KEYS = (
     "profile_iou",
     "landmark_mm",
     "eye_aperture_signed_mm",
+    "eye_opening_iou",
     "nose_width_mm",
     "alar_position_mm",
     "sharpness_ratio",
@@ -387,6 +394,81 @@ def eye_aperture_errors(
     }
 
 
+def eye_opening_errors(
+    obs: Any, cam: Camera, render: Render, flame_faces: np.ndarray, vertices: np.ndarray
+) -> dict[str, float]:
+    """Gömmeden bağımsız göz ölçüsü: çizimde görünen göz küresi ile fotoğraftaki MediaPipe göz konturunun (16 nokta,
+    kapak kenarı) örtüşmesi. Gömme noktaları modelin gerçek açıklığına oturmasa da (9 Aralık: alt kapak ve dış köşe
+    noktaları 3–5 mm kayıktı) bu ölçü açıklığın kendisini görür.
+
+    Göz başına: IoU; `eye_opening_missing` konturun küreyle kaplanmayan payı, `eye_opening_spill` kürenin kontur
+    dışında kalan payı; merkez farkı (model − foto, mm): `eye_opening_axis_mm` göz ekseni boyunca (+ = dış köşeye),
+    `eye_opening_perp_mm` dik (+ = görüntüde aşağı). Kontur gözyaşı etini de içerir: tam oturan modelde de IoU 1
+    olmaz. Kameraya dönük olmayan ya da çizimde küresi görünmeyen göz sayılmaz."""
+    import cv2
+
+    lm = np.asarray(obs.landmarks_px, np.float64)
+    valid = None if obs.valid is None else np.asarray(obs.valid)
+    h, w = render.hit.shape
+    face_ids = np.where(render.hit, render.face, 0)
+    corners = flame_faces[face_ids]  # (H, W, 3)
+    rows: list[tuple[float, float, float, float, float]] = []
+    for contour, (lo, hi), side in EYE_OPENING:
+        idx = list(contour)
+        if (
+            len(lm) <= max(idx)
+            or not np.isfinite(lm[idx]).all()
+            or (valid is not None and not valid[idx].all())
+        ):
+            continue
+        center = vertices[lo:hi].mean(axis=0)
+        out_dir = np.array(
+            [side * math.sin(math.radians(EYE_OUTWARD_DEG)), 0.0, math.cos(math.radians(EYE_OUTWARD_DEG))]
+        )
+        to_cam = cam.center - center
+        if float(out_dir @ to_cam) / max(float(np.linalg.norm(to_cam)), 1e-9) < EYE_OPENING_MIN_FACING:
+            continue
+        poly = np.zeros((h, w), np.uint8)
+        cv2.fillPoly(poly, [np.round(lm[idx]).astype(np.int32)], 1)
+        photo = poly.astype(bool)
+        model = render.hit & ((corners >= lo) & (corners < hi)).all(axis=-1)
+        if int(photo.sum()) < EYE_OPENING_MIN_PX or int(model.sum()) < EYE_OPENING_MIN_PX:
+            continue
+        inter = float((photo & model).sum())
+        iou = inter / float((photo | model).sum())
+        missing = 1.0 - inter / float(photo.sum())
+        spill = 1.0 - inter / float(model.sum())
+        inner, outer = lm[contour[8]], lm[contour[0]]
+        axis = (outer - inner) / max(float(np.linalg.norm(outer - inner)), 1e-9)
+        perp = np.array([-axis[1], axis[0]])
+        if perp[1] < 0:
+            perp = -perp  # görüntüde aşağı
+        ys, xs = np.nonzero(model)
+        yp, xp = np.nonzero(photo)
+        delta = np.array([xs.mean() - xp.mean(), ys.mean() - yp.mean()])
+        depth = float(np.median(render.depth[model]))
+        rows.append(
+            (
+                iou,
+                missing,
+                spill,
+                float(_mm(delta @ axis, depth, cam.K[0, 0])),
+                float(_mm(delta @ perp, depth, cam.K[0, 0])),
+            )
+        )
+    if not rows:
+        return {}
+    arr = np.asarray(rows)
+    return {
+        "eye_opening_iou": float(arr[:, 0].mean()),
+        "eye_opening_missing": float(arr[:, 1].mean()),
+        "eye_opening_spill": float(arr[:, 2].mean()),
+        "eye_opening_axis_mm": float(arr[:, 3].mean()),
+        "eye_opening_perp_mm": float(arr[:, 4].mean()),
+        "eye_opening_eyes": len(rows),
+    }
+
+
 def _mp_points(
     obs: Any, cam: Camera, points: np.ndarray, mp_indices: np.ndarray, wanted: tuple[int, ...]
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
@@ -632,6 +714,8 @@ def evaluate_view(slot: str, path: Path, model: EvalModel, context: dict[str, An
         },
     }
     out.update(landmark_errors(obs, cam, points, emb.mp_indices, render))
+    if obs.source == "mediapipe":
+        out.update(eye_opening_errors(obs, cam, render, flame_faces, model.flame_vertices))
     if obs.source == "mediapipe" and slot in NOSE_BASE_VIEWS:
         out.update(nose_base_errors(obs, cam, points, emb.mp_indices))
     if obs.source == "mediapipe" and slot in RIDGE_VIEWS:
@@ -702,6 +786,11 @@ def summarize(views: dict[str, dict[str, Any]], defects: dict[str, Any]) -> dict
         "eye_aperture_mm": mean(_values(views, "eye_aperture_mm")),
         "eye_aperture_signed_mm": mean(_values(views, "eye_aperture_signed_mm")),
         "eye_upper_lid_mm": mean(_values(views, "eye_upper_lid_mm")),
+        "eye_opening_iou": mean(_values(views, "eye_opening_iou")),
+        "eye_opening_missing": mean(_values(views, "eye_opening_missing")),
+        "eye_opening_spill": mean(_values(views, "eye_opening_spill")),
+        "eye_opening_axis_mm": mean(_values(views, "eye_opening_axis_mm")),
+        "eye_opening_perp_mm": mean(_values(views, "eye_opening_perp_mm")),
         "ridge_lateral_mm": max(ridge) if ridge else None,
         "defects_total": int(defects["flipped_faces"] + defects["holes"] + defects["spikes"]),
     }

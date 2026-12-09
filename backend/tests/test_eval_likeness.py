@@ -622,3 +622,60 @@ def test_eye_aperture_errors_signed_along_the_lid_axis() -> None:
         {"eye_aperture_mm": 0.0, "eye_aperture_signed_mm": 0.0, "eye_upper_lid_mm": 0.0, "eyes_measured": 1}
     )
     assert likeness.eye_aperture_errors(proj, z, target, ok, mp[:4], focal) == {}  # sol göz noktası yok
+
+
+def _eye_opening_scene(
+    shift_right_px: float = 0.0, drop_left: bool = False
+) -> tuple[SimpleNamespace, Camera, object, np.ndarray, np.ndarray]:
+    """Önden kamera (1 px = 1 mm), iki elips göz konturu ve çizimde aynı yerde (ya da kaymış) göz küreleri."""
+    import cv2
+
+    from app.eval.render import Render
+    from app.pipeline.texture.projection import MP_EYE_CONTOURS
+
+    h, w = 120, 200
+    k = np.array([[500.0, 0, 100], [0, 500.0, 60], [0, 0, 1]])
+    r = np.diag([1.0, -1.0, -1.0])
+    cam = Camera("front", k, r, -r @ np.array([0.0, 0.0, 0.5]), w, h)
+    lm = np.full((478, 2), np.nan)
+    polys = []
+    for contour, cx, sign in ((MP_EYE_CONTOURS[0], 60.0, 1.0), (MP_EYE_CONTOURS[1], 140.0, -1.0)):
+        ang = math.pi * (1.0 if sign > 0 else 0.0) + sign * np.arange(16) * math.pi / 8
+        pts = np.stack([cx + 20 * np.cos(ang), 60 - 8 * np.sin(ang)], axis=1)
+        lm[list(contour)] = pts
+        polys.append(pts)
+    vertices = np.zeros((5023, 3))
+    vertices[4477:5023] = [-0.03, 0.0, 0.0]  # kişinin sağ gözü (−X), görüntünün solunda
+    vertices[3931:4477] = [0.03, 0.0, 0.0]
+    faces = np.array([[0, 1, 2], [4477, 4478, 4479], [3931, 3932, 3933]])
+    face = np.zeros((h, w), np.int64)
+    for i, (pts, dx) in enumerate(((polys[0], shift_right_px), (polys[1], 0.0))):
+        if i == 1 and drop_left:
+            continue
+        m = np.zeros((h, w), np.uint8)
+        cv2.fillPoly(m, [np.round(pts + [dx, 0.0]).astype(np.int32)], 1)
+        face[m.astype(bool)] = i + 1
+    render = Render(
+        hit=np.ones((h, w), bool),
+        face=face,
+        bary=np.zeros((h, w, 3), np.float32),
+        depth=np.full((h, w), 0.5),
+        rgb=None,
+    )
+    return SimpleNamespace(landmarks_px=lm, valid=None), cam, render, faces, vertices
+
+
+def test_eye_opening_errors_overlap_and_offset() -> None:
+    """Gömmeden bağımsız göz ölçüsü: görünen küre konturla çakışınca IoU 1; dış köşeye kayınca + eksen farkı."""
+    out = likeness.eye_opening_errors(*_eye_opening_scene())
+    assert out["eye_opening_eyes"] == 2
+    assert out["eye_opening_iou"] == pytest.approx(1.0)
+    assert out["eye_opening_missing"] == pytest.approx(0.0) and out["eye_opening_spill"] == pytest.approx(0.0)
+    assert out["eye_opening_axis_mm"] == pytest.approx(0.0, abs=1e-6)
+    # sağ gözün küresi 5 px (= 5 mm) görüntüde sola, yani o gözün dış köşesine kaymış
+    out = likeness.eye_opening_errors(*_eye_opening_scene(shift_right_px=-5.0))
+    assert out["eye_opening_axis_mm"] == pytest.approx(2.5, abs=0.2)  # iki gözün ortalaması
+    assert out["eye_opening_perp_mm"] == pytest.approx(0.0, abs=0.2)
+    assert out["eye_opening_iou"] < 0.95 and out["eye_opening_spill"] > 0.05
+    # küresi çizimde görünmeyen göz sayılmaz
+    assert likeness.eye_opening_errors(*_eye_opening_scene(drop_left=True))["eye_opening_eyes"] == 1
