@@ -6,6 +6,9 @@ SHELL := /bin/bash
 .PHONY: docker-build docker-up docker-logs docker-down docker-purge docker-save
 
 IMAGE ?= burun3d:latest
+# Python komutları backend/.venv'de koşar. Dışarıdan gelen PYTHONPATH (ör. 3090'daki ROS Humble, Python 3.10)
+# venv paketlerinin önüne geçer ve pytest yabancı eklentileri (launch_testing, ament_*) yükleyip çöker.
+unexport PYTHONPATH
 
 help: ## Hedefleri listele
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
