@@ -1,4 +1,4 @@
-"""Kafa arkası, ense ve tepe: hiçbir görünümün görmediği texel'ler gerçek saç ve deri texel'lerinden.
+"""Kafa arkası, ense, tepe ve boyun: hiçbir görünümün görmediği texel'ler gerçek saç ve deri texel'lerinden.
 
 Sahip: Eren. Faz 1.2 (docs/benzerlik_plani.md). Fotoğraflar ve video kafanın arkasını, ensenin ortasını ve
 tepeyi görmez (Set A, 8 Aralık: ensenin ~%50'si, kafa arkasının ~%30'u, tepenin ~%25'i). Eskiden bu bölge saç
@@ -25,11 +25,14 @@ from typing import Any
 
 import numpy as np
 
-# Kanonik FLAME çerçevesi (m). Doldurulan bölge eski tohumla aynı:
-# z < BACK_Z (kafa arkası, ense) ya da y > TOP_Y (tepe).
+# Kanonik FLAME çerçevesi (m). Doldurulan bölge: z < BACK_Z (kafa arkası, ense), y > TOP_Y (tepe) ya da
+# y < NECK_Y (boyun). Boyunun yaka altında görülmeyen önü de aynı alanla dolar: ayrı dolgu (en yakın görülen
+# boyun derisi, uzakta medyanı) boyun tabanını düz tek renge boyuyor, ense dolgusuyla ~10 L* dikiş yapıyordu.
 BACK_Z = -0.025
 TOP_Y = 0.080
-# Kaynak texel'ler: z < SOURCE_Z ya da y > SOURCE_Y. Yüzün önü (göz, dudak) aynaya ve kaba renge girmez.
+NECK_Y = -0.060
+# Kaynak texel'ler: z < SOURCE_Z, y > SOURCE_Y ya da y < NECK_Y. Yüzün önü (göz, dudak) aynaya ve kaba
+# renge girmez.
 SOURCE_Z = 0.025
 SOURCE_Y = 0.050
 HAIR_MIN = 0.5  # görülen texel'in saç oranı bundan büyükse saç sınıfı
@@ -54,8 +57,8 @@ SNAP_VOXEL_M = 0.002  # ayna noktası, bu ızgaradaki en yakın temsilci texel'i
 
 
 def back_region(points: np.ndarray) -> np.ndarray:
-    """(M,) bool: kafa arkası, ense ve tepe (kanonik FLAME çerçevesi)."""
-    return (points[:, 2] < BACK_Z) | (points[:, 1] > TOP_Y)
+    """(M,) bool: kafa arkası, ense, tepe ve boyun (kanonik FLAME çerçevesi)."""
+    return (points[:, 2] < BACK_Z) | (points[:, 1] > TOP_Y) | (points[:, 1] < NECK_Y)
 
 
 def fill_back_of_head(
@@ -87,7 +90,7 @@ def fill_back_of_head(
     corners = faces[tri_id]
     on_head = (corners < head).all(axis=1)
     target = ~covered & on_head & back_region(points)
-    region = on_head & ((points[:, 2] < SOURCE_Z) | (points[:, 1] > SOURCE_Y))
+    region = on_head & ((points[:, 2] < SOURCE_Z) | (points[:, 1] > SOURCE_Y) | (points[:, 1] < NECK_Y))
     source = seen & region
     if exclude is not None:
         source &= ~exclude

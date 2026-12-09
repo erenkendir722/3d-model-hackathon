@@ -154,6 +154,24 @@ def test_fill_neck_uses_bright_skin_not_collar_shadow() -> None:
     assert not covered[nape].any()  # ense kafa arkası dolgusuna kalır
 
 
+def test_region_fill_leaves_the_neck_to_the_back_fill() -> None:
+    from app.pipeline.texture.hair_fill import back_region
+
+    rng = np.random.default_rng(2)
+    n = 400
+    pts = np.stack(
+        [rng.uniform(-0.04, 0.04, n), rng.uniform(-0.11, -0.07, n), rng.uniform(0.0, 0.05, n)], axis=1
+    ).astype(np.float32)
+    covered = pts[:, 1] > -0.085
+    col = np.where(covered[:, None], 180.0, 0.0).astype(np.float32)
+    regions = tex._TexelRegions(
+        cavity=np.zeros(n, np.float32), ao=np.zeros(n, np.float32), eyeball=np.zeros(n, bool), eye_skin=np.zeros(n, bool)
+    )
+    cov = tex._fill_flame_regions(col, covered, pts, regions, None)
+    np.testing.assert_array_equal(cov, covered)  # ön boyun düz renge boyanmaz
+    assert back_region(pts[~covered]).all()  # kafa arkası dolgusunun hedefi
+
+
 def test_eyeball_outside_aperture_takes_lid_color() -> None:
     rng = np.random.default_rng(1)
     n = 300

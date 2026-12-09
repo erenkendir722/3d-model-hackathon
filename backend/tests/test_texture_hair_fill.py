@@ -96,6 +96,22 @@ def test_kafa_arkasi_gercek_sac_ve_deriyle_dolar() -> None:
     assert np.abs(col[edge].mean(axis=0) - HAIR).max() < 6
 
 
+def test_gorulmeyen_on_boyun_da_ayni_alanla_dolar() -> None:
+    f, tri_id, bary, pts, nrm, color, _, hair_frac = _scene()
+    y, z = pts[:, 1], pts[:, 2]
+    seen = (z > -0.02) & (y > -0.05)  # yaka: kürenin alt kısmı önden de görülmez
+    color = np.where(seen[:, None], color, 0.0).astype(np.float32)
+    hair_frac = np.where(seen, hair_frac, 0.0).astype(np.float32)
+    col, cov = fill_back_of_head(f, tri_id, bary, pts, nrm, color, seen, seen, hair_frac=hair_frac)
+    front_neck = ~seen & (y < hair_fill.NECK_Y) & (z > 0.02)
+    back_neck = ~seen & (y < hair_fill.NECK_Y) & (z < -0.04)
+    assert front_neck.sum() > 1000 and back_neck.sum() > 1000
+    assert cov[front_neck].all()
+    # Deri rengi sürer; ön boyun ile ense aynı alandan: arada düz renk dikişi yok
+    np.testing.assert_allclose(col[front_neck].mean(axis=0), SKIN, atol=8)
+    assert abs(col[front_neck].mean() - col[back_neck].mean()) < 6
+
+
 def test_sinir_kumesi_en_yakin_kaynagi_korur() -> None:
     _, tri_id, _, pts, _, _, seen, _ = _scene()
     spacing = hair_fill._texel_spacing(tri_id, pts)

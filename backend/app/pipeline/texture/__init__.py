@@ -5,7 +5,7 @@
                    ağırlık = görünürlük × max(0, n·v)^k × kenar sönümü
     blending.py    v1 ağırlıklı ortalama, push-pull dolgu (padding dahil); v2 renk eşitleme (L*a*b*)
     multiband.py   v2 çok bantlı harmanlama (UV Laplacian piramidi; BURUN_TEXTURE_MULTIBAND), hata → v1
-    hair_fill.py   görülmeyen kafa arkası, ense, tepe: gerçek saç ve deri texel'lerinden; hata → sentetik
+    hair_fill.py   görülmeyen kafa arkası, ense, tepe, boyun: gerçek saç ve deri texel'lerinden; hata → sentetik
 
 bake_texture(...) mesh'ten bağımsızdır: yer tutucu kafada da oturtulmuş FLAME'de de aynı çalışır.
 """
@@ -332,6 +332,10 @@ def bake_texture(
                 texel_color, fill_covered = seed_flame_back_of_head(
                     texel_color, covered, points, texel_n, hair_samples
                 )
+        # Yedek: kafa arkası dolgusu boynu doldurmadıysa (hata, yetersiz kaynak) ön ve yan boyun en yakın
+        # görülen boyun derisinden dolar. push_pull'a kalırsa UV komşusundan koyu mor leke taşınıyordu.
+        fill_covered = fill_covered.copy()
+        _fill_neck(texel_color, fill_covered, points)
         lap("back_fill")
 
     flat = np.zeros((size * size, 3), np.float32)
@@ -562,18 +566,18 @@ def _fill_flame_regions(
     _nearest_fill(texel_color, covered, points, regions.eyeball, regions.eye_skin)
     if ear_mask is not None:
         _nearest_fill(texel_color, covered, points, ear_mask > 0.5, ear_mask > 0.3)
-    _fill_neck(texel_color, covered, points)
     return covered
 
 
-NECK_Y = -0.060  # bunun altı boyun (kanonik FLAME, m); ense (z < NECK_BACK_Z) kafa arkası dolgusuna kalır
+NECK_Y = -0.060  # bunun altı boyun (kanonik FLAME, m); ense (z < NECK_BACK_Z) kafa arkası yedeğine kalır
 NECK_BACK_Z = -0.030
 NECK_SOURCE_MIN_PCT = 40  # kaynak: görülen boyun derisinin açık %60'ı (sakal, yaka gölgesi taşınmasın)
 NECK_FAR_M = 0.015
 
 
 def _fill_neck(texel_color: np.ndarray, covered: np.ndarray, points: np.ndarray) -> None:
-    """Görülmeyen ön/yan boyun texel'lerini 3B'de en yakın görülen boyun derisinden doldurur.
+    """Yedek: görülmeyen ön/yan boyun texel'lerini 3B'de en yakın görülen boyun derisinden doldurur. Asıl yol
+    kafa arkası dolgusudur (hair_fill.py); bu yalnız onun doldurmadığı boyun texel'lerine uygulanır.
 
     Yaka ve gölgesi dokudan çıkınca (clothes_fade) boynun alt kısmı görülmez kalır. push_pull onu UV komşusundan
     doldurur; FLAME atlasında komşu ada alakasız bir yüzey olabildiği için boyunda koyu mor lekeler çıkıyordu."""
