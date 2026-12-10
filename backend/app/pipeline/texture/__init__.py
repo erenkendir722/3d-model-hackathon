@@ -6,6 +6,9 @@
     blending.py    v1 ağırlıklı ortalama, push-pull dolgu (padding dahil); v2 renk eşitleme (L*a*b*)
     multiband.py   v2 çok bantlı harmanlama (UV Laplacian piramidi; BURUN_TEXTURE_MULTIBAND), hata → v1
     hair_fill.py   görülmeyen kafa arkası, ense, tepe, boyun: gerçek saç ve deri texel'lerinden; hata → sentetik
+    gpu.py, projection_gpu.py, multiband_gpu.py
+                   CUDA varsa görünüm ağırlığı, çok bantlı harmanlama ve atlas dolgusu torch ile GPU'da
+                   (BURUN_TEXTURE_GPU); GPU hata verirse aynı adım CPU'da
 
 bake_texture(...) mesh'ten bağımsızdır: yer tutucu kafada da oturtulmuş FLAME'de de aynı çalışır.
 """
@@ -102,11 +105,42 @@ def side_zone(points: np.ndarray) -> np.ndarray:
 
 def dominate(weights: list[np.ndarray], power: np.ndarray | float) -> list[np.ndarray]:
     """Görünüm baskınlığı: w × (w / w_max)^power (texel başına; power skaler ya da (M,)). Sıfır ağırlık sıfır kalır,
-    en iyi görünümün ağırlığı değişmez (kapsama aynı kalır)."""
-    w_stack = np.stack(weights, axis=0)  # (V, M)
-    w_max = np.maximum(w_stack.max(axis=0, keepdims=True), 1e-8)
-    w_stack *= (w_stack / w_max) ** np.asarray(power, np.float32)
-    return [w_stack[i] for i in range(len(weights))]
+    en iyi görünümün ağırlığı değişmez (kapsama aynı kalır).
+
+    Üs yalnız ağırlığın sıfır olmadığı (üs dizi ise üssün de sıfır olmadığı) texel'lerde alınır: 4096²'de görünüm
+    başına texel'lerin ~%30'u, kulak baskınlığında çok daha azı. Öbür texel'lerde sonuç zaten w'dir (0 ya da w × 1);
+    değerler bütün diziyle yapılan hesapla aynıdır."""
+    w_max = weights[0].copy()
+    for w in weights[1:]:
+        np.maximum(w_max, w, out=w_max)
+    np.maximum(w_max, 1e-8, out=w_max)
+    p = np.asarray(power, np.float32)
+    out = []
+    for w in weights:
+        sel = np.flatnonzero(w > 0) if p.ndim == 0 else np.flatnonzero((w > 0) & (p > 0))
+        ws = w[sel]
+        d = w.copy()
+        d[sel] = ws * (ws / w_max[sel]) ** (p if p.ndim == 0 else p[sel])
+        out.append(d)
+    return out
+
+
+def _device_texels(
+    points: np.ndarray, normals: np.ndarray, front_lock: np.ndarray | None, ear_mask: np.ndarray | None
+) -> Any | None:
+    """Görünüm ağırlığı GPU'da hesaplanacaksa texel'lerin GPU kopyası (projection_gpu.DeviceTexels), yoksa None."""
+    from app.pipeline.texture.gpu import texture_device
+
+    device = texture_device()
+    if device is None:
+        return None
+    try:
+        from app.pipeline.texture.projection_gpu import DeviceTexels
+
+        return DeviceTexels(points, normals, front_lock, ear_mask, device)
+    except Exception:  # GPU belleği, sürücü: görünüm ağırlığı CPU'da
+        log.warning("texel'ler GPU'ya yüklenemedi; görünüm ağırlığı CPU'da", exc_info=True)
+        return None
 
 
 def off_front_deg(cam: Camera) -> float:
@@ -192,6 +226,7 @@ def bake_texture(
         except Exception:  # bölge kuralı isteğe bağlı: doku onsuz da çıkar
             log.exception("doku bölge kuralları kurulamadı, atlanıyor")
             degraded.append("regions")
+    device_texels = _device_texels(points, texel_n, front_lock, ear_mask)
     lap("setup")
 
     coverage: dict[str, float] = {}
@@ -233,7 +268,14 @@ def bake_texture(
                     log.exception("kıyafet kenarı sönümü uygulanamadı (%s), atlanıyor", cam.view)
                     degraded.append("clothes_fade")
         w, px = view_weights(
-            points, texel_n, cam, vis, fg_weight=fg_w, front_lock=front_lock, ear_mask=ear_mask
+            points,
+            texel_n,
+            cam,
+            vis,
+            fg_weight=fg_w,
+            front_lock=front_lock,
+            ear_mask=ear_mask,
+            device_texels=device_texels,
         )
         if regions is not None:
             try:
@@ -259,51 +301,53 @@ def bake_texture(
         coverage[cam.view] = round(float((w > 0).mean()), 3)
         lap(f"view_{cam.view}")
 
+    del device_texels
     # Kulak bölgesinde en dik gören tek görünüm baskın olsun (45° ile 90° üst üste binip çift kulak yapmasın)
     if ear_mask is not None and len(per_view_w) > 1:
         per_view_w = dominate(per_view_w, EAR_DOMINANCE_POWER * ear_mask)
     if sources:
         views, per_view_px = hires_sampling(views, per_view_px, sources, degraded)
 
-    acc = np.zeros((len(points), 3), np.float32)
-    wsum = np.zeros(len(points), np.float32)
+    use_multiband = multiband and len(views) > 1  # tek görünümde sonuç v1 ile aynıdır
+    # v1 (ağırlıklı ortalama) çok bantlı harmanlama kapalıysa sonucun kendisi, eşitleme açıksa düzeltmelerin
+    # kaynağıdır. Yalnız yedekse önceden hesaplanmaz (4096'da ~2,5 sn): çok bantlı harmanlama başarısız olursa
+    # o zaman hesaplanır. DEBUG günlükte dikiş ölçüsü (v1 → çok bantlı) için yine hesaplanır.
+    seam_log = log.isEnabledFor(logging.DEBUG)
     corrections: dict[str, ColorCorrection] = {}
-    order = list(range(len(views)))
-    if equalize:
-        order.sort(key=lambda i: equalize_rank(views[i][0]))
-    for i in order:
-        cam, image = views[i]
-        w, px = per_view_w[i], per_view_px[i]
-        seen = w > 0
-        if not seen.any():
-            continue
-        colors = sample(image, px[seen])
-        if equalize and wsum.any():
-            ws, prior = w[seen], wsum[seen]
-            overlap = (ws > OVERLAP_MIN_WEIGHT) & (prior > OVERLAP_MIN_WEIGHT)
-            reference = acc[seen][overlap] / prior[overlap, None]
-            corrections[cam.view] = color_correction(reference, colors[overlap])
-            colors = apply_correction(colors, corrections[cam.view])
-        acc[seen] += colors * w[seen, None]
-        wsum += w
-
+    texel_color: np.ndarray | None = None
+    if not use_multiband or equalize or seam_log:
+        texel_color, wsum, corrections = _blend_v1(views, per_view_w, per_view_px, equalize)
+    else:
+        wsum = np.zeros(len(points), np.float32)
+        for w in per_view_w:
+            wsum += w
     covered = wsum > 1e-6
     seen = covered  # görünümlerden gelen texel'ler; bölge dolgusu yeni dizi döndürür, bu değişmez
-    texel_color = np.zeros((len(points), 3), np.float32)
-    texel_color[covered] = acc[covered] / wsum[covered, None]
     unseen = round(float(1 - covered.mean()), 3)
     lap("blend")
-    if multiband and len(views) > 1:  # tek görünümde sonuç v1 ile aynıdır
+    if use_multiband:
         mb_weights = dominate(per_view_w, VIEW_DOMINANCE_POWER) if VIEW_DOMINANCE_POWER > 0 else per_view_w
         blended = blend_views(
-            raster.texel_index, size, views, mb_weights, per_view_px, corrections, front_lock, v1=texel_color
+            raster.texel_index,
+            size,
+            views,
+            mb_weights,
+            per_view_px,
+            corrections,
+            front_lock,
+            v1=texel_color if seam_log else None,
         )
         del mb_weights
-        if blended is not None:  # None: hata, v1 kalır (uyarı günlükte)
+        if blended is not None:
+            if texel_color is None:
+                texel_color = np.zeros((len(points), 3), np.float32)
             texel_color[covered] = blended[covered]
-        else:
+        else:  # hata: v1 kalır (uyarı günlükte)
             degraded.append("multiband")
+            if texel_color is None:
+                texel_color, _, _ = _blend_v1(views, per_view_w, per_view_px, equalize)
         lap("multiband")
+    assert texel_color is not None
     if regions is not None:  # bölge dolgusu harmanlamadan sonra, kafa arkası dolgusundan önce
         try:
             covered = _fill_flame_regions(texel_color, covered, points, regions, ear_mask)
@@ -349,7 +393,7 @@ def bake_texture(
     flat[raster.texel_index[fill_covered]] = texel_color[fill_covered]
     mask = np.zeros(size * size, bool)
     mask[raster.texel_index[fill_covered]] = True
-    texture = push_pull(flat.reshape(size, size, 3), mask.reshape(size, size))
+    texture = _fill_atlas(flat.reshape(size, size, 3), mask.reshape(size, size))
     lap("fill")
     jpeg = to_jpeg(texture)
     lap("encode")
@@ -368,6 +412,65 @@ def bake_texture(
         video_tone=tone,
         degraded=sorted(set(degraded)),
     )
+
+
+def _blend_v1(
+    views: list[tuple[Camera, np.ndarray]],
+    per_view_w: list[np.ndarray],
+    per_view_px: list[np.ndarray],
+    equalize: bool,
+) -> tuple[np.ndarray, np.ndarray, dict[str, ColorCorrection]]:
+    """v1 ağırlıklı ortalama. Döner: texel rengi (görülmeyenler 0), ağırlık toplamı ve eşitleme düzeltmeleri.
+
+    equalize: görünümler önden yana sırayla işlenir; her biri, önceki görünümlerle örtüşen texel'lerde birikmiş
+    renge L*a*b* ile uydurulur (ön görünüm referanstır)."""
+    m = len(per_view_w[0])
+    acc = np.zeros((m, 3), np.float32)
+    wsum = np.zeros(m, np.float32)
+    corrections: dict[str, ColorCorrection] = {}
+    order = list(range(len(views)))
+    if equalize:
+        order.sort(key=lambda i: equalize_rank(views[i][0]))
+    for i in order:
+        cam, image = views[i]
+        w, px = per_view_w[i], per_view_px[i]
+        seen = w > 0
+        if not seen.any():
+            continue
+        colors = sample(image, px[seen])
+        if equalize and wsum.any():
+            ws, prior = w[seen], wsum[seen]
+            overlap = (ws > OVERLAP_MIN_WEIGHT) & (prior > OVERLAP_MIN_WEIGHT)
+            reference = acc[seen][overlap] / prior[overlap, None]
+            corrections[cam.view] = color_correction(reference, colors[overlap])
+            colors = apply_correction(colors, corrections[cam.view])
+        acc[seen] += colors * w[seen, None]
+        wsum += w
+    covered = wsum > 1e-6
+    texel_color = np.zeros((m, 3), np.float32)
+    texel_color[covered] = acc[covered] / wsum[covered, None]
+    return texel_color, wsum, corrections
+
+
+def _fill_atlas(color: np.ndarray, covered: np.ndarray) -> np.ndarray:
+    """Atlasın boş texel'lerini push-pull ile doldurur: GPU'da (multiband_gpu.push_pull), olmazsa CPU'da
+    (blending.push_pull). İki yol aynı yöntemdir; fark yuvarlama düzeyindedir."""
+    from app.pipeline.texture.gpu import texture_device
+
+    device = texture_device()
+    if device is not None:
+        try:
+            import torch
+
+            from app.pipeline.texture.multiband_gpu import push_pull as push_pull_torch
+
+            with torch.no_grad():
+                values = torch.as_tensor(np.ascontiguousarray(color, np.float32), device=device).permute(2, 0, 1)
+                known = torch.as_tensor(np.ascontiguousarray(covered, bool), device=device)
+                return push_pull_torch(values, known).permute(1, 2, 0).contiguous().cpu().numpy()
+        except Exception:  # GPU belleği, sürücü: aynı sonuç CPU'da
+            log.warning("atlas dolgusu GPU'da yapılamadı; CPU'da yeniden", exc_info=True)
+    return push_pull(color, covered)
 
 
 # Yüksek çözünürlüklü kaynak, kamera görüntüsüyle iki eksende aynı oranda ölçeklenmiş olmalı (hires_sampling).

@@ -142,6 +142,17 @@ def test_ayna_texeli_yuzeye_izdusumle_bulunur() -> None:
     assert np.median(gap) < 0.0015 and gap.max() < 0.004  # tam en yakının ~bir texel komşusu
 
 
+def test_kutu_genisletme_scipy_ile_ayni() -> None:
+    from scipy.ndimage import binary_dilation
+
+    rng = np.random.default_rng(0)
+    for shape, frac in (((7, 9, 11), 0.05), ((30, 25, 40), 0.01), ((1, 4, 6), 0.3)):
+        occ = rng.random(shape) < frac
+        occ[0, 0, 0] = occ[-1, -1, -1] = True  # kenar hücreleri: dışarısı boş sayılır
+        want = binary_dilation(occ, structure=np.ones((3, 3, 3), bool))
+        assert np.array_equal(hair_fill._dilate_box3(occ), want)
+
+
 def test_dolgu_kenar_durumlari() -> None:
     f, tri_id, bary, pts, nrm, color, seen, hair_frac = _scene()
     all_seen = np.ones(len(pts), bool)

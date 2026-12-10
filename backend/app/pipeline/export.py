@@ -21,6 +21,7 @@ import numpy as np
 _GLB_MAGIC = b"glTF"
 _CHUNK_JSON = 0x4E4F534A
 _CHUNK_BIN = 0x004E4942
+PNG_COMPRESS_LEVEL = 1  # export.zip'teki texture.png (write_zip)
 _FLOAT, _UINT = 5126, 5125
 _ARRAY_BUFFER, _ELEMENT_ARRAY_BUFFER = 34962, 34963
 
@@ -148,13 +149,16 @@ def write_zip(path: Path, mesh: MeshData, texture_jpeg: bytes, glb: bytes) -> No
     from PIL import Image
 
     png = io.BytesIO()
-    Image.open(io.BytesIO(texture_jpeg)).save(png, format="PNG")
+    # PNG kayıpsızdır, sıkıştırma düzeyi yalnız dosya boyutunu değiştirir. 4096² atlasta düzey 1 ~0,5 sn ve
+    # ~10 MB; varsayılan (6) ~1,6 sn ve ~8 MB (10 Aralık).
+    Image.open(io.BytesIO(texture_jpeg)).save(png, format="PNG", compress_level=PNG_COMPRESS_LEVEL)
     mtl = "newmtl skin\nKa 1 1 1\nKd 1 1 1\nKs 0 0 0\nmap_Kd texture.png\n"
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("model.glb", glb)
+        # GLB (JPEG dokulu) ve PNG zaten sıkıştırılmış: deflate yalnız süre harcar
+        zf.writestr("model.glb", glb, compress_type=zipfile.ZIP_STORED)
         zf.writestr("model.obj", _obj_text(mesh))
         zf.writestr("model.mtl", mtl)
-        zf.writestr("texture.png", png.getvalue())
+        zf.writestr("texture.png", png.getvalue(), compress_type=zipfile.ZIP_STORED)
 
 
 def write_metadata(path: Path, metadata: dict[str, Any]) -> None:

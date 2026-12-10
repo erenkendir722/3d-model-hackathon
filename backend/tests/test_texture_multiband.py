@@ -401,6 +401,30 @@ def test_bake_texture_multiband_failure_falls_back_to_v1(monkeypatch, caplog):
     assert on.degraded == ["multiband"]  # sessiz kalmaz: orkestratör TEXTURE_DEGRADED uyarısı verir
 
 
+def test_bake_texture_computes_v1_only_when_needed(monkeypatch, caplog):
+    """v1 yalnız yedek: çok bantlı harmanlama başarılıysa hesaplanmaz; DEBUG günlükte dikiş ölçüsü için hesaplanır."""
+    import app.pipeline.texture as tex
+
+    calls = []
+    original = tex._blend_v1
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(tex, "_blend_v1", counting)
+    views = _bake_views(3)
+    with caplog.at_level(logging.INFO, logger="app.pipeline"):
+        _bake(views, multiband=True)
+    assert calls == [] and not any("dikiş" in rec.message for rec in caplog.records)
+    _bake(views, multiband=False)
+    assert calls == [1]
+    calls.clear()
+    with caplog.at_level(logging.DEBUG, logger="app.pipeline"):
+        _bake(views, multiband=True)
+    assert calls == [1] and any("dikiş" in rec.message for rec in caplog.records)
+
+
 def test_bake_texture_region_failure_only_skips_rules(monkeypatch, caplog):
     """FLAME bölge kuralı hata verirse doku yine çok bantlı çıkar (ön izdüşüme düşmez); ön kilit de çalışır."""
     import app.pipeline.texture as tex

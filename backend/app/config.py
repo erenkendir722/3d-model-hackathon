@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     # texel'i en iyi gören görünüm baskındır (texture/__init__.py VIEW_DOMINANCE_POWER): fotoğrafla kıyasta ön
     # görünüm keskinliği 0,50 → 0,76, renk farkı ΔE 5,1 → 4,4 (6 Aralık ölçümü, ~4 sn ek süre).
     texture_multiband: bool = True
+    # Doku pişirmesinin ağır adımları CUDA varsa GPU'da: görünüm ağırlığı (texture/projection_gpu.py), çok bantlı
+    # harmanlama (texture/multiband_gpu.py) ve atlas dolgusu. Sonuç CPU ile yuvarlama farkı içinde aynı; GPU hata
+    # verirse adım CPU'da yeniden yapılır. 4096² atlas, 12 görünüm (10 Aralık, RTX 3090 Ti): doku 47,6 → 14,8 sn.
+    # Kapalıysa ya da CUDA yoksa CPU.
+    texture_gpu: bool = True
     # Video karelerini fotoğrafların deri/saç ton dağılımına uydur: iPhone HDR (HLG) videosu ton eşlemesiz
     # çözülünce yüz derisi ~20 L* parlak çıkıyor ve dokuda blok/dikiş yapıyordu (texture/blending.py).
     texture_video_tone: bool = True

@@ -43,6 +43,23 @@ def test_dominate_with_zero_power_is_identity_per_texel() -> None:
     np.testing.assert_allclose([da[1], db[1]], [0.25 * 0.25**4, 1.0], rtol=1e-5)
 
 
+def test_dominate_equals_full_computation() -> None:
+    """Üs yalnız sıfır olmayan texel'lerde alınır; sonuç bütün diziyle yapılan hesapla bit düzeyinde aynı."""
+    rng = np.random.default_rng(7)
+    weights = [np.where(rng.random(5000) < 0.4, rng.random(5000), 0.0).astype(np.float32) for _ in range(4)]
+    power = np.where(rng.random(5000) < 0.3, 4.0 * rng.random(5000), 0.0).astype(np.float32)
+
+    def full(ws: list[np.ndarray], p: np.ndarray | float) -> list[np.ndarray]:
+        stack = np.stack(ws, axis=0)
+        w_max = np.maximum(stack.max(axis=0, keepdims=True), 1e-8)
+        stack *= (stack / w_max) ** np.asarray(p, np.float32)
+        return list(stack)
+
+    for p in (6.0, power):
+        for got, want in zip(dominate(weights, p), full(weights, p), strict=True):
+            assert np.array_equal(got, want)
+
+
 # ---------------------------------------------------------------- yüksek çözünürlüklü kaynak
 
 

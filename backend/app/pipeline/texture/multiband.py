@@ -82,9 +82,10 @@ def multiband_blend(
         bantlarda kilit oranında yalnız bu görünüm kullanılır (görmediği texel'lerde kilit uygulanmaz).
     Döner: texel rengi (M, 3) float32 [0, 255] ve kapsama (M,) bool (Σw > eşik). Görülmeyen texel'lerin
     rengi anlamsızdır; çağıran doldurur. Hata durumunda istisna fırlatır (bkz. blend_or_none).
-    """
-    import cv2
 
+    CUDA varsa ve `texture_gpu` açıksa aynı yöntem GPU'da çalışır (multiband_gpu.py); GPU hata verirse uyarıyla
+    CPU'da yeniden yapılır.
+    """
     n_views = len(weights)
     m = len(texel_index)
     if n_views == 0:
@@ -94,9 +95,54 @@ def multiband_blend(
         if w.shape != (m,):
             raise ValueError(f"ağırlık boyutu {w.shape}, beklenen ({m},)")
         wsum += w
-    covered = wsum > WSUM_EPS
-    if not covered.any():
+    if not (wsum > WSUM_EPS).any():
         raise ValueError("hiçbir texel görülmüyor")
+    del wsum
+    from app.pipeline.texture.gpu import texture_device
+
+    device = texture_device()
+    if device is not None:
+        from app.pipeline.texture.multiband_gpu import multiband_blend_torch
+
+        n_levels = resolve_levels(size, levels)
+        try:
+            return multiband_blend_torch(
+                texel_index,
+                size,
+                weights,
+                colors_of,
+                lock=lock,
+                lock_view=lock_view,
+                n_levels=n_levels,
+                lock_count=lock_levels(n_levels),
+                device=device,
+            )
+        except Exception:  # GPU belleği, sürücü: aynı sonuç CPU'da
+            log.warning("çok bantlı harmanlama GPU'da yapılamadı; CPU'da yeniden", exc_info=True)
+    return _multiband_blend_cpu(
+        texel_index, size, weights, colors_of, lock=lock, lock_view=lock_view, levels=levels
+    )
+
+
+def _multiband_blend_cpu(
+    texel_index: np.ndarray,
+    size: int,
+    weights: Sequence[np.ndarray],
+    colors_of: ColorsOf,
+    *,
+    lock: np.ndarray | None = None,
+    lock_view: int | None = None,
+    levels: int | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """multiband_blend'in CPU gövdesi (NumPy + OpenCV)."""
+    import cv2
+
+    n_views = len(weights)
+    m = len(texel_index)
+    wsum = np.zeros(m, np.float32)
+    for w in weights:
+        wsum += w
+    covered = wsum > WSUM_EPS
     inv_wsum = np.zeros(m, np.float32)
     inv_wsum[covered] = 1.0 / wsum[covered]
     del wsum

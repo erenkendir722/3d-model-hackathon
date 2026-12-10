@@ -4,10 +4,16 @@ Kamera OpenCV kuralı (docs/api.md): X_kamera = R · X_dünya + t; x sağ, y aş
 ağırlık = görünürlük × kişi_maskesi × bölge_kilidi × max(0, n·v)^k × kenar sönümü
 """
 
+import logging
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from app.pipeline.texture.projection_gpu import DeviceTexels
+
+log = logging.getLogger(__name__)
 
 NDOTV_POWER = 4  # yüzeye dik bakan görünüm baskın olsun
 RAY_OFFSET_M = 2e-4  # kendi yüzeyine çarpmasın diye ışın başlangıcı normal yönünde 0,2 mm kaydırılır
@@ -228,6 +234,10 @@ class Visibility:
             o3d.core.Tensor(vertices.astype(np.float32)), o3d.core.Tensor(faces.astype(np.uint32))
         )
 
+    def cast(self, rays: np.ndarray) -> np.ndarray:
+        """(K, 6) ışın (başlangıç, birim yön) → (K,) ilk isabet uzaklığı; isabet yoksa inf."""
+        return self.scene.cast_rays(self._o3d.core.Tensor(np.ascontiguousarray(rays, np.float32)))["t_hit"].numpy()
+
     def intersect(self, rays: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """(K, 6) ışın → (K,) isabet uzaklığı (yoksa inf), (K,) üçgen indeksi, (K, 2) üçgen içi (u, v):
         barycentric ağırlıklar (1 − u − v, u, v)."""
@@ -240,8 +250,7 @@ class Visibility:
         dist = np.linalg.norm(to_cam, axis=1)
         dirs = to_cam / np.maximum(dist[:, None], 1e-9)
         origins = points + normals * RAY_OFFSET_M
-        rays = self._o3d.core.Tensor(np.hstack([origins, dirs]).astype(np.float32))
-        t_hit = self.scene.cast_rays(rays)["t_hit"].numpy()
+        t_hit = self.cast(np.hstack([origins, dirs]))
         return t_hit >= dist - RAY_OFFSET_M
 
     def occlusion(
@@ -268,8 +277,19 @@ def view_weights(
     fg_weight: np.ndarray | None = None,
     front_lock: np.ndarray | None = None,
     ear_mask: np.ndarray | None = None,
+    device_texels: "DeviceTexels | None" = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """(M,) ağırlık ve (M, 2) piksel konumu. Arkası dönük, kadraj dışı ve arka plan texel'ler 0 alır."""
+    """(M,) ağırlık ve (M, 2) piksel konumu. Arkası dönük, kadraj dışı ve arka plan texel'ler 0 alır.
+
+    device_texels: aynı points, normals, front_lock ve ear_mask ile GPU'da kurulmuş texel'ler
+    (projection_gpu.DeviceTexels). Verilirse hesap GPU'da yapılır; GPU hata verirse uyarıyla CPU'da yeniden."""
+    if device_texels is not None:
+        from app.pipeline.texture.projection_gpu import view_weights_torch
+
+        try:
+            return view_weights_torch(device_texels, cam, vis, fg_weight)
+        except Exception:  # GPU belleği, sürücü: aynı sonuç CPU'da
+            log.warning("görünüm ağırlığı GPU'da hesaplanamadı (%s); CPU'da yeniden", cam.view, exc_info=True)
     px, z = project(points, cam)
     view_dir = cam.center[None, :] - points
     view_dir /= np.maximum(np.linalg.norm(view_dir, axis=1, keepdims=True), 1e-12)
