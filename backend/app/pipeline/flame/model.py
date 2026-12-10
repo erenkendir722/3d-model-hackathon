@@ -335,6 +335,6 @@ class FlameModel:
         return v_out, joints_out
 
 
-@lru_cache(maxsize=2)
-def load_flame_model(device: str = "cpu") -> FlameModel:
-    return FlameModel(device=device)
+@lru_cache(maxsize=4)
+def load_flame_model(device: str = "cpu", n_shape: int = 100) -> FlameModel:
+    return FlameModel(n_shape=n_shape, device=device)

@@ -48,6 +48,14 @@ IRIS_PLANE_OFFSET_M = 0.009
 # İnsan kornea/iris yatay-dikey ortalama metrik çapı: 11.7 mm (0.0117 m)
 HUMAN_IRIS_DIAMETER_M = 0.0117
 
+# Oturtmada etkin FLAME şekil bileşeni sayısı ve bileşen başına öncül ağırlığı (β ~ N(0, 1): FLAME'in PCA
+# bileşenleri birim varyanslı). Öncül toplamla yazılır ki bileşen sayısı değişince ilk bileşenlerin çekimi
+# değişmesin (eski yazım 1,4e-4 · ort(β²) idi, 100 bileşende aynısı). Faz 1.4 (10 Aralık, Set B): 100 → 300
+# bileşen yüz noktası 1,68 → 1,63 mm, kanat 1,25 → 1,12 mm, profil 1,24 → 1,23 mm, keskinlik 0,891 → 0,894;
+# burun genişliği 0,95 → 1,11 mm. Oturtma ~0,2 sn uzar.
+FIT_SHAPE_COMPONENTS = 300
+SHAPE_PRIOR_PER_COMPONENT = 1.4e-6
+
 # Video karelerinden seçilecek hedef yaw açı kutuları (derece)
 _VIDEO_YAW_BINS: tuple[tuple[str, float, float], ...] = (
     ("vid_r25", 16.0, 34.0),
@@ -294,7 +302,7 @@ def fit_multiview(
     images: dict[str, LoadedImage],
     observations: dict[str, landmarks.FaceObservation | None] | None = None,
     video_frames: list[Any] | None = None,
-    n_shape: int = 100,
+    n_shape: int | None = None,
     n_expr: int = 20,
     stage1_iters: int = 120,
     stage2_iters: int = 180,
@@ -307,7 +315,8 @@ def fit_multiview(
 
     device_str = FITTING_DEVICE
     flame_data = load_flame_data()
-    flame_model = load_flame_model(device=device_str)
+    n_shape_req = FIT_SHAPE_COMPONENTS if n_shape is None else n_shape
+    flame_model = load_flame_model(device=device_str, n_shape=max(n_shape_req, 100))
     emb = load_mp_flame_embedding()
     lms_idx = find_anatomical_flame_vertices()
 
@@ -411,7 +420,7 @@ def fit_multiview(
     device = torch.device(device_str)
     faces_t = torch.tensor(faces, dtype=torch.long, device=device)
 
-    n_sh = min(n_shape, flame_model.n_shape)
+    n_sh = min(n_shape_req, flame_model.n_shape)
     betas = torch.zeros((1, flame_model.n_shape), dtype=torch.float32, device=device, requires_grad=True)
     psi = torch.zeros((1, max(flame_model.n_expr, 1)), dtype=torch.float32, device=device, requires_grad=True)
     jaw = torch.zeros((1, 3), dtype=torch.float32, device=device, requires_grad=True)
@@ -510,7 +519,7 @@ def fit_multiview(
         reproj_mean = reproj_total / sum(vd.view_weight for vd in views)
         # Normalize Huber kaybı ~1e-4 mertebesindedir: eski 4e-4/aktif-β iken şekil mean face'e kilitleniyordu.
         # 1.4e-4 ile FLAME PCA şekli (burun kemeri, kafa/kulak derinliği, çene) bozulmadan kişiye oturur.
-        reg_shape = 1.4e-4 * (b_masked[:, : max(n_sh, 1)] ** 2).mean()
+        reg_shape = SHAPE_PRIOR_PER_COMPONENT * (b_masked[:, : max(n_sh, 1)] ** 2).sum()
         reg_expr = 8.0e-3 * (psi**2).mean() + 2.5e-2 * (jaw**2).mean()
         # Ölçeği iris belirler; şablona çekme zayıf (2e-2 iken ölçek 1.00-1.01'de kilitli kalıyordu)
         reg_scale = 2.0e-3 * (log_scale**2).mean() + 1.5e-2 * torch.stack(log_f_deltas).pow(2).mean()
@@ -520,8 +529,10 @@ def fit_multiview(
         total_loss.backward()
         opt2.step()
 
-    # Çıktı mesh'i: nötr ifade ve kapalı çene (psi=0, jaw=0) ile üretilir ki cerrahi simülasyon nötr kafada yapılsın;
-    # ancak doku izdüşümü için kameralar ifade farkından etkilenmeyecek şekilde son kez kontrol edilir.
+    # Çıktı mesh'i: nötr ifade ve kapalı çene (psi=0, jaw=0) ile üretilir ki cerrahi simülasyon nötr kafada yapılsın.
+    # Kameralar ifadeli mesh'le birlikte bulunur ve yeniden çözülmez (Faz 1.4, 10 Aralık): Set A çekiminde
+    # |ψ| ≤ 0,006, çene ≤ 0,016 rad. Nötr mesh'e göre yeniden çözmek (Adam ya da görünüm başına LM) Set B'de burun
+    # ve yüz noktası ölçülerini iyileştirdi ama görünümler arası doku tutarlılığını bozdu: keskinlik 0,89 → 0,82.
     with torch.no_grad():
         b_final = betas.clamp(-3.0, 3.0).clone()
         if n_sh < b_final.shape[1]:
@@ -529,6 +540,11 @@ def fit_multiview(
         scale_val = float(torch.exp(log_scale.clamp(-0.18, 0.18)).item())
         v_neutral, _ = flame_model(shape_params=b_final)
         verts_fit = (v_neutral[0] * scale_val).detach().cpu().numpy().astype(np.float32)
+        log.info(
+            "oturtma ifadesi: |ψ| en çok %.3f, çene %.3f rad (çıktı nötr)",
+            float(psi.abs().max()),
+            float(jaw.abs().max()),
+        )
 
         raw_cams: dict[str, dict[str, Any]] = {}
         err_px_list: list[float] = []
