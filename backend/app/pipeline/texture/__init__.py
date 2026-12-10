@@ -34,6 +34,7 @@ from app.pipeline.texture.blending import (
 )
 from app.pipeline.texture.hair_fill import fill_back_of_head
 from app.pipeline.texture.multiband import blend_views
+from app.pipeline.texture.nostril import fit_nostril_opening
 from app.pipeline.texture.projection import (
     EYE_MASK_MARGIN_PX,
     FLAME_HEAD_VERTEX_COUNT,
@@ -185,7 +186,9 @@ def bake_texture(
     regions: _TexelRegions | None = None
     if is_flame:
         try:
-            regions = _flame_texel_regions(vertices, faces, normals, raster, points, vis)
+            # Burun deliği açıklığı yüze hizalı görünümlerden seçilir; kontura hizalanan profiller dışarıda
+            nostril_views = [(cam, img) for cam, img in views if not (side_only and cam.view in side_only)]
+            regions = _flame_texel_regions(vertices, faces, normals, raster, points, vis, nostril_views)
         except Exception:  # bölge kuralı isteğe bağlı: doku onsuz da çıkar
             log.exception("doku bölge kuralları kurulamadı, atlanıyor")
             degraded.append("regions")
@@ -441,6 +444,15 @@ def _match_video_tone(
 
 NOSTRIL_RING_AO_MAX = 0.3  # cep gölgesinin taban rengi: burun deliği çevresinde açık (AO < 0,3) görülen cilt
 NOSTRIL_MIN_SHADE = 0.06
+# Delik içi rengi (10 Aralık): yalnız örtmeyle cep derinin %26–66'sı kadar kararıyordu (L* ~25–40), fotoğrafta delik
+# içi L* 3–14. Gri cep dolgusunun yanında fotoğrafın kayık izdüşümle kenara boyanan koyu deliği ayrı bir hilal
+# gibi kalıyordu. Cebin çevresinde görülen texel'lerin en koyu NOSTRIL_HOLE_PCT'si fotoğraftaki deliğin rengidir;
+# cep, örtme NOSTRIL_HOLE_AO aralığında deriden bu renge geçer. Örtmeyle bulunan renk daha koyuysa o kalır
+# (fotoğrafta delik görünmüyorsa davranış eskisi gibi).
+NOSTRIL_HOLE_PCT = 5
+NOSTRIL_HOLE_NEAR_M = 0.004
+NOSTRIL_HOLE_AO = (0.45, 0.75)
+NOSTRIL_HOLE_MIN_SAMPLES = 50
 FILL_FAR_M = 0.005  # en yakın görülen texel'e bundan uzak boşluklar bölgenin medyan rengine yaklaşır
 
 
@@ -450,6 +462,8 @@ class _TexelRegions:
     ao: np.ndarray  # (M,) ortam örtmesi (yalnız burun altı adaylarında hesaplı, diğerleri 0)
     eyeball: np.ndarray  # (M,) bool: göz küresi bileşenleri
     eye_skin: np.ndarray  # (M,) bool: göz kutusundaki baş texel'leri (kapak, kapak kıvrımı)
+    # Fotoğraflardan seçilen burun deliği açıklığının rengi (nostril.py); None → eski kural (örtme + çevre)
+    hole_rgb: np.ndarray | None = None
 
 
 def _flame_texel_regions(
@@ -459,16 +473,30 @@ def _flame_texel_regions(
     raster: Any,
     points: np.ndarray,
     vis: Visibility,
+    views: list[tuple[Camera, np.ndarray]] | None = None,
 ) -> _TexelRegions:
+    """views: burun deliği açıklığının seçildiği görünümler (nostril.py). Yoksa ya da kanıt yetersizse cep eski
+    sabit örtme eşiğiyle seçilir."""
     corners = faces[raster.tri_id]
     bary = raster.bary.astype(np.float32)
     cav_v, ao_v = flame_nostril_cavity(vertices, normals, vis)
+    hole_rgb = None
+    if views:
+        try:
+            opening = fit_nostril_opening(vertices, faces, ao_v, views, vis)
+        except Exception:  # isteğe bağlı: eski eşik kalır
+            log.exception("burun deliği açıklığı fotoğraflardan seçilemedi; varsayılan eşik")
+            opening = None
+        if opening is not None:
+            cav_v = opening.weight(np.asarray(vertices)[:, 0])
+            hole_rgb = opening.hole_rgb
     eyeball = (corners >= FLAME_HEAD_VERTEX_COUNT).all(axis=1)
     return _TexelRegions(
         cavity=np.einsum("mk,mk->m", bary, cav_v[corners]).astype(np.float32),
         ao=np.einsum("mk,mk->m", bary, ao_v[corners]).astype(np.float32),
         eyeball=eyeball,
         eye_skin=(flame_eye_region(points) > 0.5) & ~eyeball,
+        hole_rgb=hole_rgb,
     )
 
 
@@ -529,6 +557,33 @@ def _nearest_fill(
     covered[tgt] = True
 
 
+def _luma(rgb: np.ndarray) -> np.ndarray:
+    """sRGB değerlerinden parlaklık (Rec. 709 ağırlıkları); yalnız karşılaştırma için."""
+    return rgb @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+
+
+def _nostril_hole_color(
+    texel_color: np.ndarray, covered: np.ndarray, cav: np.ndarray, points: np.ndarray
+) -> np.ndarray | None:
+    """Fotoğraftaki burun deliğinin rengi: cebin NOSTRIL_HOLE_NEAR_M çevresinde görülen, cep dışı texel'lerin en koyu
+    NOSTRIL_HOLE_PCT'sinin medyanı. Yeterli örnek yoksa None."""
+    from scipy.spatial import cKDTree
+
+    x, y, z = points[:, 0], points[:, 1], points[:, 2]
+    box = covered & ~cav & (np.abs(x) < 0.022) & (y > -0.034) & (y < 0.0) & (z > 0.035)
+    cand = np.flatnonzero(box)
+    src = np.flatnonzero(cav)
+    if len(cand) < NOSTRIL_HOLE_MIN_SAMPLES or len(src) == 0:
+        return None
+    d, _ = cKDTree(points[src[:: max(1, len(src) // 20_000)]]).query(points[cand], workers=-1)
+    near = cand[d < NOSTRIL_HOLE_NEAR_M]
+    if len(near) < NOSTRIL_HOLE_MIN_SAMPLES:
+        return None
+    lum = _luma(texel_color[near])
+    darkest = near[lum <= np.percentile(lum, NOSTRIL_HOLE_PCT)]
+    return np.median(texel_color[darkest], axis=0).astype(np.float32)
+
+
 def _fill_flame_regions(
     texel_color: np.ndarray,
     covered: np.ndarray,
@@ -559,6 +614,18 @@ def _fill_flame_regions(
             # Örtme doğrusal ışığa uygulanır: sRGB → doğrusal, × (1 - AO), → sRGB
             shade_lin = np.clip(1.0 - regions.ao[cav], NOSTRIL_MIN_SHADE, 1.0)
             dark = base[None, :] * (shade_lin ** (1.0 / 2.2))[:, None]
+            if regions.hole_rgb is not None:
+                # Açıklık fotoğraflardan seçildi (nostril.py): cep deliğin kendisi, rengi fotoğraftaki deliğin
+                # rengi. Örtmeyle bulunan renk daha koyuysa (çukurun dibi) o kalır.
+                hole_all = np.broadcast_to(regions.hole_rgb.astype(np.float32), dark.shape)
+                dark = np.where((_luma(hole_all) < _luma(dark))[:, None], hole_all, dark)
+            elif (hole := _nostril_hole_color(texel_color, covered, cav, points)) is not None:
+                lo, hi = NOSTRIL_HOLE_AO
+                t = np.clip((regions.ao[cav] - lo) / (hi - lo), 0.0, 1.0)
+                t = (t * t * (3.0 - 2.0 * t))[:, None]
+                from_photo = (1.0 - t) * base[None, :] + t * hole[None, :]
+                darker = _luma(from_photo) < _luma(dark)
+                dark = np.where(darker[:, None], from_photo, dark)
             cw = regions.cavity[cav][:, None]
             prev = np.where(covered[cav][:, None], texel_color[cav], dark)
             texel_color[cav] = cw * dark + (1.0 - cw) * prev

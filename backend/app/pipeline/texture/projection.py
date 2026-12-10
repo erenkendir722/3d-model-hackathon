@@ -228,6 +228,13 @@ class Visibility:
             o3d.core.Tensor(vertices.astype(np.float32)), o3d.core.Tensor(faces.astype(np.uint32))
         )
 
+    def intersect(self, rays: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(K, 6) ışın → (K,) isabet uzaklığı (yoksa inf), (K,) üçgen indeksi, (K, 2) üçgen içi (u, v):
+        barycentric ağırlıklar (1 − u − v, u, v)."""
+        ans = self.scene.cast_rays(self._o3d.core.Tensor(np.ascontiguousarray(rays, np.float32)))
+        prim = ans["primitive_ids"].numpy().astype(np.int64)
+        return ans["t_hit"].numpy(), prim, ans["primitive_uvs"].numpy().astype(np.float64)
+
     def visible(self, points: np.ndarray, normals: np.ndarray, cam_center: np.ndarray) -> np.ndarray:
         to_cam = cam_center[None, :].astype(np.float32) - points
         dist = np.linalg.norm(to_cam, axis=1)
