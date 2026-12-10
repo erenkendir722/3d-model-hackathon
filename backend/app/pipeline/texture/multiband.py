@@ -72,6 +72,7 @@ def multiband_blend(
     lock: np.ndarray | None = None,
     lock_view: int | None = None,
     levels: int | None = None,
+    band_gain: Sequence[np.ndarray] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Çok bantlı harmanlama.
 
@@ -80,6 +81,8 @@ def multiband_blend(
     colors_of: bir görünümün gördüğü texel'lerin rengi. Tembel çağrılır, renkler bellekte birikmez.
     lock, lock_view: (M,) [0, 1] ön kilit maskesi ve ön görünümün indeksi. Verilirse artık dışındaki
         bantlarda kilit oranında yalnız bu görünüm kullanılır (görmediği texel'lerde kilit uygulanmaz).
+    band_gain: görünüm başına en ince bantların çarpanı (detail.detail_gains; ayrıntı dengeleme). Dizinin
+        boyu kadar seviyeye uygulanır, gerisi 1.
     Döner: texel rengi (M, 3) float32 [0, 255] ve kapsama (M,) bool (Σw > eşik). Görülmeyen texel'lerin
     rengi anlamsızdır; çağıran doldurur. Hata durumunda istisna fırlatır (bkz. blend_or_none).
 
@@ -116,11 +119,12 @@ def multiband_blend(
                 n_levels=n_levels,
                 lock_count=lock_levels(n_levels),
                 device=device,
+                band_gain=band_gain,
             )
         except Exception:  # GPU belleği, sürücü: aynı sonuç CPU'da
             log.warning("çok bantlı harmanlama GPU'da yapılamadı; CPU'da yeniden", exc_info=True)
     return _multiband_blend_cpu(
-        texel_index, size, weights, colors_of, lock=lock, lock_view=lock_view, levels=levels
+        texel_index, size, weights, colors_of, lock=lock, lock_view=lock_view, levels=levels, band_gain=band_gain
     )
 
 
@@ -133,6 +137,7 @@ def _multiband_blend_cpu(
     lock: np.ndarray | None = None,
     lock_view: int | None = None,
     levels: int | None = None,
+    band_gain: Sequence[np.ndarray] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """multiband_blend'in CPU gövdesi (NumPy + OpenCV)."""
     import cv2
@@ -193,6 +198,8 @@ def _multiband_blend_cpu(
             band = cv2.pyrUp(g_next, dstsize=(g.shape[1], g.shape[0]))
             np.subtract(g, band, out=band)  # Laplacian bandı, yerinde
             del g
+            if band_gain is not None and lvl < len(band_gain[v]) and band_gain[v][lvl] != 1.0:
+                band *= np.float32(band_gain[v][lvl])  # ayrıntı dengeleme
             wl = wmap
             if lvl < len(lock_pyr):
                 lk = lock_pyr[lvl]
@@ -226,12 +233,20 @@ def blend_or_none(
     lock: np.ndarray | None = None,
     lock_view: int | None = None,
     levels: int | None = None,
+    band_gain: Sequence[np.ndarray] | None = None,
 ) -> np.ndarray | None:
     """Akış asla çökmesin diye sarmalayıcı: hata olursa uyarı yazar ve None döner, çağıran v1'i kullanır."""
     t0 = time.perf_counter()
     try:
         texel_color, _ = multiband_blend(
-            texel_index, size, weights, colors_of, lock=lock, lock_view=lock_view, levels=levels
+            texel_index,
+            size,
+            weights,
+            colors_of,
+            lock=lock,
+            lock_view=lock_view,
+            levels=levels,
+            band_gain=band_gain,
         )
     except Exception:  # bellek yetmezliği dahil her hata; v1 sonucu çağıranda zaten hazır
         log.warning("çok bantlı harmanlama başarısız; v1 ağırlıklı ortalama kullanılıyor", exc_info=True)
@@ -254,13 +269,16 @@ def blend_views(
     corrections: Mapping[str, ColorCorrection],
     front_lock: np.ndarray | None = None,
     v1: np.ndarray | None = None,
+    detail_weights: Sequence[np.ndarray] | None = None,
 ) -> np.ndarray | None:
     """bake_texture'ın tek çağrısı. Döner: texel rengi (M, 3) ya da hata durumunda None (v1 kalır).
 
     views, weights, pixels aynı sıradadır: görünüm başına (kamera, görüntü), (M,) son ağırlık (kişi maskesi,
     ön kilit, kulak baskınlığı uygulanmış) ve (M, 2) piksel konumu. corrections: renk eşitleme düzeltmeleri
     (görünüm adına göre; eşitleme kapalıysa boş). front_lock verilirse ön görünüm kilit bölgesinde ince
-    ayrıntının tek kaynağıdır. v1 verilirse dikiş ölçüsü (v1 → çok bantlı) günlüğe yazılır.
+    ayrıntının tek kaynağıdır. v1 verilirse dikiş ölçüsü (v1 → çok bantlı) günlüğe yazılır. detail_weights
+    (baskınlık öncesi ağırlıklar) verilirse fotoğrafların ince bantları netliğe göre dengelenir (detail.py);
+    dengeleme hata verirse atlanır.
     """
     from app.pipeline.texture.blending import apply_correction, sample
 
@@ -272,6 +290,17 @@ def blend_views(
         correction = corrections.get(cam.view)
         return apply_correction(colors, correction) if correction is not None else colors
 
+    band_gain = None
+    if detail_weights is not None:
+        from app.pipeline.texture.detail import detail_gains
+
+        try:
+            lock = front_lock if front is not None else None
+            band_gain = detail_gains(
+                texel_index, size, views, detail_weights, colors_of, lock, resolve_levels(size, None)
+            )
+        except Exception:  # isteğe bağlı: dengelemesiz harmanlanır
+            log.warning("ayrıntı dengeleme yapılamadı; atlanıyor", exc_info=True)
     blended = blend_or_none(
         texel_index,
         size,
@@ -279,6 +308,7 @@ def blend_views(
         colors_of,
         lock=front_lock if front is not None else None,
         lock_view=front,
+        band_gain=band_gain,
     )
     if blended is not None and v1 is not None:
         log_seam(texel_index, size, weights, v1, blended)

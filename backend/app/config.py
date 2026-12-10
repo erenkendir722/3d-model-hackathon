@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     # texel'i en iyi gören görünüm baskındır (texture/__init__.py VIEW_DOMINANCE_POWER): fotoğrafla kıyasta ön
     # görünüm keskinliği 0,50 → 0,76, renk farkı ΔE 5,1 → 4,4 (6 Aralık ölçümü, ~4 sn ek süre).
     texture_multiband: bool = True
+    # Ayrıntı dengeleme (texture/detail.py): yumuşak fotoğrafın en ince iki bandı, ön fotoğrafla aynı açıdan görülen
+    # tende ölçülen netlik farkı kadar (en çok 1,5 kat) yükseltilir; dokunun iki yanı aynı netlikte kalır. Yalnız
+    # çok bantlı harmanlamada.
+    texture_detail_equalize: bool = True
     # Doku pişirmesinin ağır adımları CUDA varsa GPU'da: görünüm ağırlığı (texture/projection_gpu.py), çok bantlı
     # harmanlama (texture/multiband_gpu.py) ve atlas dolgusu. Sonuç CPU ile yuvarlama farkı içinde aynı; GPU hata
     # verirse adım CPU'da yeniden yapılır. 4096² atlas, 12 görünüm (10 Aralık, RTX 3090 Ti): doku 47,6 → 14,8 sn.

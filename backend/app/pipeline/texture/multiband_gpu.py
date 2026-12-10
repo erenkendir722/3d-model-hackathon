@@ -96,6 +96,33 @@ def push_pull(values: torch.Tensor, known: torch.Tensor) -> torch.Tensor:
     return torch.where(known[None], values, out)
 
 
+def band_magnitudes_torch(
+    texel_index: np.ndarray, size: int, luma: np.ndarray, known: np.ndarray, levels: int, device: Any
+) -> list[np.ndarray]:
+    """detail._band_magnitudes_cpu'nun torch karşılığı: texel başına |Laplacian bandı|, en ince `levels` seviye."""
+    import torch
+
+    with torch.no_grad():
+        ti = torch.as_tensor(np.asarray(texel_index, np.int64), device=device)
+        kn_t = torch.as_tensor(np.asarray(known, bool), device=device)
+        idx = ti[kn_t]
+        vals = torch.zeros(size * size, dtype=torch.float32, device=device)
+        vals[idx] = torch.as_tensor(np.asarray(luma, np.float32), device=device)[kn_t]
+        kmap = torch.zeros(size * size, dtype=torch.bool, device=device)
+        kmap[idx] = True
+        g = push_pull(vals.reshape(1, size, size), kmap.reshape(size, size))
+        r, c = ti // size, ti % size
+        out = []
+        for lvl in range(levels):
+            g_next = pyr_down(g)
+            band = g - pyr_up(g_next, (g.shape[1], g.shape[2]))
+            rl = torch.clamp(r >> lvl, max=band.shape[1] - 1)
+            cl = torch.clamp(c >> lvl, max=band.shape[2] - 1)
+            out.append(band[0, rl, cl].abs().cpu().numpy())
+            g = g_next
+        return out
+
+
 def multiband_blend_torch(
     texel_index: np.ndarray,
     size: int,
@@ -107,6 +134,7 @@ def multiband_blend_torch(
     n_levels: int,
     lock_count: int,
     device: Any,
+    band_gain: Sequence[np.ndarray] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """multiband.multiband_blend'in GPU gövdesi; girdi denetimi ve seviye sayısı çağırandan gelir."""
     import torch
@@ -167,6 +195,8 @@ def multiband_blend_torch(
             for lvl in range(n_levels):
                 g_next = pyr_down(g)
                 band = g - pyr_up(g_next, (g.shape[1], g.shape[2]))
+                if band_gain is not None and lvl < len(band_gain[v]) and band_gain[v][lvl] != 1.0:
+                    band = band * float(band_gain[v][lvl])  # ayrıntı dengeleme
                 wl = wmap
                 if lvl < len(lock_pyr):
                     lk = lock_pyr[lvl]

@@ -6,6 +6,8 @@
     blending.py    v1 ağırlıklı ortalama, push-pull dolgu (padding dahil); v2 renk eşitleme (L*a*b*)
     multiband.py   v2 çok bantlı harmanlama (UV Laplacian piramidi; BURUN_TEXTURE_MULTIBAND), hata → v1
     hair_fill.py   görülmeyen kafa arkası, ense, tepe, boyun: gerçek saç ve deri texel'lerinden; hata → sentetik
+    nostril.py     burun deliğinin açıklığı ve rengi o kişinin fotoğraflarından; kanıt yoksa sabit eşik
+    detail.py      ayrıntı dengeleme: yumuşak fotoğrafın en ince bantları ön fotoğrafa göre yükseltilir
     gpu.py, projection_gpu.py, multiband_gpu.py
                    CUDA varsa görünüm ağırlığı, çok bantlı harmanlama ve atlas dolgusu torch ile GPU'da
                    (BURUN_TEXTURE_GPU); GPU hata verirse aynı adım CPU'da
@@ -169,6 +171,7 @@ def bake_texture(
     video_tone: bool | None = None,
     sources: dict[str, np.ndarray] | None = None,
     side_only: Collection[str] | None = None,
+    detail: bool | None = None,
 ) -> BakeResult:
     """equalize: görünümler önden yana sırayla işlenir; her biri, önceki görünümlerle örtüşen texel'lerde
     birikmiş renge L*a*b* ile uydurulur (ön görünüm referanstır). None → ayar (BURUN_TEXTURE_EQUALIZE).
@@ -183,14 +186,17 @@ def bake_texture(
     sources: görünüm → aynı fotoğrafın daha yüksek çözünürlüklü hâli (aynı en-boy oranı). Ağırlık, maske ve
     görünürlük kamera çözünürlüğünde kalır; yalnız renk bu görüntüden örneklenir (büyük atlasta keskin doku).
     side_only: yalnız yanak arkasını (side_zone) dokuyan görünümler: kontura hizalanmış YOLO-pose profilleri.
-    Kulak ve kulak arkası 45° fotoğraflardan yalnız çok eğik açıyla görülür; bu görünümler orayı dik görür."""
-    if equalize is None or multiband is None or video_tone is None:
+    Kulak ve kulak arkası 45° fotoğraflardan yalnız çok eğik açıyla görülür; bu görünümler orayı dik görür.
+    detail: çok bantlı harmanlamada ayrıntı dengeleme (detail.py): yumuşak fotoğrafın en ince bantları ön
+    fotoğrafa göre ölçülen netlik farkı kadar yükseltilir. None → ayar (BURUN_TEXTURE_DETAIL_EQUALIZE)."""
+    if equalize is None or multiband is None or video_tone is None or detail is None:
         from app.config import get_settings
 
         settings = get_settings()
         equalize = settings.texture_equalize if equalize is None else equalize
         multiband = settings.texture_multiband if multiband is None else multiband
         video_tone = settings.texture_video_tone if video_tone is None else video_tone
+        detail = settings.texture_detail_equalize if detail is None else detail
     tone: ToneCurve | None = None
     degraded: list[str] = []
     if video_tone and masks:
@@ -336,6 +342,7 @@ def bake_texture(
             corrections,
             front_lock,
             v1=texel_color if seam_log else None,
+            detail_weights=per_view_w if detail else None,
         )
         del mb_weights
         if blended is not None:

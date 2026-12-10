@@ -130,3 +130,49 @@ def test_fill_atlas_matches_cpu_push_pull() -> None:
     out = _fill_atlas(color, covered)
     assert out.shape == color.shape and out.flags["C_CONTIGUOUS"]
     np.testing.assert_allclose(out, push_pull(color, covered), atol=1e-3)
+
+
+def test_band_magnitudes_match_cpu() -> None:
+    from app.pipeline.texture.detail import _band_magnitudes_cpu
+    from app.pipeline.texture.multiband_gpu import band_magnitudes_torch
+
+    size = 96
+    rng = np.random.default_rng(6)
+    texel_index = np.flatnonzero(rng.random(size * size) < 0.8)
+    luma = (rng.random(len(texel_index)) * 255).astype(np.float32)
+    known = rng.random(len(texel_index)) < 0.7
+    gpu = band_magnitudes_torch(texel_index, size, luma, known, 2, CUDA)
+    cpu = _band_magnitudes_cpu(texel_index, size, luma, known, 2)
+    for g, c in zip(gpu, cpu, strict=True):
+        np.testing.assert_allclose(g, c, atol=1e-2)
+
+
+def test_multiband_band_gain_matches_cpu() -> None:
+    from app.pipeline.texture.multiband import _multiband_blend_cpu, lock_levels, resolve_levels
+    from app.pipeline.texture.multiband_gpu import multiband_blend_torch
+
+    size = 96
+    rng = np.random.default_rng(7)
+    texel_index = np.arange(size * size)
+    weights = [rng.random(size * size).astype(np.float32) for _ in range(3)]
+    images = [(rng.random((size * size, 3)) * 255).astype(np.float32) for _ in range(3)]
+    gains = [np.array([1.4, 1.2], np.float32), np.ones(2, np.float32), np.array([1.1, 1.0], np.float32)]
+
+    def colors_of(v: int, seen: np.ndarray) -> np.ndarray:
+        return images[v][texel_index[seen]]
+
+    cpu, _ = _multiband_blend_cpu(texel_index, size, weights, colors_of, band_gain=gains)
+    n_levels = resolve_levels(size, None)
+    gpu, _ = multiband_blend_torch(
+        texel_index,
+        size,
+        weights,
+        colors_of,
+        lock=None,
+        lock_view=None,
+        n_levels=n_levels,
+        lock_count=lock_levels(n_levels),
+        device=CUDA,
+        band_gain=gains,
+    )
+    np.testing.assert_allclose(gpu, cpu, atol=0.02)
