@@ -17,19 +17,19 @@
 | 5 | Portföy paketi | Mac | 2–3 | README, demo videosu |
 | | **Toplam** | | **22–36** | |
 
-**3090'a geçiş 9 Aralık'ta, Faz 1 sürerken** (Eren'in kararı; plan Faz 2'nin başını öngörüyordu, §9). Faz 0, 1.2 ve 1.3 Mac'te yapıldı. Faz 1'in açık maddeleri ve ardından fazlar sırayla 3090'da yapılır.
+**3090'a geçiş 9 Aralık'ta, Faz 1 sürerken** (Eren'in kararı; plan Faz 2'nin başını öngörüyordu, §9). Faz 0, 1.2 ve 1.3 Mac'te yapıldı. Faz 1 10 Aralık'ta 3090'da kapandı (`v1.1`); fazlar sırayla 3090'da sürer.
 
 ## Durum
 
 - [x] Faz 0: Toparlama ve ölçüm altyapısı (8 Aralık, etiket `faz-0`)
-- [ ] Faz 1: Kalıcı kazançlar ve güvenlik ağı
+- [x] Faz 1: Kalıcı kazançlar ve güvenlik ağı (10 Aralık, etiket `v1.1`)
 - [ ] Faz 2: Videodan tarama ve FLAME kaydı
 - [ ] Faz 3: Fotometrik ince ayar ve ayrıntı
 - [ ] Faz 4: Uygulamaya bağlama
 - [ ] Faz 5: Portföy paketi
 
-**Son ölçüm (10 Aralık, 1.4 sonu + burun deliği açıklığı fotoğraflardan + doku GPU'da: 300 şekil bileşeni, gömme v4, göz bölgesi kaydırma, yeni ölçüm tanımı; gerçek Set B, açı başına 3 kare, burun ince ayarı kapalı, video ağırlığı 0,15; `make eval`, 3090; akış 22,4 sn):**
-- Sayılar: profil burun konturu 1,23 mm, ±90° IoU 0,917, burun genişliği 1,11 mm, kanat konumu 1,12 mm, ΔE2000 5,51 (göreli 5,37), keskinlik 0,901 (görünüm medyanı; bkz. burun deliği açıklığı), yüz noktası hatası 1,63 mm, göz açıklığı IoU 0,727 (göz ekseninde +1,89 mm), kapak açıklığı farkı 0,43 mm, burun deliği IoU 0,567 (alan oranı 1,48, merkez farkı 1,71 mm), sırt sapması 1,16 mm, 0 kusur.
+**Son ölçüm (10 Aralık, 1.4 sonu + burun deliği açıklığı fotoğraflardan + doku GPU'da + ayrıntı dengeleme: 300 şekil bileşeni, gömme v4, göz bölgesi kaydırma, yeni ölçüm tanımı; gerçek Set B, açı başına 3 kare, burun ince ayarı kapalı, video ağırlığı 0,15; `make eval`, 3090; akış ~23 sn):**
+- Sayılar: profil burun konturu 1,23 mm, ±90° IoU 0,917, burun genişliği 1,11 mm, kanat konumu 1,12 mm, ΔE2000 5,53 (göreli 5,38), keskinlik 0,954 (sol 45° 0,932, sağ 45° 0,954), yüz noktası hatası 1,63 mm, göz açıklığı IoU 0,727 (göz ekseninde +1,89 mm), kapak açıklığı farkı 0,43 mm, burun deliği IoU 0,568 (alan oranı 1,48, merkez farkı 1,71 mm), sırt sapması 1,16 mm, 0 kusur.
 - Faz 0 modeli (`ab3b186`) aynı tanımla: profil 2,99 mm, ±90° IoU 0,894, burun genişliği 2,41 mm, kanat 2,10 mm, ΔE 6,61 (göreli 8,13), keskinlik 0,826, yüz noktası 2,85 mm, göz açıklığı IoU 0,652, burun deliği IoU 0,523, sırt 1,46 mm, 24 sivri (burun 10, dudak 6, göz çevresi 4).
 - 1.4'ten önce (`37dd581`): profil 1,24 mm, IoU 0,915, burun genişliği 0,95 mm, kanat 1,25 mm, ΔE 5,52 (göreli 5,38), keskinlik 0,891, yüz noktası 1,68 mm, göz açıklığı IoU 0,726, burun deliği IoU 0,531, sırt 1,19 mm.
 - Göz bölgesi kaydırmasından önce (gömme v4, `e921fe4`): göz açıklığı IoU 0,693 (+2,47 / −0,02 mm), yüz noktası 1,96 mm, profil 1,32 mm, burun genişliği 1,77 mm, kanat 1,72 mm, sırt 1,18 mm, ΔE 5,72 (göreli 5,59), keskinlik 0,88.
@@ -340,32 +340,46 @@
   - Kafa arkası dolgusu 5,3 sn: KD ağacı aramaları. GPU'ya taşımak en yakın komşu aramasını yeniden yazmayı ister.
   - Oturtma 2,2 sn, texel kurulumu 1,8 sn, 12 görünüm ~3 sn, çok bantlı adım 1,5 sn, bölge dolgusu 0,7 sn, segmentasyon 0,8 sn.
 
-**Faz 1 çıkış kapısının durumu (10 Aralık):**
-- ✔ Set B'de renk farkı (6,61 → 5,51), keskinlik (0,826 → 0,894), profil kontur hatası (2,99 → 1,23 mm) ve simetri (sırt sapması 1,46 → 1,16 mm) Faz 0'a göre iyileşti; aynı ölçüm tanımıyla, Faz 0 modeli yeniden ölçülerek.
+**Faz 1 kapanışı (10 Aralık, `v1.1`):**
+- ✔ Set B'de renk farkı (6,61 → 5,53), keskinlik (0,826 → 0,954), profil kontur hatası (2,99 → 1,23 mm) ve simetri (sırt sapması 1,46 → 1,16 mm) Faz 0'a göre iyileşti; aynı ölçüm tanımıyla, Faz 0 modeli yeniden ölçülerek. Resmi ölçüm `docs/sonuclar/2026-12-10_faz-0-22-g1498933_eren.json`.
 - ✔ Ara hedef: profil burun konturu ≤ 3,0 mm (1,23).
-- ✖ Ara hedef: renk farkı medyanı ≤ 4 (5,51). Set B başka gün ve başka ışıkta çekildi; göreli ölçü de 5,38.
-- Bekliyor: puan kartında A2 ≥ 3 ve A5 ≥ 3 (iki kişi, biri Eren dışında). Sonra `v1.1` etiketi.
+- ✔ Ara hedef: renk farkı medyanı ≤ 5,72 (5,53). Hedef Eren'in kararıyla yeniden tanımlandı (10 Aralık, §2.2):
+  - Eski hedef ≤ 4, kopya Set B'de (Set A'nın kendisi, aynı ışık) Faz 0'ın 4,62'sinden %13 iyileşmeydi. Gerçek Set B başka gün ve başka ışıkta çekildi; aynı Faz 0 modeli orada 6,61. Aynı oran: 6,61 × 4 / 4,62 = 5,72.
+  - Kalan fark iki çekimin ışık farkı (göreli ölçü 5,38). Sayıyı Set B'ye göre zorlamak dokuyu değerlendirme ışığına uydurmak, yani ezberletmek olurdu. Dokudan ışığı ayırmak Faz 3'ün işi; son hedef (≤ 3) orada yeniden değerlendirilir.
+- Puan kartı (`docs/sonuclar/2026-12-10_faz-0-21-g9091131_eren_puan.md`): A1 3,0, A2 2,5, A3 3,0, A4 3,0, A5 2,0; toplam 9,0 → 13,5 (A3 +2,0, A4 +2,5).
+  - A2: iki puanlayıcı da dokunun sağ ve sol yanı arasında fark gördü. Ölçüyle: dokunun sol yarısında ince ayrıntı sağdakinin ~0,6'sı, çünkü `left45` fotoğrafı `right45`'ten yumuşak (0,4 mm ölçeğinde ayrıntı 0,86 / 1,26; ön fotoğraf iki yanda eşit, 0,93 / 0,91). Tonda sağ/sol farkı küçük (yanak ΔL* 1,5; ön fotoğrafın kendi farkı 4,8). Alının üstündeki koyu bölge saç çizgisi, fotoğraflarda da var. Yapılan: ayrıntı dengeleme (aşağıda). Eren yeniden baktı: "ten dokusu gayet iyileşmiş" (`docs/sonuclar/2026-12-10_faz-0-22-g1498933_eren_puan.md`); ikinci puanlayıcının yeniden puanı yazılı değil.
+  - A5: iki puanlayıcı da 2 verdi. Yapay görünen bölgeler kulak, saç hacmi, boyun ve tepe; bunlar Faz 2'nin işleri (kulak geometrisi, saç mesh'i). Eren'in kararıyla (10 Aralık) A5 ≥ 3 şartı Faz 2 kapısına taşındı; Faz 1'de A5 Faz 0'ın gerisine düşmedi (2,0).
+- Eren Faz 1'i kapattı (10 Aralık): main'e push ve `v1.1` etiketi.
+- Faz 1'de ölçüme eklenenler: açı başına 3 kare (`frames`, `frame_values`), göz açıklığı örtüşmesi (`eye_opening_iou`), göz kapağı açıklığı, burun deliği ölçüsü (`nostril_iou`), göreli renk farkı. Hepsi yalnız tanı; tanımlar `docs/sonuclar/README.md`'de.
+
+**10 Aralık: ayrıntı dengeleme (A2, `texture/detail.py`; alındı). Gözle kontrol (Eren): ten dokusu gayet iyileşmiş.**
+- **Neden:** puan kartında iki kişi de dokunun sağ ve sol yanı arasında fark gördü. Fark tonda değil netlikte: dokunun sol yarısında ince ayrıntı sağdakinin ~0,6'sı, çünkü `left45` fotoğrafı `right45`'ten yumuşak çekilmiş. İyi çekim her zaman yakalanamaz (Eren); yöntem sıradan bir çekimde de çalışmalı.
+- **Ölçü (UV uzayında, Set A):** ön fotoğrafla yüzeyi benzer açıdan gördükleri texel'lerde (baskınlık öncesi ağırlıklar > 0,2 ve oranları 0,7–1,43; ön kilit, kapsama ve UV ada kenarı dışında) parlaklığın Laplacian bant enerjisi karşılaştırıldı. Aynı ten aynı açıdan görüldüğü için fark netlik farkı. Ön = 1:
+
+  | Seviye | 0 (~0,1 mm) | 1 (~0,2 mm) | 2 | 3 | 4 (~1,5 mm) |
+  |---|---|---|---|---|---|
+  | `left45` | 0,83 | 0,86 | 0,89 | 0,90 | 0,94 |
+  | `right45` | 1,17 | 1,06 | 0,91 | 0,85 | 0,77 |
+
+  İnce iki bantta fark netlik: `right45` en net, `left45` en yumuşak. Kaba bantlarda oranlar iki yanda da aynı yönde; oradaki fark ışık ve gölge.
+- **Yöntem:** çok bantlı harmanlamada her fotoğrafın en ince iki bandı, en net fotoğrafın düzeyine çekilir: en çok 1,5 kat, hiçbir fotoğraf zayıflatılmaz, %5'ten küçük fark gürültü sayılır. Video kareleri ve ön fotoğrafla eşleşik texel'i yetmeyen görünümler (90° profiller) dengelenmez. Set B bu adıma girmez. Kapatmak için `BURUN_TEXTURE_DETAIL_EQUALIZE=false`.
+- Set A'da kazanç: ön 1,18 / 1,06, `left45` 1,43 / 1,25, `right45` 1.
+- **Sonuç:** dokunun sol/sağ ince ayrıntı oranı yanakta 0,61 → 0,75, burunda 0,79 → 0,86. Set B'de keskinlik sol 45° 0,832 → 0,932, sağ 45° 0,933 → 0,954 (sol–sağ açığı −0,10 → −0,02); önden 0,947 → 1,008; medyan 0,901 → 0,954. ΔE 5,51 → 5,53 (göreli 5,37 → 5,38). Öteki ölçüler aynı; süre +0,5 sn.
 
 **Sırada:**
-- 9 Aralık'tan itibaren 3090'da (§9): önce Faz 1'in açık maddeleri, sonra fazlar sırayla.
-- Faz 1: 1.4 ve 1.6 yapıldı; doku GPU'da (akış ~22 sn). Çıkış kapısı için puan kartı ve renk hedefi kararı bekliyor (yukarıda). Açıklar: 1.8 (göz) ve burun deliklerinin boyutu (geometri, Faz 3).
-- Burun delikleri (1.6'dan): cep rengi ve delik açıklığı fotoğraflardan (Durum, 10 Aralık); IoU 0,53 → 0,57, alttan 0,45 → 0,52. Eren: baya düzelmiş, delikler biraz büyük. Kalan: delik önden ve alttan büyük (alan oranı 1,60 / 1,35) ve fotoğraftan ~1,7 mm kayık. Sebep FLAME çukurunun şekli; tek eşik bütün açıları dengeliyor. Kalıcı çözüm deliğin şeklini ve yerini geometride fotoğrafa oturtmak (Faz 3).
-- 1.8'in açıkları (göz):
-  - 10 Aralık, 1.4 sonrası: görünen kürenin ince ayrıntısının %73–75'i ön fotoğraftan, %11–18'i videodan (gömme v4'ten önce %33). Ön fotoğrafın örnekleyemediği bant kürenin ~%25'i (önce %37–50). Video karelerine göz açıklığı maskesi vermek (küredeki video payı sağda %18 → %7) ya da videoyu küreden tümden çıkarmak Set B'de nötr (göreli ΔE 5,38, keskinlik 0,89–0,90, göz çevresi 5,64–5,68); alınmadı, gözle bakılırsa yeniden değerlendirilir.
-  - ✔ 9 Aralık: göz bölgesi kaydırma (Durum). Kalan dış kayma ~1,9 mm; bir kısmı görünüm başına kaymalarda kalıyor. Kusur zarfı genişletilmeden daha çok geometriye aktarılamaz.
-  - 45°'den bakış yönü (Eren). İris ön fotoğraftan geliyor; kaydırmadan sonra yeniden gözle bakılacak.
-  - Video karelerinin göz açıklığı maskesi yok. Oturtmadaki MediaPipe gözlemleri dokuya taşınabilir.
-- 1.4 ön denemesi (9 Aralık, gömme v4 üstünde; kod alınmadı): 300 şekil bileşeni, bileşen başına aynı öncülle. Profil 1,32 → 1,23 mm, kanat 1,72 → 1,59 mm, sırt 1,18 → 1,13 mm, yüz noktası 1,96 → 1,91 mm; ama burun genişliği 1,77 → 1,97 mm. Göz kayması değişmedi.
-- Ölçüm: Set B kamerası gömmeye bağlı (1.8). Burun genişliği kamera ölçeğine çok duyarlı; aynı model iki tanımda 0,70 ve 2,16 mm ölçüldü. PnP'yi sağlam (Huber) kurmak ya da ölçeği göz dışı noktalarla sabitlemek denenebilir.
-- 1.7'nin açıkları: kulak dokusu (geometri) ve tepe (gözle kontrol); Durum'da.
-- Ölçüm: profil kontur hizası göz bölgesine duyarlı (1.1'de `right90` 1. kare). Hizadan göz bölgesi çıkarılabilir.
-- ✔ 9 Aralık: Set B ölçümü açı başına 3 kare. `make eval` bir açının `<açı>_2`, `<açı>_3` karelerini de ölçüp ortalar; JSON'da `frames` ve kare kare `frame_values` durur. Aynı anda başlayan ölçümler artık ayrı klasöre yazılır (`-2` eki).
-- ✔ 9 Aralık: `make eval` göz açıklığı örtüşmesini de ölçer (`eye_opening_iou`, 1.8): görünen küre ile fotoğraftaki göz konturu. Gömme noktalarını kullanmaz. Şimdilik yalnız tanı, hedefi yok.
-- ✔ 9 Aralık: `make eval` göz kapağı açıklığını da ölçer (1.1). Ölçü: kapak orta noktaları arası, fotoğraftaki alt → üst kapak yönünde. Model − foto, + = model daha açık; üst kapağın yeri ayrıca. Şimdilik yalnız tanı, hedefi yok.
+- Faz 1 kapandı (10 Aralık, `v1.1`). Sıradaki Faz 2: videodan tarama ve FLAME kaydı (§5).
+  - 2.1 kurulum: CUDA'lı COLMAP, gsplat ve ffmpeg. Yeni bağımlılıklar Eren'in onayıyla eklenir; lisanslar `THIRD_PARTY_LICENSES.md`'ye girer.
+- Faz 2'ye taşınanlar (A5 ≥ 3 artık Faz 2 kapısında):
+  - Kulak: FLAME kulağı gerçek kulağa oturmuyor; iki açı kulağı farklı yere yapıştırıyor (1.7). Kalıcı çözüm taramadan geometri (2.7).
+  - Saç hacmi (2.8, saç mesh'i), boyun ve tepedeki çizgi. Kafa arkası, ense ve boyun gözle kontrol edilecek.
+- Faz 3'e taşınanlar:
+  - Burun deliği (1.6): delik önden ve alttan büyük (alan oranı 1,60 / 1,35) ve fotoğraftan ~1,7 mm kayık. Sebep FLAME çukurunun şekli; tek eşik bütün açıları dengeliyor. Kalıcı çözüm deliğin şeklini ve yerini geometride fotoğrafa oturtmak.
+  - Göz (1.8): kalan ~1,9 mm dış kayma (bir kısmı görünüm başına kaymalarda) ve 45°'den bakış yönü (iris ön fotoğraftan). Video karelerine göz açıklığı maskesi Set B'de nötrdü (göreli ΔE 5,38, keskinlik 0,89–0,90); gözle bakılırsa yeniden değerlendirilir.
+  - Renk: son hedef ≤ 3. Kalan fark iki çekimin ışık farkı ve bölgesel (ışığın yönü); dokudan ışığı ayırmak gerekir.
+- Ölçüm notları:
+  - Set B kamerası gömmeye bağlı (1.8). Burun genişliği kamera ölçeğine çok duyarlı; aynı model iki tanımda 0,70 ve 2,16 mm ölçüldü. PnP'yi sağlam (Huber) kurmak ya da ölçeği göz dışı noktalarla sabitlemek denenebilir.
+  - Profil kontur hizası göz bölgesine duyarlı (1.1'de `right90` 1. kare). Hizadan göz bölgesi çıkarılabilir.
 - Set A'nın iki profili koyu arka planla yeniden çekilirse silüetli burun ince ayarı yeniden denenir (Durum, 9 Aralık).
-- Renk kapısı tutmuyor (gerçek Set B'de 5,72, göreli 5,59, yeni tanımla; hedef ≤ 4). Set B başka gün ve başka ışıkta çekildi. Göreli ölçü genel pozlamayı ayırınca fark yalnız 0,24 düşüyor: kalan fark bölgesel (ışığın yönü ve dokunun bölgeler arası tutarlılığı).
-- Kafa arkası, ense ve boyun gözle kontrol edilecek (A2).
-- Açık: burun genişliği (yeni tanımla 1,77 mm) ve alttan burun delikleri (Eren, 9 Aralık); 1.6 ile.
 
 **Başlangıçtaki repo durumu (8 Aralık):**
 - `main` = `4f09ab6`, hackathonun dondurma durumu.
@@ -421,7 +435,7 @@ Bu ölçüler yalnız Set B'de alınır. Set B hiçbir zaman oturtmaya ya da dok
 | Önden ve alttan burun genişliği hatası (mm) | A4 | 0,28 | ≤ 0,5 |
 | Önden ve alttan kanat konumu hatası (mm) | A4 | 0,67 | ≤ 0,5 |
 | Alttan burun deliği şekli ve rengi | A4 | ölçülmüyor | Faz 1'de tanımlanır (1.3) |
-| Bölge bölge renk farkı ΔE2000 (alın, yanak, burun, dudak, göz çevresi, kulak, boyun) | A2 | medyan 4,62 (alın 2,3 … kulak 6,2) | medyan ≤ 3; Faz 1 çıkışı ≤ 4 |
+| Bölge bölge renk farkı ΔE2000 (alın, yanak, burun, dudak, göz çevresi, kulak, boyun) | A2 | medyan 4,62 (alın 2,3 … kulak 6,2) | medyan ≤ 3; Faz 1 çıkışı ≤ 5,72 (gerçek Set B'ye göre, 10 Aralık) |
 | Keskinlik oranı (model / fotoğraf) | A2 | 0,80 | ≥ 0,9 |
 | Yüz noktası hatası, Set B'nin MediaPipe görünümleri (mm) | A1 | 1,81 | ≤ 1,5 |
 | Burun sırtının yanal sapması, gerçek burna göre (mm) | A4, A5 | 0,23 | ≤ 0,5 |
@@ -572,7 +586,7 @@ Amaç: hackathondan kalanları toparlamak, her değişikliği ölçebilen altyap
 
 Amaç: Yol 2'ye de taşınacak iyileştirmeleri yapmak ve Yol 2 başarısız olursa gösterilebilecek bir `v1.1` çıkarmak.
 
-- [x] 1.1 Gözler (9 Aralık; kapak açıklığı farkı 2,97 → 0,57 mm, yüz noktası 1,82 → 1,63 mm; gözle kontrol bekliyor):
+- [x] 1.1 Gözler (9 Aralık; kapak açıklığı farkı 2,97 → 0,57 mm, yüz noktası 1,82 → 1,63 mm; gözle kontrol: Eren, 9 Aralık, gözler düzelmiş):
   - Not (1.8): bu sayılar yanlış göz gömmesiyle ölçüldü. Kapak inişinin çoğu gömme hatasındandı; gömme v4 ile iniş 0,1–0,7 mm.
   - Göz küresinin yönü MediaPipe iris noktalarından gelsin. Bırakıldı: FLAME göz küresi tam küre (0,26 mm içinde); döndürmek yüzeyi değiştirmez.
   - ✔ Göz kapağı açıklığı ifade bileşenleriyle fotoğrafa uyduruluyor (`fitting/eyelids.py`; yöntem ve sayılar Durum'da).
@@ -635,24 +649,24 @@ Amaç: Yol 2'ye de taşınacak iyileştirmeleri yapmak ve Yol 2 başarısız olu
 - [x] 1.4 Yol 1'de şekil (10 Aralık; yöntem ve sayılar Durum'da):
   - ✔ FLAME'in ilk 100 şekil bileşeni yerine hepsi (300), bileşen başına aynı öncülle (`multiview_fit.FIT_SHAPE_COMPONENTS`).
   - Çıktı nötr ifadede kalsın, ama kameralar nötr mesh'e göre yeniden çözülsün; bu, doku kaymasını önler. Denendi, alınmadı: Set A'da ifade yok denecek kadar az (|ψ| ≤ 0,006, çene ≤ 0,016 rad) ve yeniden çözmek doku keskinliğini 0,89 → 0,82 düşürdü.
-- [ ] 1.5 Her maddeyi ölç; Set B'de kötüleştireni geri al.
+- [x] 1.5 Her maddeyi ölç; Set B'de kötüleştireni geri al. (10 Aralık: her madde Set B'de ölçüldü; kötüleştiren denemeler alınmadı ya da geri alındı, "denenip alınmayanlar" Durum'da.)
 - [x] 1.6 A4 için ölçü: alttan görünüme burun deliği şekli ve rengi ölçüsü (ör. FLAME burun deliği bölgesinde şekil örtüşmesi ve ΔE). Faz 0 puan kartında A4 0,5'ti; not "burun delikleri yanlış, yanlış çizilmiş", oysa genişlik ve kanat ölçüleri hedefin içindeydi.
   - ✔ 10 Aralık: `nostril_iou` ve ek alanları (`make eval`; tanım `docs/sonuclar/README.md`). Önden ve alttan, modelin burun deliği cebinin 3 mm çevresinde fotoğraf ve model çizimi kendi Otsu eşiğiyle delik ve deri diye ayrılır. Sonuçlar Durum'da; şimdilik yalnız tanı, hedefi yok.
 - [x] 1.7 Doku kusurları (9 Aralık; 1.1'in gözle kontrolünden; keskinlik 0,82 → 0,89; yöntem ve sayılar Durum'da):
   - ✔ Boyun tabanı: görülmeyen boyun kafa arkası dolgusunun alanından doluyor; düz renk ve 10 L* dikiş kalktı.
   - ✔ Alın ve şakak lekesi: video ağırlığı 0,3 → 0,15; fotoğraflar baskın.
   - ✔ Ölçüm: göreli renk farkı (görünüm pozlaması ayrık).
-  - Açık: kulak dokusu (geometri, Faz 2), tepedeki çizgi (gözle kontrol).
+  - Faz 2'ye taşındı: kulak dokusu (geometri), tepedeki çizgi (saç ve kafa tepesi).
 - [x] 1.8 Göz açıklığı ve gömme (9 Aralık; Eren'in gözle kontrolünden; yeni tanımla göz açıklığı IoU 0,45 → 0,69, kapak açıklığı farkı 2,95 → 0,44 mm; yöntem ve sayılar Durum'da):
   - ✔ Gömme v4: 16 göz noktası FLAME'in gerçek göz açıklığında (`embedding.flame_eye_contour_targets`).
   - ✔ Ölçüm: göz açıklığı örtüşmesi (`eye_opening_iou`).
   - ✔ Göz bölgesi kaydırma (kapak oturtmasında; yeni tanımla IoU 0,693 → 0,726, yüz noktası 1,96 → 1,68 mm, burun genişliği 1,77 → 0,95 mm).
-  - Açık: kalan ~1,9 mm dış kayma, 45°'de bakış yönü; Sırada.
+  - Faz 3'e taşındı: kalan ~1,9 mm dış kayma, 45°'de bakış yönü.
 
 **Çıkış kapısı:**
 - Set B'de renk farkı, keskinlik, profil kontur hatası ve simetri Faz 0'a göre iyileşmiş.
-- Puan kartında A2 ≥ 3 ve A5 ≥ 3.
-- Ara hedefler (§2.2): profil burun konturu ≤ 3,0 mm, renk farkı medyanı ≤ 4.
+- Puan kartında A2 ≥ 3. A5 ≥ 3 şartı 10 Aralık'ta Faz 2 kapısına taşındı (Eren); Faz 1'de A5 Faz 0'ın gerisine düşmez.
+- Ara hedefler (§2.2): profil burun konturu ≤ 3,0 mm, renk farkı medyanı ≤ 5,72 (10 Aralık'ta gerçek Set B'ye göre yeniden tanımlandı; eskisi kopya Set B'de ≤ 4).
 - main'e push ve `v1.1` etiketi.
 
 ### Faz 2: Videodan tarama ve FLAME kaydı [3090, 7–12 gün]
@@ -696,7 +710,7 @@ Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
 **Çıkış kapısı:**
 - Set B'de burun profil kontur hatası ≤ 1 mm ya da Faz 1'dekinin yarısı.
 - Yüz noktası hatası ve renk farkı Faz 1'den iyi.
-- Puan kartında A3 ≥ 3 ve A4 ≥ 3.
+- Puan kartında A3 ≥ 3, A4 ≥ 3 ve A5 ≥ 3 (A5 Faz 1'den taşındı, 10 Aralık).
 - main'e push ve `v1.2` etiketi. Kapı geçilemezse §6'daki B planı uygulanır.
 
 ### Faz 3: Fotometrik ince ayar ve ayrıntı [3090, 4–7 gün]
