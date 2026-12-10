@@ -679,3 +679,45 @@ def test_eye_opening_errors_overlap_and_offset() -> None:
     assert out["eye_opening_iou"] < 0.95 and out["eye_opening_spill"] > 0.05
     # küresi çizimde görünmeyen göz sayılmaz
     assert likeness.eye_opening_errors(*_eye_opening_scene(drop_left=True))["eye_opening_eyes"] == 1
+
+
+def _nostril_scene(model_dx: float = 0.0, model_scale: float = 1.0) -> tuple:
+    """Alttan çizim: iki burun deliği cebi (görünen yüz 1), çevresi burun tabanı (yüz 0); 1 px = 0,3 mm.
+    Fotoğrafta delikler koyu elips; modelin çiziminde aynı yerde (ya da kaymış, ölçekli)."""
+    import cv2
+
+    from app.eval.render import Render
+
+    h, w = 120, 200
+    face = np.zeros((h, w), np.int64)
+    photo = np.full((h, w, 3), 200, np.uint8)
+    model = np.full((h, w, 3), 200 / 255.0, np.float32)
+    pocket = np.zeros((h, w), np.uint8)
+    for cx in (70, 130):  # sağ ve sol delik
+        cv2.ellipse(pocket, (cx, 60), (14, 9), 0, 0, 360, 1, -1)
+        cv2.ellipse(photo, (cx, 60), (10, 6), 0, 0, 360, (20, 15, 15), -1)
+        size = (round(10 * model_scale), round(6 * model_scale))
+        cv2.ellipse(model, (cx + round(model_dx), 60), size, 0, 0, 360, (0.08, 0.06, 0.06), -1)
+    face[pocket.astype(bool)] = 1
+    faces = np.array([[0, 1, 2], [10, 11, 12]])  # yüz 0 burun tabanı, yüz 1 cep
+    render = Render(
+        hit=np.ones((h, w), bool),
+        face=face,
+        bary=np.zeros((h, w, 3), np.float32),
+        depth=np.full((h, w), 0.15),  # odak 500 → 1 px = 0,3 mm
+        rgb=model,
+    )
+    return render, photo, faces, np.array([10, 11, 12]), np.array([0, 1, 2]), 500.0
+
+
+def test_nostril_errors_overlap_area_and_offset() -> None:
+    """Burun delikleri (1.6): aynı yerde IoU ~1; büyük model delikleri alan oranında, kayık olanlar merkez farkında."""
+    out = likeness.nostril_errors(*_nostril_scene())
+    assert out["nostrils_measured"] == 2
+    assert out["nostril_iou"] > 0.9 and out["nostril_area_ratio"] == pytest.approx(1.0, abs=0.1)
+    assert out["nostril_offset_mm"] < 0.15
+    big = likeness.nostril_errors(*_nostril_scene(model_scale=1.3))
+    assert big["nostril_area_ratio"] == pytest.approx(1.69, abs=0.2)  # 1,3² alan
+    moved = likeness.nostril_errors(*_nostril_scene(model_dx=5.0))
+    assert moved["nostril_offset_mm"] == pytest.approx(1.5, abs=0.15)  # 5 px = 1,5 mm
+    assert moved["nostril_iou"] < out["nostril_iou"]

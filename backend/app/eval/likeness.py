@@ -60,6 +60,11 @@ EYE_OPENING = ((MP_EYE_CONTOURS[0], (4477, 5023), -1.0), (MP_EYE_CONTOURS[1], (3
 EYE_OUTWARD_DEG = 15.0  # gözün baktığı yön kanonik +Z'den bu kadar dışa (fitting/eyelids.py ile aynı)
 EYE_OPENING_MIN_FACING = 0.6  # bu yönle kameraya yön arasındaki cos; altında göz sayılmaz (çaprazda uzak göz)
 EYE_OPENING_MIN_PX = 50
+# Burun delikleri (1.6, A4): önden ve alttan, modelin geometrik burun deliği cebinin çevresinde koyu delik maskesi.
+NOSTRIL_VIEWS = ("front", "below")
+NOSTRIL_MARGIN_MM = 3.0  # arama bölgesi: çizimde görünen cep + bu kadar
+NOSTRIL_MIN_BLOB_MM2 = 3.0  # bundan küçük koyu leke delik sayılmaz
+NOSE_BASE_PARTS = ("tip_lobule", "columella", "alar_left", "alar_right", "alar_base_left", "alar_base_right")
 
 MIN_PNP_POINTS = 6
 # YOLO-pose'un (profil) 18 noktasının çoğu burunda. PnP yalnız burun dışı yakın taraf noktalarını kullanır: burun
@@ -129,6 +134,7 @@ FRAME_SPREAD_KEYS = (
     "landmark_mm",
     "eye_aperture_signed_mm",
     "eye_opening_iou",
+    "nostril_iou",
     "nose_width_mm",
     "alar_position_mm",
     "sharpness_ratio",
@@ -198,6 +204,23 @@ def flame_region_labels() -> np.ndarray:
     labels[FLAME_HEAD_VERTEX_COUNT:] = -1  # göz küreleri
     labels.setflags(write=False)
     return labels
+
+
+@lru_cache(maxsize=1)
+def nose_base_vertices() -> np.ndarray:
+    """Burun tabanı vertex'leri (shared/flame_regions.json): uç, kolumella, kanatlar ve kanat tabanları."""
+    from app.config import REPO_ROOT
+
+    regions = json.loads((REPO_ROOT / "shared" / "flame_regions.json").read_text(encoding="utf-8"))["regions"]
+    return np.asarray(sorted(set().union(*[regions[k] for k in NOSE_BASE_PARTS])), np.int64)
+
+
+def nostril_cavity_vertices(vertices: np.ndarray, faces: np.ndarray, normals: np.ndarray) -> np.ndarray:
+    """Modelin burun deliği cebi vertex'leri: dokunun kullandığı ortam örtmesi ölçütüyle (ağırlık > 0,5)."""
+    from app.pipeline.texture.projection import Visibility, flame_nostril_cavity
+
+    weight, _ = flame_nostril_cavity(vertices, normals, Visibility(vertices, faces))
+    return np.flatnonzero(weight > 0.5)
 
 
 def region_map(render: Render, flame_faces: np.ndarray, labels: np.ndarray) -> np.ndarray:
@@ -469,6 +492,80 @@ def eye_opening_errors(
     }
 
 
+def _otsu(values: np.ndarray) -> float:
+    hist, edges = np.histogram(values, bins=128)
+    p = hist.astype(np.float64) / max(int(hist.sum()), 1)
+    centers = 0.5 * (edges[:-1] + edges[1:])
+    w0, m0 = np.cumsum(p), np.cumsum(p * centers)
+    between = (m0[-1] * w0 - m0) ** 2 / np.maximum(w0 * (1.0 - w0), 1e-12)
+    return float(centers[int(np.argmax(between))])
+
+
+def nostril_errors(
+    render: Render,
+    photo_rgb: np.ndarray,
+    flame_faces: np.ndarray,
+    cavity_vertices: np.ndarray,
+    base_vertices: np.ndarray,
+    focal: float,
+) -> dict[str, float]:
+    """Burun deliği şekli ve rengi (1.6, A4). Arama bölgesi, çizimde görünen burun deliği cebinin NOSTRIL_MARGIN_MM
+    çevresidir. Fotoğraf ve model çizimi kendi Otsu eşiğiyle delik (koyu) ve deri diye ayrılır: alttan bakışta
+    fotoğrafın burun tabanı gölgede, modelinki aydınlık olabildiği için ortak eşik kullanılmaz.
+
+    `nostril_iou` iki delik maskesinin örtüşmesi; `nostril_area_ratio` model / foto delik alanı; `nostril_offset_mm`
+    sağ ve sol deliğin merkez farkının ortalaması (mm); `nostril_contrast_diff` (deri − delik) L* farkı, model −
+    foto (− = modelde delik deriden daha az ayrışıyor). Kolumellanın iki yanına düşen lekeler o yanın deliğidir."""
+    import cv2
+
+    hit = render.hit
+    if render.rgb is None or not hit.any():
+        return {}
+    corners = flame_faces[np.where(hit, render.face, 0)]
+    cavity = hit & (np.isin(corners, cavity_vertices).sum(axis=-1) >= 2)
+    base = hit & (np.isin(corners, base_vertices).sum(axis=-1) >= 2)
+    if int(cavity.sum()) < 30 or not base.any():
+        return {}
+    mm_px = float(np.median(render.depth[base])) / focal * 1000.0
+    r = max(1, round(NOSTRIL_MARGIN_MM / mm_px))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
+    region = (cv2.dilate(cavity.astype(np.uint8), kernel) > 0) & hit
+    lp = metrics.srgb_to_lab(cv2.GaussianBlur(photo_rgb.astype(np.float32) / 255.0, (0, 0), 1.0))[..., 0]
+    lm = metrics.srgb_to_lab(cv2.GaussianBlur(render.rgb.astype(np.float32), (0, 0), 1.0))[..., 0]
+    photo_hole = region & (lp < _otsu(lp[region]))
+    model_hole = region & (lm < _otsu(lm[region]))
+    mid_x = float(np.median(np.nonzero(cavity)[1]))
+
+    def sides(mask: np.ndarray) -> dict[str, tuple[float, np.ndarray]]:
+        n, _lab, st, cen = cv2.connectedComponentsWithStats(mask.astype(np.uint8), 8)
+        out: dict[str, tuple[float, np.ndarray]] = {}
+        big = [i for i in range(1, n) if st[i, cv2.CC_STAT_AREA] * mm_px**2 >= NOSTRIL_MIN_BLOB_MM2]
+        for side in ("right", "left"):  # kolumellanın görüntüde solu / sağı
+            idx = [i for i in big if (cen[i][0] < mid_x) == (side == "right")]
+            if idx:
+                area = np.array([float(st[i, cv2.CC_STAT_AREA]) for i in idx])
+                out[side] = (float(area.sum()), (area[:, None] * cen[idx]).sum(axis=0) / area.sum())
+        return out
+
+    ps, ms = sides(photo_hole), sides(model_hole)
+    common = [s for s in ("right", "left") if s in ps and s in ms]
+    if not common:
+        return {}
+    photo_area = sum(ps[s][0] for s in common)
+    model_area = sum(ms[s][0] for s in common)
+    offset = float(np.mean([np.linalg.norm(ms[s][1] - ps[s][1]) for s in common])) * mm_px
+    union = float((photo_hole | model_hole).sum())
+    contrast_photo = float(lp[region & ~photo_hole].mean() - lp[photo_hole].mean())
+    contrast_model = float(lm[region & ~model_hole].mean() - lm[model_hole].mean())
+    return {
+        "nostril_iou": float((photo_hole & model_hole).sum()) / max(union, 1.0),
+        "nostril_area_ratio": model_area / max(photo_area, 1.0),
+        "nostril_offset_mm": offset,
+        "nostril_contrast_diff": contrast_model - contrast_photo,
+        "nostrils_measured": len(common),
+    }
+
+
 def _mp_points(
     obs: Any, cam: Camera, points: np.ndarray, mp_indices: np.ndarray, wanted: tuple[int, ...]
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
@@ -648,6 +745,9 @@ def evaluate(
         "labels": flame_region_labels(),
         "flame_faces": flame_faces,
     }
+    context["nostril_cavity"] = nostril_cavity_vertices(
+        model.flame_vertices.astype(np.float64), flame_faces, context["normals"]
+    )
     views: dict[str, dict[str, Any]] = {}
     for slot in SETB_VIEWS:
         if slot not in photos:
@@ -723,6 +823,10 @@ def evaluate_view(slot: str, path: Path, model: EvalModel, context: dict[str, An
     if slot in PROFILE_VIEWS:
         out.update(profile_errors(model, flame_faces, cam, render, masks.person, masks.hair))
     out.update(color_errors(render, rgb, masks, region_map(render, flame_faces, context["labels"])))
+    if slot in NOSTRIL_VIEWS:
+        out.update(
+            nostril_errors(render, rgb, flame_faces, context["nostril_cavity"], nose_base_vertices(), cam.K[0, 0])
+        )
     return out
 
 
@@ -791,6 +895,10 @@ def summarize(views: dict[str, dict[str, Any]], defects: dict[str, Any]) -> dict
         "eye_opening_spill": mean(_values(views, "eye_opening_spill")),
         "eye_opening_axis_mm": mean(_values(views, "eye_opening_axis_mm")),
         "eye_opening_perp_mm": mean(_values(views, "eye_opening_perp_mm")),
+        "nostril_iou": mean(_values(views, "nostril_iou", NOSTRIL_VIEWS)),
+        "nostril_area_ratio": mean(_values(views, "nostril_area_ratio", NOSTRIL_VIEWS)),
+        "nostril_offset_mm": mean(_values(views, "nostril_offset_mm", NOSTRIL_VIEWS)),
+        "nostril_contrast_diff": mean(_values(views, "nostril_contrast_diff", NOSTRIL_VIEWS)),
         "ridge_lateral_mm": max(ridge) if ridge else None,
         "defects_total": int(defects["flipped_faces"] + defects["holes"] + defects["spikes"]),
     }

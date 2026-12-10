@@ -51,6 +51,7 @@ LABELS: dict[str, tuple[str, str]] = {  # anahtar → (Türkçe ad, birim)
     "sharpness_ratio": ("Keskinlik oranı (model/foto)", ""),
     "landmark_mm": ("Yüz noktası hatası", "mm"),
     "eye_opening_iou": ("Göz açıklığı örtüşmesi (IoU)", ""),
+    "nostril_iou": ("Burun deliği örtüşmesi (IoU)", ""),
     "ridge_lateral_mm": ("Burun sırtı yanal sapma", "mm"),
     "defects_total": ("Kusur (ters üçgen+delik+sivri)", ""),
 }
@@ -185,6 +186,12 @@ def render_report(doc: dict[str, Any], json_path: Path, timings: dict[str, float
             lines.append(
                 f"  {'  kontur eksik / küre taşan':40} "
                 f"{_fmt(s['eye_opening_missing']):>10} {_fmt(s['eye_opening_spill']):>8}"
+            )
+        if key == "nostril_iou" and s.get("nostril_area_ratio") is not None:
+            lines.append(f"  {'  alan oranı (model / foto)':40} {_fmt(s['nostril_area_ratio']):>10}")
+            lines.append(f"  {'  merkez farkı':40} {_fmt(s['nostril_offset_mm'], 'mm'):>10}")
+            lines.append(
+                f"  {'  karşıtlık farkı (deri − delik, L*)':40} {_fmt(s['nostril_contrast_diff']):>10}"
             )
         if key == "landmark_mm" and s.get("eye_aperture_mm") is not None:
             lines.append(f"  {'  (göz kapağı açıklığı farkı)':40} {_fmt(s['eye_aperture_mm'], 'mm'):>10}")
