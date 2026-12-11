@@ -1,0 +1,95 @@
+"""Tarama karesi seçimi ve maskeleri (pipeline/scan/frames.py, masks.py). Sentetik video ve sayılar; yüz verisi yok."""
+
+import json
+
+import numpy as np
+import pytest
+
+cv2 = pytest.importorskip("cv2")
+
+from app.pipeline.scan import frames, masks
+from app.pipeline.scan.frames import Candidate, select_frames
+
+
+def _sweep(n: int = 300, blur_at: int | None = None) -> list[Candidate]:
+    """Baş −80° → +80° döner; ortada hızlı, uçlarda yavaş (açı = 80·sin(...))."""
+    t = np.linspace(0.0, 10.0, n)
+    yaw = 80.0 * np.sin(np.pi * (t / 10.0 - 0.5))
+    sharp = np.full(n, 100.0)
+    if blur_at is not None:
+        sharp[blur_at] = 1.0
+    return [Candidate(i, float(t[i]), float(yaw[i]), 0.0, float(sharp[i])) for i in range(n)]
+
+
+def test_aci_boyunca_esit_dagilir_ve_sira_korunur() -> None:
+    cands = _sweep()
+    picked = select_frames(cands, target=20)
+    assert picked == sorted(picked) and 18 <= len(picked) <= 20
+    yaw = np.array([cands[i].yaw for i in picked])
+    step = np.diff(yaw)
+    assert (step > 0).all()
+    assert step.max() < 2.0 * np.median(step)  # açı adımları eşit (zamana göre seçimde ortada ~3 kat seyrek)
+    t = np.array([cands[i].t for i in picked])
+    assert np.diff(t).max() > 2.5 * np.diff(t).min()  # zaman adımları değil
+
+
+def test_bulanik_kare_secilmez() -> None:
+    plain = select_frames(_sweep(), target=20)
+    blur = plain[len(plain) // 2]
+    again = select_frames(_sweep(blur_at=blur), target=20)
+    assert blur not in again and len(again) == len(plain)
+
+
+def test_yuz_yoksa_zamana_gore() -> None:
+    cands = [Candidate(i, i * 0.1, None, None, 50.0 + (i % 3)) for i in range(90)]
+    picked = select_frames(cands, target=10)
+    assert len(picked) == 10
+    gaps = np.diff([cands[i].t for i in picked])
+    assert gaps.max() - gaps.min() <= 0.31
+
+
+def test_sentetik_videodan_tam_cozunurlukte_kare(tmp_path) -> None:
+    video = tmp_path / "v.mp4"
+    writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"mp4v"), 30.0, (320, 240))
+    if not writer.isOpened():
+        pytest.skip("mp4v yazıcısı yok")
+    rng = np.random.default_rng(0)
+    for i in range(90):
+        frame = rng.integers(0, 255, (240, 320, 3), dtype=np.uint8)
+        cv2.putText(frame, str(i), (100, 130), cv2.FONT_HERSHEY_SIMPLEX, 2, (255, 255, 255), 3)
+        writer.write(frame)
+    writer.release()
+    out = tmp_path / "tarama"
+    got = frames.extract_scan_frames(video, out, target=12)
+    assert 8 <= len(got) <= 12
+    assert [f.index for f in got] == sorted(f.index for f in got)
+    img = cv2.imread(str(out / "images" / got[0].file))
+    assert img.shape == (240, 320, 3)  # küçültülmeden
+    summary = json.loads((out / "frames.json").read_text(encoding="utf-8"))
+    assert summary["selected"] == len(got) and summary["video_frames"] == 90
+
+
+def test_maskeler_colmap_adiyla_kafa_yoksa_yazilmaz(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+    images = tmp_path / "images"
+    images.mkdir()
+    for name in ("frame_00001.jpg", "frame_00002.jpg"):
+        cv2.imwrite(str(images / name), np.full((40, 30, 3), 128, np.uint8))
+
+    def fake_head(rgb: np.ndarray) -> np.ndarray | None:
+        if rgb.shape != (40, 30, 3):
+            return None
+        fake_head.calls += 1
+        if fake_head.calls == 2:
+            return None  # ikinci karede kafa yok
+        m = np.zeros(rgb.shape[:2], bool)
+        m[10:30, 5:25] = True
+        return m
+
+    fake_head.calls = 0
+    monkeypatch.setattr(masks, "head_mask", fake_head)
+    summary = masks.write_scan_masks(tmp_path)
+    assert summary["masked"] == 1 and summary["missing"] == 1
+    written = sorted(p.name for p in (tmp_path / "masks").iterdir())
+    assert written == ["frame_00001.jpg.png"]
+    m = cv2.imread(str(tmp_path / "masks" / written[0]), cv2.IMREAD_GRAYSCALE)
+    assert m.shape == (40, 30) and set(np.unique(m)) == {0, 255}
