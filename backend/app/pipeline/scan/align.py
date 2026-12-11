@@ -143,14 +143,43 @@ def umeyama(src: np.ndarray, dst: np.ndarray) -> tuple[float, np.ndarray, np.nda
     return s, R, mu_d - s * (R @ mu_s)
 
 
+@dataclass
+class ScanLandmarks:
+    """Tarama karelerinde üçgenlenmiş MediaPipe noktaları (COLMAP çerçevesi). Ağır kısım (MediaPipe her karede);
+    oturtmadan bağımsız olduğu için önbelleğe alınabilir (save / load)."""
+
+    points: np.ndarray  # (478, 3), bulunamayan NaN
+    reproj_px: np.ndarray  # (478,) yeniden izdüşüm medyanı
+    views: np.ndarray  # (478,) kullanılan görüş
+    frames: int  # yüz bulunan kare
+
+    def save(self, path: Path) -> None:
+        np.savez(path, points=self.points, reproj_px=self.reproj_px, views=self.views, frames=self.frames)
+
+    @classmethod
+    def load(cls, path: Path) -> ScanLandmarks:
+        with np.load(path) as z:
+            return cls(z["points"], z["reproj_px"], z["views"], int(z["frames"]))
+
+
+def scan_landmarks(images: Path, cams: list[ScanCamera]) -> ScanLandmarks:
+    obs = frame_landmarks(images, cams)
+    X, err, views = triangulate(cams, obs)
+    return ScanLandmarks(X, err, views, len(obs))
+
+
 def align_scan(
     images: Path, cams: list[ScanCamera], flame_vertices: np.ndarray, flame_faces: np.ndarray
 ) -> Alignment:
     """Taramanın COLMAP çerçevesi → FLAME (Yol 1 oturtması, metre). Yetersiz kanıtta RuntimeError."""
+    return align_landmarks(scan_landmarks(images, cams), flame_vertices, flame_faces)
+
+
+def align_landmarks(lm: ScanLandmarks, flame_vertices: np.ndarray, flame_faces: np.ndarray) -> Alignment:
+    """Üçgenlenmiş noktalar → FLAME (Umeyama, aykırı ayıklamalı). Yetersiz kanıtta RuntimeError."""
     from app.pipeline.flame.embedding import load_mp_flame_embedding
 
-    obs = frame_landmarks(images, cams)
-    X, err, _views = triangulate(cams, obs)
+    X, err = lm.points, lm.reproj_px
     emb = load_mp_flame_embedding()
     target = emb.evaluate_numpy(np.asarray(flame_vertices, np.float64), np.asarray(flame_faces))
     rigid = emb.weights >= 1.0
@@ -181,7 +210,7 @@ def align_scan(
         triangulated=int(np.isfinite(X).all(axis=1).sum()),
         reproj_px=float(np.nanmedian(err)),
         iris_scale=iris_scale,
-        frames=len(obs),
+        frames=lm.frames,
     )
     log.info(
         "tarama hizası: %d kare, %d nokta üçgenlendi (yeniden izdüşüm %.2f px), Procrustes %d nokta, artık %.2f mm, "

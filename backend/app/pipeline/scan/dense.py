@@ -33,6 +33,9 @@ SCAN_MASK_VOTE = 0.6
 SCAN_MASK_MIN_VIEWS = 3
 SCAN_POISSON_DEPTH = 10
 SCAN_POISSON_TRIM = 7
+# Görüş alanı payı (fov_bounds): kadraj sınırının normalize koordinatlarda her yana bu oranda genişletilmesi.
+# Kenardaki nokta, sınır örneklemesinin kaba kalmasıyla kaybolmasın; asıl kadraj denetimi izdüşümden sonra.
+FOV_MARGIN = 0.02
 
 
 @dataclass
@@ -105,6 +108,88 @@ def read_text_model(model_txt: Path) -> list[ScanCamera]:
     return cams
 
 
+def fov_bounds(cam: ScanCamera, margin: float = FOV_MARGIN) -> tuple[float, float, float, float]:
+    """Kadrajın bozulması giderilmiş normalize koordinatlardaki sınırı (x0, x1, y0, y1), her yana `margin` payıyla:
+    görüntü kenarındaki piksellerin karşılığı. OPENCV bozulma polinomu bu bölgenin dışında tek değerli değildir
+    (ör. k1 < 0'da yarıçap büyüdükçe izdüşüm geri döner): kadrajın çok dışındaki nokta kadraja katlanabilir."""
+    import cv2
+
+    n = 65
+    xs, ys = np.linspace(0.0, cam.width - 1.0, n), np.linspace(0.0, cam.height - 1.0, n)
+    border = np.concatenate(
+        [
+            np.stack([xs, np.zeros(n)], axis=1),
+            np.stack([xs, np.full(n, cam.height - 1.0)], axis=1),
+            np.stack([np.zeros(n), ys], axis=1),
+            np.stack([np.full(n, cam.width - 1.0), ys], axis=1),
+        ]
+    )
+    und = cv2.undistortPoints(border.reshape(-1, 1, 2), cam.K, cam.dist).reshape(-1, 2)
+    x0, x1 = float(und[:, 0].min()), float(und[:, 0].max())
+    y0, y1 = float(und[:, 1].min()), float(und[:, 1].max())
+    mx, my = margin * (x1 - x0), margin * (y1 - y0)
+    return x0 - mx, x1 + mx, y0 - my, y1 + my
+
+
+def frame_projection(points: np.ndarray, cam: ScanCamera) -> tuple[np.ndarray, np.ndarray]:
+    """(N, 3) dünya noktası → (N, 2) piksel (OPENCV bozulmasıyla) ve (N,) kadrajda mı.
+
+    Kadrajda sayılmak için nokta kameranın önünde, sonlu ve görüş alanında (fov_bounds) olmalı, izdüşümü de
+    görüntünün içine düşmeli. Görüş alanı izdüşümden önce denetlenir: bozulma polinomu dışarıdaki noktayı kadraja
+    katlamasın, sonlu olmayan değer de üretmesin. Kadrajda olmayan noktaların pikseli NaN."""
+    import cv2
+
+    pts = np.asarray(points, np.float64).reshape(-1, 3)
+    px = np.full((len(pts), 2), np.nan)
+    norm = np.full((len(pts), 2), np.nan)
+    finite = np.isfinite(pts).all(axis=1)
+    cam_pts = np.full((len(pts), 3), np.nan)
+    cam_pts[finite] = pts[finite] @ cam.R.T + cam.t
+    with np.errstate(invalid="ignore"):
+        ok = finite & (cam_pts[:, 2] > 1e-6)
+    norm[ok] = cam_pts[ok, :2] / cam_pts[ok, 2:3]
+    x0, x1, y0, y1 = fov_bounds(cam)
+    with np.errstate(invalid="ignore"):
+        ok &= (norm[:, 0] >= x0) & (norm[:, 0] <= x1) & (norm[:, 1] >= y0) & (norm[:, 1] <= y1)
+    if ok.any():
+        rays = np.concatenate([norm[ok], np.ones((int(ok.sum()), 1))], axis=1)
+        proj, _ = cv2.projectPoints(rays, np.zeros(3), np.zeros(3), cam.K, cam.dist)
+        px[ok] = proj.reshape(-1, 2)
+    with np.errstate(invalid="ignore"):
+        ok &= (
+            np.isfinite(px).all(axis=1)
+            & (px[:, 0] >= -0.5)
+            & (px[:, 0] < cam.width - 0.5)
+            & (px[:, 1] >= -0.5)
+            & (px[:, 1] < cam.height - 0.5)
+        )
+    px[~ok] = np.nan
+    return px, ok
+
+
+def read_visibility(path: Path) -> tuple[np.ndarray, np.ndarray]:
+    """COLMAP stereo_fusion görünürlük dosyası (fused.ply.vis) → CSR: (N + 1,) başlangıç ve (E,) kare indeksi.
+    i. noktayı gören kareler indices[offsets[i]:offsets[i + 1]]. Kare indeksi yoğun çalışma alanındaki kayıtlı
+    karelerin kimlik (image_id) sırasıdır (Set A'da derinlik haritalarıyla doğrulandı: noktaların %97'si o karenin
+    derinliğinde, ad sırasında %93)."""
+    raw = np.fromfile(path, dtype=np.uint8)
+    n = int(np.frombuffer(raw[:8].tobytes(), "<u8")[0])
+    arr = np.frombuffer(raw[8:].tobytes(), "<u4")
+    counts = np.empty(n, np.int64)
+    starts = np.empty(n, np.int64)
+    pos = 0
+    for i in range(n):
+        c = int(arr[pos])
+        counts[i], starts[i] = c, pos + 1
+        pos += 1 + c
+    if pos != len(arr):
+        raise ValueError(f"görünürlük dosyası beklenen uzunlukta değil ({pos} / {len(arr)})")
+    offsets = np.zeros(n + 1, np.int64)
+    np.cumsum(counts, out=offsets[1:])
+    take = np.repeat(starts - offsets[:-1], counts) + np.arange(int(offsets[-1]))
+    return offsets, arr[take].astype(np.int64)
+
+
 def mask_votes(points: np.ndarray, cams: list[ScanCamera], mask_dir: Path) -> tuple[np.ndarray, np.ndarray]:
     """(N,) nokta başına: kadrajına düştüğü kare sayısı ve bunların kaçında maskenin içinde."""
     import cv2
@@ -118,16 +203,11 @@ def mask_votes(points: np.ndarray, cams: list[ScanCamera], mask_dir: Path) -> tu
         mask = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
         if mask is None or mask.shape != (cam.height, cam.width):
             continue
-        cam_pts = points @ cam.R.T + cam.t
-        front = cam_pts[:, 2] > 1e-6
-        rvec, _ = cv2.Rodrigues(cam.R)
-        px, _ = cv2.projectPoints(points[front].astype(np.float64), rvec, cam.t, cam.K, cam.dist)
-        px = px.reshape(-1, 2)
-        xi, yi = np.round(px[:, 0]).astype(np.int64), np.round(px[:, 1]).astype(np.int64)
-        inside = (xi >= 0) & (xi < cam.width) & (yi >= 0) & (yi < cam.height)
-        idx = np.flatnonzero(front)[inside]
+        px, inside = frame_projection(points, cam)
+        idx = np.flatnonzero(inside)
+        xi, yi = np.round(px[idx, 0]).astype(np.int64), np.round(px[idx, 1]).astype(np.int64)
         in_frame[idx] += 1
-        in_mask[idx] += mask[yi[inside], xi[inside]] > 127
+        in_mask[idx] += mask[yi, xi] > 127
     return in_frame, in_mask
 
 
@@ -208,6 +288,7 @@ def dense_surface(work: Path, model_dir: Path, timeout_s: float = 7200.0) -> Den
     keep = (in_frame >= SCAN_MASK_MIN_VIEWS) & (in_mask >= SCAN_MASK_VOTE * np.maximum(in_frame, 1))
     head = cloud.select_by_index(np.flatnonzero(keep))
     o3d.io.write_point_cloud(str(work / "dense" / "head.ply"), head)
+    np.save(work / "dense" / "head_index.npy", np.flatnonzero(keep))  # head.ply → fused.ply(.vis) satırı
     seconds["mask_filter"] = round(time.perf_counter() - t0, 1)
     step(
         "poisson",

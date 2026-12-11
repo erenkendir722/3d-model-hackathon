@@ -75,21 +75,30 @@ def test_maskeler_colmap_adiyla_kafa_yoksa_yazilmaz(tmp_path, monkeypatch: pytes
     for name in ("frame_00001.jpg", "frame_00002.jpg"):
         cv2.imwrite(str(images / name), np.full((40, 30, 3), 128, np.uint8))
 
-    def fake_head(rgb: np.ndarray) -> np.ndarray | None:
+    def fake_masks(rgb: np.ndarray) -> tuple[np.ndarray | None, np.ndarray | None]:
         if rgb.shape != (40, 30, 3):
-            return None
-        fake_head.calls += 1
-        if fake_head.calls == 2:
-            return None  # ikinci karede kafa yok
+            return None, None
+        fake_masks.calls += 1
+        if fake_masks.calls == 2:
+            return None, None  # ikinci karede kafa yok
         m = np.zeros(rgb.shape[:2], bool)
         m[10:30, 5:25] = True
-        return m
+        hair = np.zeros_like(m)
+        hair[10:14, 5:25] = True
+        return m, hair
 
-    fake_head.calls = 0
-    monkeypatch.setattr(masks, "head_mask", fake_head)
+    fake_masks.calls = 0
+    monkeypatch.setattr(masks, "frame_masks", fake_masks)
     summary = masks.write_scan_masks(tmp_path)
     assert summary["masked"] == 1 and summary["missing"] == 1
-    written = sorted(p.name for p in (tmp_path / "masks").iterdir())
-    assert written == ["frame_00001.jpg.png"]
-    m = cv2.imread(str(tmp_path / "masks" / written[0]), cv2.IMREAD_GRAYSCALE)
-    assert m.shape == (40, 30) and set(np.unique(m)) == {0, 255}
+    for folder, rows in (("masks", 20), (masks.HAIR_MASK_DIR, 4)):  # kafa ve saç maskesi aynı adla
+        written = sorted(p.name for p in (tmp_path / folder).iterdir())
+        assert written == ["frame_00001.jpg.png"]
+        m = cv2.imread(str(tmp_path / folder / written[0]), cv2.IMREAD_GRAYSCALE)
+        assert m.shape == (40, 30) and set(np.unique(m)) == {0, 255} and (m > 0).sum() == rows * 20
+
+    fake_masks.calls = 0  # yalnız saç: var olan kafa maskesine dokunulmaz
+    (tmp_path / "masks" / "frame_00001.jpg.png").unlink()
+    masks.write_scan_masks(tmp_path, names=["frame_00001.jpg"], hair_only=True)
+    assert not (tmp_path / "masks" / "frame_00001.jpg.png").exists()
+    assert (tmp_path / masks.HAIR_MASK_DIR / "frame_00001.jpg.png").exists()

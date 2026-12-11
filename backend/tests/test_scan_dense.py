@@ -1,5 +1,7 @@
 """Tarama yoğun yüzeyinin saf parçaları (pipeline/scan/dense.py): model okuma, dönme, maske oylaması."""
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -58,3 +60,36 @@ def test_maske_oylamasi(tmp_path) -> None:
     missing = dense.ScanCamera("yok.jpg", np.eye(3), np.zeros(3), K, np.zeros(4), w, h)
     frame, _ = dense.mask_votes(pts, [missing], tmp_path)  # maskesi olmayan kare sayılmaz
     assert frame.tolist() == [0, 0, 0, 0]
+
+
+def test_gorus_alani_disi_kadraja_katlanmaz(tmp_path) -> None:
+    """k1 < 0'da bozulma polinomu kadrajın çok dışındaki noktayı geri katlar: x_n = 3'te x_d = 3 · (1 − 0,1 · 9)
+    = 0,3, yani piksel 130, kadrajın içi. Görüş alanı izdüşümden önce denetlendiği için sayılmaz; sonlu olmayan
+    nokta da uyarı üretmeden atılır."""
+    w, h = 200, 100
+    K = np.array([[100.0, 0, 100], [0, 100.0, 50], [0, 0, 1]])
+    cam = dense.ScanCamera("a.jpg", np.eye(3), np.array([0.0, 0.0, 5.0]), K, np.array([-0.1, 0, 0, 0]), w, h)
+    cv2.imwrite(str(tmp_path / "a.jpg.png"), np.full((h, w), 255, np.uint8))
+    pts = np.array(
+        [
+            [2.5, 0.0, 0.0],  # x_n = 0,5: kadrajda (x_d = 0,4875, piksel ~148,8)
+            [15.0, 0.0, 0.0],  # x_n = 3: polinom kadraja katlıyor
+            [np.nan, 0.0, 0.0],
+            [np.inf, 1.0, 0.0],
+            [1.0, 0.0, -4.999998],  # kameranın 2 µm önünde: normalize koordinat 5 · 10⁵
+        ]
+    )
+    rvec, _ = cv2.Rodrigues(cam.R)
+    folded, _ = cv2.projectPoints(pts[1:2], rvec, cam.t, cam.K, cam.dist)
+    assert 0 <= folded.reshape(2)[0] < w  # sınamanın öncülü: eski yol bu noktayı kadrajda sayardı
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        px, inside = dense.frame_projection(pts, cam)
+        frame, in_mask = dense.mask_votes(pts, [cam], tmp_path)
+    assert inside.tolist() == [True, False, False, False, False]
+    assert px[0] == pytest.approx([100 + 100 * 0.5 * (1 - 0.1 * 0.25), 50.0])
+    assert np.isnan(px[1:]).all()
+    assert frame.tolist() == [1, 0, 0, 0, 0]
+    assert in_mask.tolist() == [1, 0, 0, 0, 0]
+    x0, x1, y0, y1 = dense.fov_bounds(cam, margin=0.0)
+    assert -3.0 < x0 < -1.0 and 1.0 < x1 < 3.0 and y0 < -0.5 and y1 > 0.5  # kenarın ötesi, katlanmanın berisi
