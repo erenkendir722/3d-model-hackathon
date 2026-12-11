@@ -675,27 +675,39 @@ Amaç: Yol 2'ye de taşınacak iyileştirmeleri yapmak ve Yol 2 başarısız olu
 
 Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
 
-- [ ] 2.1 3090 kurulumu (laboratuvar bilgisayarı Linux):
+- [x] 2.1 3090 kurulumu (laboratuvar bilgisayarı Linux):
   - CUDA'lı torch, CUDA'lı COLMAP, gsplat ve ffmpeg kurulur.
   - `make doctor` yeşil olmalı.
-- [ ] 2.2 Kare seçimi:
+  - ✔ 10 Aralık (Eren'in kararı: Docker). Makine paylaşımlı ve sudo yok; GPU'lu Docker çalışıyor (NVIDIA container toolkit). COLMAP resmi CUDA'lı imajdan: `colmap/colmap:20261109.9263` (COLMAP 4.3.0.dev0, CUDA 12.9), digest'le sabit (`scan_colmap_image`). Kapsayıcı ağsız, kullanıcı kimliğiyle ve yalnız iş klasörü bağlı çalışır (`pipeline/scan/colmap.py`). `make doctor`'da "Tarama (Faz 2)" satırı: eksikse sarı not, akış Yol 1'de kalır. ffmpeg kurulu, torch CUDA'lı (2.15, cu132). gsplat kurulmadı: önce COLMAP'in yoğun yüzeyi denenir (2.5); gerekirse ayrı imajda, ayrı onayla.
+  - Lisans: COLMAP BSD; içindeki SiftGPU yalnız ticari olmayan kullanım (✖), CPU'daki SIFT (VLFeat) BSD. Taban imaj NVIDIA Deep Learning Container License (THIRD_PARTY_LICENSES.md).
+- [x] 2.2 Kare seçimi:
   - Videodan 120–200 net kare seçilir: tam çözünürlükte ve açıya göre eşit dağılmış.
   - `config.py`'deki 24 kare sınırı (`video_max_frames`) ve `io.py`'deki 1280 px sınırı bu yolda kullanılmaz.
   - Video yanlışlıkla HDR çekildiyse 0.2'de gelen ton eşleme (`texture_video_tone`) uygulanır.
-- [ ] 2.3 Maskeler: kafa ve boyun dahil; kıyafet ve arka plan dışarıda. Mevcut segmentasyon kullanılır.
-- [ ] 2.4 Kamera pozları (COLMAP, sıralı eşleme):
+  - ✔ 10 Aralık (`pipeline/scan/frames.py`): aday karelerde (her k. kare) baş pozu (MediaPipe) ve yüz kutusunda netlik ölçülür; kareler başın kat ettiği toplam açı boyunca eşit aralıkla, her aralıktan en net olan seçilir (zaman sırası korunur, sıralı eşleme için). Bulanık aday (medyanın %30'undan az) seçilmez; baş dönmüyorsa zamana göre. Tam çözünürlükte JPEG (kalite 95).
+  - Set A videosu (4K HEVC, 1174 kare): 392 aday → 134 kare, yaw −77° … +79°, 120'sinde yüz; ardışık kareler arası açı medyanı 3,3° (en çok 17°); 12 sn. Pitch yalnız −6° … +11°: video göz hizasında, tepe ve çene altı az görülür.
+  - Ton eşleme burada yapılmaz: poz ve yüzey için gerekmez, doku pişirmesi kendi eşlemesini yapar.
+- [x] 2.3 Maskeler: kafa ve boyun dahil; kıyafet ve arka plan dışarıda. Mevcut segmentasyon kullanılır.
+  - ✔ 10 Aralık (`pipeline/scan/masks.py`): dokudaki ön planla aynı tanım (`texture_foreground`: saç ve deri, içi dolu). Kare 1280 px'de bölütlenir, maske tam çözünürlüğe büyütülür; COLMAP adlandırması (`masks/<kare>.jpg.png`). Set A: 134 karenin hepsi, maske karenin medyan %13,8'i; 20 sn.
+- [x] 2.4 Kamera pozları (COLMAP, sıralı eşleme):
   - Kişi sabitse arka plan poz bulmaya yardım eder. Bu yüzden maskeler yalnız yoğun yüzeyde kullanılır.
   - Döner sandalye çekiminde arka plan maskelenmek zorundadır.
   - Kayıtlı kare oranı ve yeniden izdüşüm hatası raporlanır.
   - Başarısız olursa Yol 1 kameraları başlangıç olarak verilir.
+  - ✔ 10 Aralık (`pipeline/scan/sfm.py`): SIFT CPU'da (VLFeat, BSD; GPU'daki SiftGPU ✖ gerekmedi), tek kamera (OPENCV), sıralı eşleme (komşu 15), artımlı SfM; en çok kare kaydedilen parça alınır. CPU SIFT'in iş parçacığı sayısı boş belleğe göre (kare başına ~2,5 GB): varsayılan 24 iş parçacığı 30 GB'ı bitirip kapsayıcıyı öldürüyordu.
+  - **Bulgu:** "kişi sabitse arka plan yardım eder" varsayımı Set A'da tutmadı. Kamera başın çevresinde dolaştı (seyrek noktaların %63'ü arka planda), ama kişi arka plana göre kımıldadı. Arka planla: 134/134 kare, 1,03 px, ama yüz noktalarının üçgenleme hatası 19,3 px (burun 25; kareler iki yarıya bölününce ilk yarı 5,5, ikinci 16,2 px). Yalnız baş özellikleriyle (`mask_background=True`, artık varsayılan): 93/134 kare (yaw yine −74…+79°), 0,95 px, yüz noktası hatası 4,6 px (burun 5,0). Süre: özellik 57 sn, eşleme 6 sn, mapper 9 sn.
 - [ ] 2.5 Yoğun yüzey:
   - Önce en az hareketli parçası olan yol denenir: COLMAP MVS ve Poisson.
   - Yüzde gürültü ya da delik çoksa 2DGS (gsplat) ve TSDF ile mesh çıkarılır.
   - İkisi Set B'de karşılaştırılır.
-- [ ] 2.6 Hizalama:
+  - ✔ 10 Aralık, ilk yol (`pipeline/scan/dense.py`): bozulma giderme (1600 px), PatchMatch (CUDA, geometrik tutarlılık, kare başına 10 kaynak), birleştirme, baş maskesi oylaması (nokta, kadrajına düştüğü karelerin %60'ında maskede), Poisson (derinlik 10). Başa göre pozlarla: 843 bin nokta → başta 405 bin, Poisson 1,03 milyon vertex; 41,5 dk (PatchMatch 40,5), 4 GB disk. İlk denemede (arka planla bulunan pozlar, 2000 px, 20 kaynak) PatchMatch 96 dk sürmüştü.
+  - Karar Set B'de, 2.7'den sonra (FLAME taramaya kaydedilince `make eval` çalışır). 2DGS ancak yüz gürültülü ya da delikli çıkarsa.
+- [x] 2.6 Hizalama:
   - Karelerdeki MediaPipe noktaları COLMAP çerçevesinde üçgenlenir.
   - Bunlar FLAME noktalarına benzerlik dönüşümüyle (Procrustes) oturtulur.
   - Metrik ölçek iris çapından (11,7 mm) ve Yol 1 oturtmasından alınır; ikisi karşılaştırılır.
+  - ✔ 10 Aralık (`pipeline/scan/align.py`): yaw'ı ±40° içindeki karelerde MediaPipe noktaları, bozulması giderilmiş DLT, aykırı görüş ayıklama. Umeyama, Yol 1 oturtmasındaki gömme noktalarına (kontur hariç); aykırı noktalar ayıklanır. Set A (başa göre pozlar): 81 kare, 55 nokta, artık 2,09 mm; iris ölçeği Procrustes'inkiyle %2,2 farklı (arka planlı pozlarda %4,7).
+  - Tarama ile Yol 1 FLAME'i (FLAME vertex'inden tarama yüzeyine; medyan / p90, mm): yüz 1,31 / 5,06; yanak 0,60 / 1,40, burun 1,19 / 5,60 (tarama +0,67 dışarıda), göz çevresi 1,50 / 4,07, dudak 1,50 / 6,75 (tarama −0,96 içeride), alın 3,47 / 7,98 (bölgenin üstü saç çizgisi), kulak 2,50 / 7,53, boyun 11,6 / 59 (tarama boyunda biter). Hangisinin gerçeğe yakın olduğu Set B'de 2.7'den sonra ölçülür.
 - [ ] 2.7 FLAME kaydı (CPU'da da çalışır):
   - **Başlangıç:** Yol 1 oturtması.
   - **Kayıp terimleri:** taramaya nokta–yüzey uzaklığı (yüz, kulak ve boyun; saç hariç), yüz noktaları, Laplacian düzenleme ve burunda yumuşak simetri (#68'deki `compute_mirror_map`).
