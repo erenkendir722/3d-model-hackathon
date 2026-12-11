@@ -366,9 +366,48 @@
 - Set A'da kazanç: ön 1,18 / 1,06, `left45` 1,43 / 1,25, `right45` 1.
 - **Sonuç:** dokunun sol/sağ ince ayrıntı oranı yanakta 0,61 → 0,75, burunda 0,79 → 0,86. Set B'de keskinlik sol 45° 0,832 → 0,932, sağ 45° 0,933 → 0,954 (sol–sağ açığı −0,10 → −0,02); önden 0,947 → 1,008; medyan 0,901 → 0,954. ΔE 5,51 → 5,53 (göreli 5,37 → 5,38). Öteki ölçüler aynı; süre +0,5 sn.
 
+**11 Aralık, 3090: FLAME taramaya kaydedildi (2.7).** Akış `BURUN_SCAN_DIR` verilince Yol 1 oturtmasını Set A videosunun taramasına kaydeder (`pipeline/scan/register.py`). Varsayılan akış 2.10'a kadar Yol 1'dir.
+- **Kurgu:** Önce şekil bileşenleri, sonra vertex ofsetleri. Veri terimi saçsız ve tarama kameralarının gördüğü yüzeyden alınır. Göz bölgesi göz başına bütün olarak taşınır, kulak bölgesi benzerlik dönüşümüyle. Yüz noktaları Yol 1'deki yerlerinde tutulur, derinlikleri taramadan gelir:
+  - Gözler ve çene ucu ön fotoğrafın görüntüsünde tutulur (kamera ışını boyunca serbest).
+  - Burun ve dudak Yol 1 yüzeyinin teğet düzleminde tutulur (normal boyunca serbest).
+  - Ön kamera, ön fotoğrafın Yol 1'in son yüzeyiyle yapılan PnP'sinden alınır.
+- **Bulgular:**
+  - Yol 1'in ön kamerası kapak ve göz bölgesi adımlarından önce kestirildiği için son yüzeye göre bayat. Set A'da PnP kamerasından 4,7° farklı; gözler kendi kamerasında 1,90 mm, PnP kamerasında 0,82 mm sapıyor.
+  - Eğik bakılan noktada ön kameranın ışını yüzeye teğet. Bu yüzden "ışın boyunca serbest" kısıtı dudak köşelerini, burun kanatlarını ve dudak içini yüzeyde 1–2 mm kaydırıyor (Set A'da 15 noktada ışın ile normal arası 60°'den büyük).
+  - Yalnız teğet düzlem kısıtında (ağırlık 5) ise şekil bileşenlerinin yan etkisi gözleri 0,6–0,7 mm dışa taşıyor, çene ucu normal boyunca 4,3 mm içeri gidiyor (Set A'nın 45°'lerinde çene ucu hatası 0,6–1,9 → 1,5–3,2 mm).
+  - Tarama, Yol 1 normali boyunca: glabella +4,2 mm, burun ucu +1,7 mm, çene ucu −4,5 mm, alt dudak −4,3…−6,6 mm.
+  - Set A'nın profil fotoğrafları profil ölçümüne uygun değil: kontur hizası 9° dönme ve 1,10 ölçek istiyor, burun bandı bütün modellerde 3–5 mm çıkıyor.
+- **Set B** (`make eval KISI=eren`, açı başına 3 kare; üç kurgu, son sütun kalan):
+
+  | Ölçü | Yol 1 (`v1.1`) | Teğet düzlem, ağırlık 5 | Bütün noktalar ön görüntüde | Gözler ve çene ön görüntüde, burun ve dudak teğet |
+  |---|---|---|---|---|
+  | Profil burun konturu (mm) | 1,229 | 0,813 | 1,062 | **0,635** |
+  | Bantta en büyük (mm) | 2,763 | 1,865 | 2,029 | 1,771 |
+  | İşaretli, sağ / sol (+ = model önde) | +0,25 / +0,84 | +0,84 / +0,72 | +1,49 / +1,15 | +0,58 / +0,06 |
+  | ±90° IoU | 0,917 | 0,906 | 0,906 | 0,916 |
+  | Burun genişliği / kanat konumu (mm) | 1,11 / 1,12 | 0,93 / 1,44 | 1,23 / 0,83 | 1,00 / 1,27 |
+  | ΔE2000 (göreli) | 5,533 (5,380) | 5,784 (5,593) | 5,629 (5,367) | 5,654 (5,421) |
+  | Keskinlik | 0,954 | 0,963 | 0,962 | 0,966 |
+  | Yüz noktası (mm) | 1,632 | 1,775 | 1,712 | 1,670 |
+  | Ön / sağ 45° / sol 45° / alt / üst | 1,22 / 2,23 / 2,02 / 1,33 / 1,36 | 1,63 / 2,50 / 1,97 / 1,34 / 1,43 | 1,24 / 2,68 / 2,00 / 1,23 / 1,41 | 1,37 / 2,45 / 1,88 / 1,26 / 1,39 |
+  | Kapak açıklığı farkı (mm) | 0,434 | 0,557 | 0,524 | 0,552 |
+  | Göz açıklığı IoU (göz ekseninde kayma, mm) | 0,727 (1,89) | 0,695 (2,43) | 0,730 (2,04) | 0,731 (2,04) |
+  | Burun deliği IoU | 0,568 | 0,554 | 0,677 | 0,635 |
+  | Sırt yanal sapma (mm) | 1,157 | 1,371 | 1,157 | 1,330 |
+  | Kusur | 0 | 0 | 0 | 0 |
+
+  - Kalan kurguda göreli ΔE bölge bölge (Yol 1 → kayıt): alın 3,6 → 3,4, yanak 4,0 → 4,2, burun 5,6 → 6,1, dudak 5,4 → 5,9, göz çevresi 5,6 → 5,5, kulak 7,5 → 5,4, boyun 4,9 → 5,4.
+  - Burun ve dudakta renk farkının artması bekleniyor: yan fotoğrafların kameraları Yol 1 yüzeyine göre kurulu, yüzey değişince doku kayıyor (2.9).
+  - Süre: akış 51 sn (Yol 1 23 sn); kayıt 28 sn, CPU.
+  - Set A'da üç ters üçgen sayacı: kulak kıvrımında 8, ağız köşesinde 4 küçük üçgen (0,2 mm²). Pürüzsüz oldukları için ölçümün kusur sayacı saymıyor.
+- **Faz 2 kapısına göre:**
+  - ✔ Profil ≤ 1 mm.
+  - ✖ Yüz noktası 1,670 > 1,632 mm. Fark önde burun ve dudakta (1,22 → 1,37) ve sağ 45°'de.
+  - ✖ Renk 5,654 > 5,533.
+  - A3, A4, A5 gözle kontrolde.
+
 **Sırada:**
-- Faz 1 kapandı (10 Aralık, `v1.1`). Sıradaki Faz 2: videodan tarama ve FLAME kaydı (§5).
-  - 2.1 kurulum: CUDA'lı COLMAP, gsplat ve ffmpeg. Yeni bağımlılıklar Eren'in onayıyla eklenir; lisanslar `THIRD_PARTY_LICENSES.md`'ye girer.
+- Eren'in gözle kontrolü (2.7 modeli). Sonra 2.8 saç, 2.9 doku (fotoğraf kameraları kayıtlı yüzeye göre yeniden kurulur, video kareleri COLMAP kameralarıyla), 2.10 orkestratör.
 - Faz 2'ye taşınanlar (A5 ≥ 3 artık Faz 2 kapısında):
   - Kulak: FLAME kulağı gerçek kulağa oturmuyor; iki açı kulağı farklı yere yapıştırıyor (1.7). Kalıcı çözüm taramadan geometri (2.7).
   - Saç hacmi (2.8, saç mesh'i), boyun ve tepedeki çizgi. Kafa arkası, ense ve boyun gözle kontrol edilecek.
@@ -702,17 +741,20 @@ Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
   - İkisi Set B'de karşılaştırılır.
   - ✔ 10 Aralık, ilk yol (`pipeline/scan/dense.py`): bozulma giderme (1600 px), PatchMatch (CUDA, geometrik tutarlılık, kare başına 10 kaynak), birleştirme, baş maskesi oylaması (nokta, kadrajına düştüğü karelerin %60'ında maskede), Poisson (derinlik 10). Başa göre pozlarla: 843 bin nokta → başta 405 bin, Poisson 1,03 milyon vertex; 41,5 dk (PatchMatch 40,5), 4 GB disk. İlk denemede (arka planla bulunan pozlar, 2000 px, 20 kaynak) PatchMatch 96 dk sürmüştü.
   - Karar Set B'de, 2.7'den sonra (FLAME taramaya kaydedilince `make eval` çalışır). 2DGS ancak yüz gürültülü ya da delikli çıkarsa.
+  - ✔ 11 Aralık: COLMAP yüzeyi yetti. Kayıtlı modelde Set B profil konturu 0,635 mm, 0 kusur (Durum, 11 Aralık); 2DGS ve gsplat gerekmedi.
 - [x] 2.6 Hizalama:
   - Karelerdeki MediaPipe noktaları COLMAP çerçevesinde üçgenlenir.
   - Bunlar FLAME noktalarına benzerlik dönüşümüyle (Procrustes) oturtulur.
   - Metrik ölçek iris çapından (11,7 mm) ve Yol 1 oturtmasından alınır; ikisi karşılaştırılır.
   - ✔ 10 Aralık (`pipeline/scan/align.py`): yaw'ı ±40° içindeki karelerde MediaPipe noktaları, bozulması giderilmiş DLT, aykırı görüş ayıklama. Umeyama, Yol 1 oturtmasındaki gömme noktalarına (kontur hariç); aykırı noktalar ayıklanır. Set A (başa göre pozlar): 81 kare, 55 nokta, artık 2,09 mm; iris ölçeği Procrustes'inkiyle %2,2 farklı (arka planlı pozlarda %4,7).
   - Tarama ile Yol 1 FLAME'i (FLAME vertex'inden tarama yüzeyine; medyan / p90, mm): yüz 1,31 / 5,06; yanak 0,60 / 1,40, burun 1,19 / 5,60 (tarama +0,67 dışarıda), göz çevresi 1,50 / 4,07, dudak 1,50 / 6,75 (tarama −0,96 içeride), alın 3,47 / 7,98 (bölgenin üstü saç çizgisi), kulak 2,50 / 7,53, boyun 11,6 / 59 (tarama boyunda biter). Hangisinin gerçeğe yakın olduğu Set B'de 2.7'den sonra ölçülür.
-- [ ] 2.7 FLAME kaydı (CPU'da da çalışır):
+- [x] 2.7 FLAME kaydı (CPU'da da çalışır):
   - **Başlangıç:** Yol 1 oturtması.
   - **Kayıp terimleri:** taramaya nokta–yüzey uzaklığı (yüz, kulak ve boyun; saç hariç), yüz noktaları, Laplacian düzenleme ve burunda yumuşak simetri (#68'deki `compute_mirror_map`).
   - **Kademeli serbestlik:** önce şekil bileşenleri, sonra vertex ofsetleri.
   - **Çıktı:** 5023 vertex. Bölgeler ve ölçüm noktaları değişmeden çalışır.
+  - ✔ 11 Aralık (`pipeline/scan/register.py`, `BURUN_SCAN_DIR`; tutmazsa Yol 1 kalır ve `SCAN_NOT_USED` uyarısı çıkar). Kurgu, bulgular ve Set B: Durum, 11 Aralık. Set B'de profil 1,229 → 0,635 mm, yüz noktası 1,632 → 1,670 mm, ΔE 5,533 → 5,654 (göreli 5,380 → 5,421), 0 kusur. Eren'in gözle kontrolü bekleniyor.
+  - Kaş kılları saç maskesine eklendi: taramada derinin 1–3 mm önünde yüzey veriyorlar.
 - [ ] 2.8 Saç: taramanın saç bölgesi ayrı bir mesh olarak kesilir, sadeleştirilir ve `hair` düğümü olur. Saç bölgesi, saç maskelerinin karelere izdüşümüyle oylanarak bulunur.
 - [ ] 2.9 Doku: COLMAP kameraları, tam çözünürlüklü kareler ve fotoğraflar kullanılır. Pişirme Faz 1'deki gibidir; atlas 4096.
 - [ ] 2.10 Orkestratöre `scan` aşaması eklenir:

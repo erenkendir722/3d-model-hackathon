@@ -106,6 +106,9 @@ class FitResult:
     # FLAME'in kendi çerçevesinden kanonik çerçeveye dönme (3×3): v_kanonik = (ölçek · v_FLAME − merkez) @ R.T.
     # FLAME uzayında tanımlı yer değiştirmeler (ör. kapak modları, eyelids.py) böyle taşınır. Şablonda None.
     frame_rotation: np.ndarray | None = None
+    # Oturtmanın şekil katsayıları β (FLAME şekil bileşeni sayısı kadar; etkin olmayanlar 0). Taramaya kayıt
+    # (scan/register.py) şekil öncülünü bunlara göre yazar. Şablonda None.
+    shape_params: np.ndarray | None = None
 
 
 def _initial_focal_px(width: int, height: int, focal_35mm: float | None) -> float:
@@ -634,4 +637,5 @@ def fit_multiview(
         video_views_used=vid_used,
         estimated_views=estimated_views,
         frame_rotation=frame_rotation,
+        shape_params=b_final[0].detach().cpu().numpy().astype(np.float64),
     )

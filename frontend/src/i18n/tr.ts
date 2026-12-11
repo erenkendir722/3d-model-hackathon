@@ -104,6 +104,7 @@ export const tr = {
     TEXTURE_FALLBACK: 'Ten dokusu oluşturulamadı; yalnız ön fotoğraf yansıtıldı. Yanlar ve arka bulanık görünebilir.',
     TEXTURE_DEGRADED: 'Ten dokusunun bazı iyileştirme adımları uygulanamadı; doku daha az net olabilir.',
     VIDEO_NOT_USED: 'Video kullanılamadı: okunamadı ya da karelerinde yüz bulunamadı. Model videosuz oluşturuldu.',
+    SCAN_NOT_USED: 'Videodan çıkarılan 3B tarama kullanılamadı; model yalnız yüz noktalarıyla oturtuldu.',
   } satisfies Record<IssueCode, string>,
   /**
    * İş bittikten sonra `warnings` içinde dönen kodlar: geçmiş zamanlı metin (docs/api.md, uyar ama kilitleme).

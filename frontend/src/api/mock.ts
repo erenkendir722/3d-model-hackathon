@@ -44,6 +44,7 @@ export const ISSUE_SEVERITY: Record<IssueCode, Severity> = {
   TEXTURE_FALLBACK: 'warning',
   TEXTURE_DEGRADED: 'warning',
   VIDEO_NOT_USED: 'warning',
+  SCAN_NOT_USED: 'warning',
 };
 /** Yalnız işin `warnings` listesinde dönen kodlar (backend/app/core/errors.py JOB_ONLY_CODES). */
 export const JOB_ONLY_CODES: readonly JobOnlyIssueCode[] = [
@@ -57,6 +58,7 @@ export const JOB_ONLY_CODES: readonly JobOnlyIssueCode[] = [
   'TEXTURE_FALLBACK',
   'TEXTURE_DEGRADED',
   'VIDEO_NOT_USED',
+  'SCAN_NOT_USED',
 ];
 const isJobOnly = (code: IssueCode): code is JobOnlyIssueCode => (JOB_ONLY_CODES as readonly string[]).includes(code);
 /** /validate'in döndürebildiği kodlar (MISSING_PHOTO, PIPELINE_FAILED ve yedek yol uyarıları yalnız üretimde). */

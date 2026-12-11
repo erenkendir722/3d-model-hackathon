@@ -176,5 +176,6 @@ Kodlar `backend/app/core/errors.py` içindedir. Arayüz önce `frontend/src/i18n
 | `TEXTURE_FALLBACK` | texture | Doku pişirme çöktü; yalnız ön fotoğraf izdüşümü |
 | `TEXTURE_DEGRADED` | texture | Dokunun bir iç adımı atlandı: çok bantlı harmanlama, bölge kuralları, video ton eşleme, yüksek çözünürlüklü kaynak, göz maskesi… Liste günlükte |
 | `VIDEO_NOT_USED` | io, texture | Video verildi ama okunamadı ya da hiçbir karesi modele katılmadı |
+| `SCAN_NOT_USED` | fitting | Tarama verildi (`BURUN_SCAN_DIR`, Faz 2) ama kayıt tutmadı: tarama okunamadı, yüz noktası hizası tutmadı ya da sonuç akla yatkın değil. Yol 1 oturtması (kapaklarla) kaldı |
 
 Eşikler `backend/app/pipeline/quality.py` (`FRONT_MAX_YAW`, `OBLIQUE_YAW`, `PROFILE_MIN_YAW`, `BLUR_MIN_LAPLACIAN`, `MIN_FACE_HEIGHT_*`) ve `landmarks.classify_view` ile aynıdır; biri değişirse öteki de güncellenir. Değerler FEI ve takım ölçümleriyle ayarlandı (#28).

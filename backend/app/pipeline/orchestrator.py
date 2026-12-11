@@ -188,6 +188,7 @@ def _run_fitting(ctx: Context) -> None:
         log.exception("FLAME oturtma başarısız; yer tutucu kafaya geçiliyor")
         return
     fit = _with_eyelids(ctx, fit)
+    fit = _with_scan(ctx, fit)
     ctx.fit = fit
     ctx.vertices, ctx.faces = fit.vertices, fit.faces
     ctx.topology = "FLAME2023"
@@ -236,6 +237,43 @@ def _with_eyelids(ctx: Context, fit: Any) -> Any:
     )
     updated = copy.copy(fit)
     updated.vertices, updated.pivot = result.vertices, pivot
+    return updated
+
+
+def _with_scan(ctx: Context, fit: Any) -> Any:
+    """Tarama verildiyse (BURUN_SCAN_DIR, Faz 2.7) kapaklı oturtma taramaya kaydedilir (scan/register.py): yüz,
+    kulak ve boyun yüzeyi taramadan; yüz noktaları oturtmadaki yerinde (gözler ve çene ucu ön fotoğrafta),
+    derinlikleri taramadan; kapaklar oturtmadaki gibi. Kamera ve kanonik çerçeve değişmez. Kayıt tutmazsa Yol 1
+    kalır (SCAN_NOT_USED)."""
+    scan_dir = get_settings().scan_dir
+    if scan_dir is None:
+        return fit
+    try:
+        from app.pipeline.flame import flame_pivot
+        from app.pipeline.scan.register import register_fit
+
+        vertices, report = register_fit(fit, Path(scan_dir), front_observation=ctx.observations.get("front"))
+        if np.shape(vertices) != np.shape(fit.vertices):
+            raise ValueError(f"kayıt vertex sayısını değiştirdi: {np.shape(vertices)}")
+        _check_geometry(vertices, fit.faces)
+        pivot = flame_pivot(vertices)
+        stage_a, stage_b = report.get("stage_a") or [{}], report.get("stage_b") or [{}]
+        log.info(
+            "taramaya kayıt: hiza artığı %s mm · yüzey artığı %s → %s mm · |Δβ| %.1f · yüz noktasının ön "
+            "görüntüde kayması medyan %s mm · %s sn",
+            report.get("alignment", {}).get("residual_mm"),
+            stage_a[0].get("residual_mm"),
+            stage_b[-1].get("residual_mm"),
+            float(report.get("shape_change", float("nan"))),
+            report.get("feature_drift_mm", {}).get("plane_median"),
+            report.get("seconds_total"),
+        )
+    except Exception:
+        log.exception("taramaya kayıt başarısız; Yol 1 oturtması kalıyor")
+        _warn(ctx, "SCAN_NOT_USED")
+        return fit
+    updated = copy.copy(fit)
+    updated.vertices, updated.pivot = vertices, pivot
     return updated
 
 

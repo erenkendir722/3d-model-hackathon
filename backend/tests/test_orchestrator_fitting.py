@@ -26,6 +26,7 @@ PIVOT = {"nasion": [0.0, 0.03, 0.09], "pronasale": [0.0, 0.0, 0.11], "subnasale"
 def _settings(monkeypatch) -> Iterator[None]:
     monkeypatch.delenv("BURUN_ENABLE_FITTING", raising=False)
     monkeypatch.delenv("BURUN_ENABLE_EYELID_FIT", raising=False)
+    monkeypatch.delenv("BURUN_SCAN_DIR", raising=False)
     monkeypatch.setenv("BURUN_ENABLE_NOSE_REFINE", "true")  # varsayılan kapalı; buradaki testler ince ayar yolunu sınar
     get_settings.cache_clear()
     yield
@@ -268,6 +269,58 @@ def test_kapak_oturtmasi_kapaliysa_calismaz(monkeypatch):
     ctx = _context("front")
     orchestrator._run_fitting(ctx)
     assert called == [] and np.allclose(ctx.vertices, _fit().vertices)
+
+
+# ------------------------------------------------------------------ taramaya kayıt (Faz 2.7)
+
+
+def _install_scan(monkeypatch, register_fit: Callable[..., Any]) -> None:
+    module = types.ModuleType("app.pipeline.scan.register")
+    module.register_fit = register_fit  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "app.pipeline.scan.register", module)
+
+
+def test_tarama_kaydi_vertexi_ve_pivotu_gunceller(monkeypatch, tmp_path):
+    monkeypatch.setenv("BURUN_SCAN_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    seen: dict[str, Any] = {}
+
+    def register_fit(fit, work, front_observation=None):
+        seen.update(fit=fit, work=work, front=front_observation)
+        return fit.vertices + 0.0005, {"stage_a": [{"residual_mm": 2.0}], "stage_b": []}
+
+    scan_pivot = {**PIVOT, "pronasale": [0.0, 0.0, 0.112]}
+    _install_scan(monkeypatch, register_fit)
+    _install(monkeypatch, fit=lambda *a: _fit(), pivot=lambda v: scan_pivot)
+    ctx = _context("front")
+    ctx.observations["front"] = front = SimpleNamespace(source="mediapipe")
+    orchestrator._run_fitting(ctx)
+
+    assert seen["work"] == tmp_path and seen["front"] is front  # ön fotoğrafın yüz noktaları (PnP kamerası)
+    assert np.allclose(ctx.vertices, _fit().vertices + 0.0005)
+    assert ctx.fit.vertices is ctx.vertices  # sonraki aşamalar kayıtlı yüzeyle çalışır
+    assert seen["fit"].vertices is not ctx.vertices  # oturtma sonucu yerinde değişmez
+    assert ctx.pivot == scan_pivot and ctx.warnings == []
+
+
+@pytest.mark.parametrize("register_fit", [_boom, lambda fit, work, **_: (fit.vertices[:10], {})])
+def test_tarama_kaydi_tutmazsa_yol1_kalir_ve_uyarir(monkeypatch, tmp_path, register_fit):
+    monkeypatch.setenv("BURUN_SCAN_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    _install_scan(monkeypatch, register_fit)
+    _install(monkeypatch, fit=lambda *a: _fit(), pivot=lambda v: {})
+    ctx = _context("front")
+    orchestrator._run_fitting(ctx)
+    assert np.allclose(ctx.vertices, _fit().vertices) and ctx.pivot == PIVOT
+    assert _codes(ctx) == ["SCAN_NOT_USED"]
+
+
+def test_tarama_verilmezse_kayit_calismaz(monkeypatch):
+    _install_scan(monkeypatch, _boom)
+    _install(monkeypatch, fit=lambda *a: _fit(), pivot=lambda v: {})
+    ctx = _context("front")
+    orchestrator._run_fitting(ctx)
+    assert np.allclose(ctx.vertices, _fit().vertices) and ctx.warnings == []
 
 
 # ------------------------------------------------------------------ burun ince ayarı

@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     scan_colmap_image: str = (
         "colmap/colmap:20261109.9263@sha256:4ffca49467bed9f1aef6944c5822d3da3b9257b3253fb4f0e22c012673185d98"
     )
+    # Hazır tarama iş klasörü (Faz 2.7; pipeline/scan çıktısı: sparse_txt/, images/, dense/head.ply, dense/fused.ply
+    # ve .vis). Verilirse Yol 1 oturtması (kapaklarla) taramaya kaydedilir (scan/register.py); kayıt tutmazsa Yol 1
+    # kalır, SCAN_NOT_USED. Tarama aynı kişinin aynı Set A videosundan olmalı. 2.10'da akış taramayı kendisi üretir.
+    scan_dir: Path | None = None
     # Video. Süre 10 dk sınırına yaklaşırsa önce bunlar düşürülür (docs/teslim_kontrol.md).
     video_max_frames: int = 24  # zaman dilimi başına en net kare; her kare MediaPipe'tan geçer
     video_deadline_s: float = 60.0  # çözme üst sınırı; 4K60 20 sn telefon videosu ≈10 sn (CPU, H.264)
