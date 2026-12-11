@@ -166,6 +166,20 @@ def hooks_row() -> Row:
     return Row(FAIL, "Git kancaları", "etkin değil: make hooks (yoksa yüz verisi commit'e girebilir)")
 
 
+def scan_row(deep: bool) -> Row:
+    """Faz 2 taraması (isteğe bağlı): Docker, sabit COLMAP imajı ve derin denetimde kapsayıcıda GPU.
+    Eksikse sarı not: akış Yol 1'de (fotoğraflardan oturtma) kalır."""
+    try:
+        from app.pipeline.scan.colmap import colmap_status
+
+        status = colmap_status(gpu=deep)
+    except (ImportError, OSError, ValueError) as exc:  # denetim çökmesin
+        return Row(NOTE, "Tarama (Faz 2)", f"denetlenemedi: {exc}")
+    if status.ok:
+        return Row(OK, "Tarama (Faz 2)", f"COLMAP {status.detail}")
+    return Row(NOTE, "Tarama (Faz 2)", f"{status.detail}. Sonuç: tarama yapılmaz, akış Yol 1'de kalır")
+
+
 def render(rows: list[Row], color: bool) -> str:
     width = max(len(r.label) for r in rows)
     lines = []
@@ -190,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.ERROR, format="%(levelname)s %(name)s: %(message)s")
 
     component, noise = component_rows(deep=not args.hafif)
-    rows = [*component, device_row(), *settings_rows(), hooks_row()]
+    rows = [*component, device_row(), scan_row(deep=not args.hafif), *settings_rows(), hooks_row()]
     kind = "hafif" if args.hafif else "derin"
     print(
         f"Burun 3D kurulum denetimi ({kind}): {platform.system()} {platform.machine()}, "

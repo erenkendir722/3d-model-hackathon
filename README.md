@@ -91,6 +91,7 @@ Ayrıntılar: [docs/architecture.md](docs/architecture.md) · API: [docs/api.md]
 | FastAPI · Uvicorn · Pydantic | API | MIT · BSD-3-Clause · MIT | ✔ |
 | three.js · React · R3F · drei · Mantine · zustand · jsPDF · Vite | arayüz | MIT | ✔ |
 | Docker taban imajı (CPython 3.11 + Debian 12) | kurum içi kurulum | PSF-2.0 · Debian paket lisansları | ✔ |
+| COLMAP (Docker imajı; Faz 2 taraması) | videodan kamera pozu ve yoğun yüzey | BSD-3-Clause; içindeki SiftGPU yalnız ticari olmayan kullanım | ✔ (SiftGPU kullanılırsa ✖) |
 
 YOLO modelleri `BURUN_ENABLE_CLASSIFIERS=false` ile kapatılabilir; akış MediaPipe ile sürer. Ücretli ya da kapalı bir 3D üretim/rekonstrüksiyon API'si kullanılmaz.
 

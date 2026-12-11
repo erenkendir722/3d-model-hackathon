@@ -46,6 +46,20 @@ Notlar:
 | pi-heif | BSD-3-Clause (paketlenmiş libheif / libde265: LGPL-3.0) | ✔ |
 | Ultralytics (yalnız `ml` ekstrası) | AGPL-3.0 | ✖ |
 
+**Tarama araçları (Faz 2; Docker imajı, akışa bağlanmaz, ayrı süreçte çalışır):**
+
+| Bileşen | Sürüm | Lisans | Ticari |
+|---|---|---|---|
+| COLMAP (`colmap/colmap` Docker imajı) | 4.3.0.dev0, `20261109.9263@sha256:4ffca494…` | BSD-3-Clause | ✔ |
+| ├ SiftGPU (COLMAP içinde; GPU'da SIFT çıkarımı ve eşleme) | | yalnız eğitim, araştırma ve kâr amacı gütmeyen kullanım (UNC) | ✖ |
+| ├ VLFeat (COLMAP içinde; CPU'da SIFT) | | BSD-2-Clause | ✔ |
+| ├ PoissonRecon (COLMAP içinde; Poisson yüzeyi) | | MIT | ✔ |
+| ├ LSD (COLMAP içinde; çizgi algılama, kullanılmaz) | | AGPL-3.0 | ✖ (kullanılmaz) |
+| └ NVIDIA CUDA taban imajı | CUDA 12.9.2 | NVIDIA Deep Learning Container License | ✔ (kullanım; imaj yeniden dağıtılmaz) |
+
+COLMAP imajı yalnız laboratuvar makinesinde, ağsız kapsayıcıda çalışır; projeyle dağıtılmaz. SiftGPU kullanılırsa
+(GPU'da SIFT) tarama yalnız ticari olmayan kullanıma açıktır; CPU'daki SIFT (VLFeat) bu kısıtı taşımaz.
+
 **Frontend (npm):**
 
 | Kütüphane | Lisans | Ticari |
