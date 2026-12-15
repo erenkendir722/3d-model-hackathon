@@ -477,8 +477,111 @@
   - 12,8 → 5,7 bin vertex. Süre: gözlenen saç 5,6 sn, katman 0,6 sn.
 - **Set B** (`20261212-193231`): kafa ölçüleri 2.8 ile birebir aynı (saç ölçüme girmez, kayıt değişmedi): profil 0,659 mm, IoU 0,949, yüz noktası 1,687 mm, göreli ΔE 5,493, 0 kusur. Akış 55 sn; GLB 2,4 → 2,0 MB.
 
+**15 Aralık, 3090: ağız (2.7b).** Tanı ve geliştirme Set A'da: kayıt girdileri önbellekte, varyantlar repo koduna dokunmadan. Karar ölçümü Set B'de.
+- **Asıl neden: kayıt dudak noktalarını Yol 1'in yerinde tutuyor, Yol 1'in dudak hatası kayda geçiyor.**
+  - Set A ön fotoğrafında Yol 1'in alt dudak noktaları yukarıda: 84 ve 314 2,6–2,75 mm, 17 1,0 mm. Üst dudağın tepeleri (37, 267) 1,4 mm aşağıda.
+  - Yani modelin dudakları gerçeğinden ince: alt dudak yanlarda ~2,7 mm, üst dudak tepelerde ~1,4 mm.
+  - Fotoğraftan bağımsız denetim için kayıtlı yüzeyde taramanın nokta renginden (a*) kırmızı dudak–deri geçişi bulundu.
+    - Alt dudakta geçiş keskin (8–11 a*/mm). 2.8'de bu geçiş dudak noktalarının 1,6 mm (17) ile 3,6 mm (84, 314) altında.
+    - Üst dudakta geçiş zayıf (2,5–6 a*/mm); karar için kullanılmadı.
+  - Set A'nın 45° fotoğraflarında da aynı yön var (kayıt bu fotoğrafları kullanmıyor): 84/314 dikeyde 2,5–3,0 mm yukarıda.
+- **Köşedeki bükülme:** etkilenen, köşenin ~1 mm içindeki ve yarık boyunca birkaç üçgen.
+  - Bu üçgenler Yol 1'de kameraya dönük; veri ağırlıkları tam, taramaya 0,4 mm içinde oturuyorlar.
+  - Tarama yarığı ve köşe kıvrımını çözemiyor; düz yüzeye çekilen FLAME kıvrımı katlanıyor.
+  - Yarığı veri teriminden çıkarmak (1,5–3 mm) bükülmeyi azaltmadı.
+- **Denenenler (Set A):**
+  - **m8 (12 Aralık):** ön kameraya dönük dudak noktaları ön görüntüde, hedef Yol 1'in izdüşümü. Önden dudak 1,26 → 1,14 mm; incelik kalıyor.
+  - **Hedef ön fotoğrafın yüz noktası:**
+    - Önde 0,64 mm. 45°'lerde (sağ/sol) 2,38/1,61 → 1,82/1,03 mm. Alt dudak sınırına uzaklık 0,6–1,2 mm.
+    - Ama dudakta 2 sivri. FLAME'in dudak kenarları 2,5–6,5 mm; 2,7 mm uzatma vertex aralıklarını eşitsizleştiriyor.
+    - Bu sivriler tümsek değil, yüzeyde kayma: Laplace'ın teğet bileşeni 1,1–1,4 mm, normal bileşeni 0,1–0,5 mm.
+    - Ağırlığı düşürmek ve düzeltmeyi harmonik ya da biharmonik yaymak sivriyi gidermedi.
+  - **FLAME ifade bileşenleri (100) şekil aşamasında:** dudağı FLAME'in kendi biçimiyle kalınlaştırıyor, sivri 0. Ama şekil ve ifade birlikte çözülünce dudak hedefi bütün kafayı oynatıyor (kulak medyan 1,0–1,3 mm, alın 0,5 mm).
+- **Öneri: iki adım.**
+  1. **A1:** şekil aşaması 2.8'deki gibi (Yol 1 hedefleri).
+  2. **A2:** yalnız alt yüz maskeli ifade bileşenleri (100, Δψ ~ N(0, 1)). Maske subnasale'nin altında tam, göz köşelerine doğru yolun %60'ında sıfır.
+     - Bütün dudak noktaları (14) ön fotoğrafın yüz noktasında; kamera ışını boyunca serbest.
+     - Işını Yol 1 normaline 45°'den eğik olanlar (köşeler, iç dudak) ışın boyunca Yol 1 derinliğine zayıf bağla (5) tutulur.
+  3. **B:** ofset aşaması 2.8'deki gibi; dudak noktaları aynı hedefte, ağırlık 10. 25'te dudakta sınırda bir sivri çıkıyordu (1,02 mm).
+  - İfade alt dudağı neredeyse tek başına düzeltiyor (84'te artık 3,31 → 0,77 mm; hiçbir bileşen ±3'e dayanmıyor); ofset kalanı kapatıyor.
+  - **Set A:**
+    - Alın, göz çevresi, kulak ve boyun 2.8 ile aynı (medyan 0,00–0,01 mm); dudak ~1 mm değişiyor.
+    - 45° dudak hatası 2,38/1,61 → 1,73/0,88 mm. Alt dudak sınırına uzaklık 0,45–1,07 mm.
+    - Sivri 0; dudakta en büyük Laplace 0,87 mm'nin altında. 2.8'in göz çevresi zaten 0,98 mm, yani eşiğe yakın.
+    - Köşede 90°'yi aşan dönme 4+2 → 2+0 üçgen; sağ köşede 45–90° arası dönen üçgen 17 → 23.
+  - Ağırlıklar (ışın bağı 5, B'de dudak 10, maske) Set A'da seçildi: sivri payı ve fotoğraf artığı. Set B yalnız varyantlar arasında karar için.
+- **Set B** (prototip, `20261215-100627`):
+
+  | Ölçü | 2.8 | Öneri |
+  |---|---|---|
+  | Yüz noktası (mm) | 1,687 | **1,484** |
+  | Dudak: ön / sağ 45° / sol 45° / alt / üst (mm) | 1,51 / 2,66 / 2,14 / 1,67 / 1,41 | 0,80 / 2,16 / 1,69 / 1,21 / 0,75 |
+  | Profil burun konturu (mm) | 0,659 | 0,677 |
+  | ±90° IoU | 0,949 | 0,949 |
+  | Burun genişliği / kanat konumu (mm) | 1,01 / 1,30 | 0,93 / 0,90 |
+  | ΔE2000 (göreli) | 5,681 (5,493) | 5,871 (5,586) |
+  | Keskinlik | 0,959 | 0,974 |
+  | Kapak açıklığı farkı (mm) | 0,763 | 0,697 |
+  | Burun deliği IoU | 0,604 | 0,716 |
+  | Kusur | 0 | 0 |
+
+  - **Göreli ΔE artışı ölçümün kamerasından geliyor.** Set B'de her fotoğrafın kamerası göz ve dudak noktalarından kuruluyor; dudak oturunca kamera 0,3–1,3° döndü.
+    - Modelin göz çevresi değişmedi: geometri 0,000 mm, doku farkı 0,38/255 (alındaki temel farkla aynı).
+    - Dudakta göreli ΔE 5,94 → 5,66. Göz çevresinde 5,49 → 5,69, ama göz noktası hatası iyileşti (önde 1,11 → 0,91 mm).
+  - **Karşılaştırma:**
+    - Şekil ve ifade birlikte (tek adım): yüz noktası 1,437 mm, profil 0,604 mm, ama bütün kafa oynuyor; göreli ΔE 5,683.
+    - İfadesiz: 2 sivri.
+  - Süre: akış 55 → 62 sn.
+- **Eren'in gözle kontrolü (prototip, 15 Aralık):** "dudak önden güzel ama 45 ve 90 da hiç alakası yok. renkte sorun yok."
+  - Sorun ağız köşesinde: "fazla geride, çökük". 2.8'de de aynı.
+- **Köşe tanısı (Set A):**
+  - Taramada köşenin yanındaki yanak Yol 1'den 2,5–4 mm önde, dudaklar 2–5 mm geride. Yol 1'de köşe yanaktan ~3 mm öndeydi; kayıt köşeyi bu ikisinin arasında büküyor.
+  - 90°'den bakınca köşe çevresinde (8 mm) arkasını dönen yüz: Yol 1'de 0; 2.8'de sağda 29 (41 mm²), solda 18 (14 mm²).
+    - Bu yüzlerin normali yana ve öne bakarken (−0,3, −0,5, 0,85) aşağı dönüyor (0,1, −0,9, 0,4). Yandan bakınca köşenin altı karanlık bir girinti gibi görünüyor.
+    - Dönme şekil aşamasında başlıyor (10–11 yüz), ofset aşamasında büyüyor.
+  - Tarama bu yüzleri iyi görüyor: 18–24 kamera, en dik bakış ~50°, gürültü 0,5–0,6 mm (başka yerlerle aynı). Ama köşe üçgenleri küçük (1–8 mm²); 0,5 mm'lik gürültü normallerini onlarca derece döndürebilir.
+  - Videonun köşeyi kendi tarafından gören kareleriyle üçgenlenen dış köşenin (61, 291) derinliği modelle ±0,7 mm tutuyor.
+  - Denenenler:
+    - Köşe diskini veri teriminden çıkarmak: sağda 41 → 18 mm², solda değişmedi.
+    - Yarığı veri teriminden çıkarmak: etkisiz.
+- **Öneriye ek: köşe bölgesi bütün olarak taşınır.**
+  - Bölge: köşeye 4 mm içinde tam, 7,5 mm'de sıfır (FLAME şablonunda). Göz bölgesi düzeneğiyle taşınır:
+    - aşama A'da bölgenin, çekirdeğinin ortalama hareketinden ayrılması cezalı;
+    - aşama B'de yalnız öteleme;
+    - veri terimine girmez.
+  - Köşe Yol 1'deki biçimini korur; yeri çevresinden ve köşe noktasından gelir.
+  - **Set A:**
+    - Yandan arkasını dönen köşe yüzü: sağda 41 → 8 mm², solda 14 → 7 mm².
+    - Köşenin 10 mm içinde normali 45°'den çok dönen üçgen 26 → 0. Köşe yanağın 3–4 mm önünde, Yol 1'deki gibi.
+    - Köşenin yanındaki yanak taramaya 0,4 mm içinde oturuyor.
+    - Bölge boyu (3/6, 4/7,5, 5/9 mm) sonucu az değiştiriyor; ortadaki seçildi (Set A'da).
+  - **Set B** (`20261215-103945`, dudak + köşe):
+    - Yüz noktası 1,687 → 1,468 mm.
+    - Dudak hatası önde / sağ 45° / sol 45°: 1,51 / 2,66 / 2,14 → 0,82 / 2,23 / 1,63 mm.
+    - Göreli ΔE 5,493 → 5,515. Burun genişliği 1,005 → 1,005; kanat konumu 1,296 → 0,885.
+    - Profil 0,659 → 0,673 mm; keskinlik 0,989; 0 kusur. Akış 62,7 sn.
+- **Eren'in gözle kontrolü (dudak + köşe, 15 Aralık):** "hala bir düzelme gözükmüyor".
+  - Kil modunda da köşe çökük, yani sorun biçimde, dokuda değil. Yol 1'de köşe "hafif geride".
+- **Köşede ölçülenler (Set A):** hepsi 1–2 mm'lik ve birbiriyle çelişen işaretler veriyor.
+  - Profil silüeti (videonun profil kareleri, baş maskesi, MediaPipe'sız): dudak ve çene burun ucuna göre 0,5–1,3 mm önde; dudak profili doğru.
+  - Dokulu çizimle kare karşılaştırması (aynı COLMAP kamerası, MediaPipe ikisinde birden): profile yakın karelerde köşe iki yanda da 1,1–1,7 mm geride. 40–60°'de işaret dönüyor; burun ucunda da ~2,5 mm kayma var.
+  - Köşeyi kendi tarafından gören karelerle üçgenleme: dış köşenin derinliği ±0,7 mm.
+  - Set A'nın "45°" fotoğrafları önden yalnız 16–28° dönük; köşe derinliği ayrılamıyor.
+  - Geniş halka (10–16 mm) düzlemine göre köşe diski modellerde taramadakinden daha çukur: 1 mm'den derin pay 0,25–0,36'ya karşı 0,20–0,26. Yol 1'de de öyle.
+- **Köşeyi öne getirme denemeleri** (yanakla dudak arasındaki göreli derinliği en çok 0,5–1 mm oynattı):
+  - Köşe bölgesinin derinlik bağını kaldırmak.
+  - Köşeyi veriden çıkarıp bölgesiz bırakmak (bükülme geri geliyor).
+  - Köşe kıvrımında eğriliği cezalandırmak (yüksek ağırlıkta 7 sivri).
+  - Köşenin çevresine göre derinliği şekil aşamasında FLAME'in kendi köşe biçiminden geliyor. Taramada köşede bir çukur var. Videoda köşe ancak sıyırarak görülüyor (kameralar göz hizasında, yükseklik −17° … +9°).
+- **Sonuç:** köşe için güvenilir bir hedef yok; elimizdeki veri köşeyi yandan ağız hizasında görmüyor.
+- **Karar (Eren, 15 Aralık):** dudak düzeltmesi uygulanır (köşe bölgesi olmadan); köşe ayrı iş (2.7c).
+- **Uygulama (`scan/register.py`):** `lip_stage` (dudak terimleri, alt yüz maskeli ifade tabanı) ve `register_stages` (A → A2 → B).
+  - Set A'da prototiple birebir aynı (en büyük fark 0,0000 mm).
+  - Set B (`20261215-112724`): prototiple aynı. Yüz noktası 1,484 mm, göreli ΔE 5,586, 0 kusur, akış 63 sn.
+
 **Sırada:**
-- Saç: A uygulandı (yukarıda); Eren'in gözle kontrolü (15 Aralık): iyi. B (yeniden çekim) konuşulacak. Sonra 2.7b ağız, 2.9 doku (fotoğraf kameraları kayıtlı yüzeye göre yeniden kurulur, video kareleri COLMAP kameralarıyla), 2.10 orkestratör.
+- Ağız (2.7b): dudak düzeltmesi uygulandı (Eren: önden güzel). Köşe 2.7c: yandan geride ve çökük, veri gerekiyor. Sonra 2.9 doku (fotoğraf kameraları kayıtlı yüzeye göre yeniden kurulur, video kareleri COLMAP kameralarıyla), 2.10 orkestratör.
+- Yeniden çekim (B): şimdilik bırakıldı (Eren, 15 Aralık). Hem saç (arka tur, üstten yay) hem ağız köşesi (iki yanda ağız hizasında 45° → 90° yay) için gerekli; zamanlaması Eren'in kararı.
 - Ölçüm kararı (Eren): ±90° IoU'ya saç girsin mi? Plan hedefi saç mesh'iyle ≥ 0,97 (§2.2). Şu an fotoğrafın saç pikselleri dışarıda, saç mesh'i çizilmiyor.
 - Faz 2'ye taşınanlar (A5 ≥ 3 artık Faz 2 kapısında):
   - Kulak: FLAME kulağı gerçek kulağa oturmuyor; iki açı kulağı farklı yere yapıştırıyor (1.7). Kalıcı çözüm taramadan geometri (2.7).
@@ -828,10 +931,21 @@ Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
   - ✔ 11 Aralık (`pipeline/scan/register.py`, `BURUN_SCAN_DIR`; tutmazsa Yol 1 kalır ve `SCAN_NOT_USED` uyarısı çıkar). Kurgu, bulgular ve Set B: Durum, 11 Aralık. Set B'de profil 1,229 → 0,635 mm, yüz noktası 1,632 → 1,670 mm, ΔE 5,533 → 5,654 (göreli 5,380 → 5,421), 0 kusur.
   - Eren'in gözle kontrolü (11 Aralık): genel olarak iyi. Ağız yanlardan biraz farklı duruyor, kendi ağzı gibi değil: tanı Durum'da (12 Aralık, ağız), düzeltme 2.7b.
   - Kaş kılları saç maskesine eklendi: taramada derinin 1–3 mm önünde yüzey veriyorlar.
-- [ ] 2.7b Ağız (Eren'in kararı, 11 Aralık: ayrı iş, 2.8'den sonra, 2.9'dan önce; 2.9 kameraları son geometriye göre kurar):
+- [x] 2.7b Ağız (Eren'in kararı, 11 Aralık: ayrı iş, 2.8'den sonra, 2.9'dan önce; 2.9 kameraları son geometriye göre kurar):
   - Geometri: kayıt alt dudağı geri alırken yukarı da kaydırıyor (teğet düzlem kısıtı dudakta ön kameradan eğik); ağız köşeleri yerinde kaldığı için köşe çevresi bükülüyor (4 ters üçgen).
-  - Öneri: ön kameraya dönük dudak noktaları (ışın ile normal arası < 45°) ön görüntüde, ağız köşeleri ve iç dudak teğet düzlemde; köşedeki kıvrım ayrıca giderilir. Deneme (Set B): yüz noktası 1,670 → 1,640 mm, önden dudak 1,482 → 1,336 mm (Yol 1 1,295), 1 sivri ("diğer", incelenecek).
+  - İlk öneri (12 Aralık): ön kameraya dönük dudak noktaları (ışın ile normal arası < 45°) ön görüntüde, ağız köşeleri ve iç dudak teğet düzlemde; köşedeki kıvrım ayrıca giderilir. Deneme (Set B): yüz noktası 1,670 → 1,640 mm, önden dudak 1,482 → 1,336 mm (Yol 1 1,295), 1 sivri ("diğer", incelenecek).
+  - Tanı (15 Aralık, 2.8'in kaydıyla): asıl neden dudak noktalarının Yol 1'in yerinde tutulması. Model dudakları ince: alt dudak yanlarda ~2,7 mm, üst dudak tepelerde ~1,4 mm. Fotoğraf, 45° fotoğrafları ve taramanın rengi aynı yönde (Durum, 15 Aralık: ağız).
+  - Öneri (15 Aralık): iki adım. Şekil 2.8'deki gibi; sonra yalnız alt yüz maskeli FLAME ifadesi ve ofset, bütün dudak noktaları ön fotoğrafın yüz noktasında. Set B (prototip): yüz noktası 1,687 → 1,484 mm, önden dudak 1,51 → 0,80 mm, 45°'lerde 2,66/2,14 → 2,16/1,69 mm, 0 kusur. Alın, göz, kulak ve boyun değişmiyor.
+  - Eren'in gözle kontrolü (15 Aralık): dudak önden güzel; 45° ve 90°'de köşe "fazla geride, çökük" (2.8'de de). Ek öneri: köşe bölgesi bütün olarak taşınır (Durum, 15 Aralık: ağız). Set B (dudak + köşe): yüz noktası 1,468 mm, göreli ΔE 5,515, 0 kusur. Eren (15 Aralık): köşede düzelme yok; kilde de çökük, Yol 1'de hafif geride.
+  - Karar (Eren, 15 Aralık): dudak düzeltmesi uygulanır; köşe bölgesi katılmaz. Köşe ayrı iş (2.7c).
+  - ✔ 15 Aralık, dudak (`scan/register.py`: `lip_stage`, `register_stages`; aşama A2). Set B (`20261215-112724`, prototiple birebir aynı):
+    - yüz noktası 1,687 → 1,484 mm;
+    - dudak önde / sağ 45° / sol 45° / alt / üst: 1,51 / 2,66 / 2,14 / 1,67 / 1,41 → 0,80 / 2,16 / 1,69 / 1,21 / 0,75 mm;
+    - burun genişliği 1,005 → 0,925 mm, kanat konumu 1,296 → 0,899 mm, burun deliği IoU 0,604 → 0,716;
+    - profil 0,659 → 0,677 mm, göreli ΔE 5,493 → 5,586 (ölçümün kamerası; modelin göz çevresi değişmedi), 0 kusur.
+    - Akış 55 → 63 sn.
   - Doku kayması 2.9'da: kameralar kayıtlı yüzeye göre yeniden kurulunca (deneme) göreli ΔE 5,421 → 4,902, dudak 5,90 → 5,42.
+- [ ] 2.7c Ağız köşesi: yandan (45°, 90°) fazla geride ve çökük (Eren, 15 Aralık; kilde de, Yol 1'de hafif). Köşenin çevresine göre derinliğini FLAME'in köşe biçimi veriyor, taramadaki çukur bunu büyütüyor; elimizdeki veri köşeyi yandan ağız hizasında görmüyor (Durum, 15 Aralık: ağız). Önerilen veri: yeniden çekimde (B) iki yanda ağız hizasında 45° → 90° yay. Zamanlaması Eren'in kararı.
 - [x] 2.8 Saç: taramanın saç bölgesi ayrı bir mesh olarak kesilir, sadeleştirilir ve `hair` düğümü olur. Saç bölgesi, saç maskelerinin karelere izdüşümüyle oylanarak bulunur.
   - ✔ 12 Aralık (`pipeline/scan/hair.py`; GLB'de `hair` düğümü, `export.zip`'te `hair.ply`; çıkmazsa `HAIR_NOT_USED`). Kurgu, bulgular ve Set B: Durum, 12 Aralık. Eren'in kararları: kayıt kafa derisini saçın altına çeker; görülmeyen kafa arkası FLAME'den ofset kabukla örtülür; renk taramanın nokta renklerinden. Set B'de ±90° IoU 0,916 → 0,949, 0 kusur; profil 0,635 → 0,659 mm, yüz noktası 1,670 → 1,687 mm, göreli ΔE 5,421 → 5,493.
   - Eren'in gözle kontrolü (12 Aralık): "genel olarak iyi. saçta ufak tefek bozulmalar var. kafanın tam ortasında arkadan öne doğru bi sivrileşme görüyorum. bir de bazı yerlerde deri gözüküyor gibi. arka tarafı da net değil" Tanı: Durum, 12 Aralık (saçın gözle kontrolü). Karar (Eren): A.

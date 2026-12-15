@@ -120,6 +120,101 @@ def test_on_kamera_pnp_burun_seklini_kullanmaz() -> None:
     )
 
 
+FRONT_R = np.diag([1.0, -1.0, -1.0])  # +z'den bakan kamera (x sağa, y aşağı), 0,6 m uzakta
+FRONT_T = np.array([0.0, 0.0, 0.6])
+FRONT_K = np.array([[2000.0, 0.0, 450.0], [0.0, 2000.0, 800.0], [0.0, 0.0, 1.0]])
+
+
+def _project(x: np.ndarray) -> np.ndarray:
+    xc = x @ FRONT_R.T + FRONT_T
+    return (xc @ FRONT_K.T)[:, :2] / xc[:, 2:3]
+
+
+def test_fotograf_hedefi_isinda_ve_ayni_derinlikte() -> None:
+    rng = np.random.default_rng(4)
+    pts = rng.normal(0.0, 0.02, (6, 3)) + np.array([0.0, 0.0, 0.08])
+    px = _project(pts + rng.normal(0.0, 0.002, pts.shape))
+    px[2] = np.nan
+
+    tg = register.photo_targets(pts, FRONT_R, FRONT_T, FRONT_K, px)
+
+    ok = np.arange(6) != 2
+    assert np.allclose(_project(tg[ok]), px[ok], atol=1e-9)
+    assert np.allclose((tg @ FRONT_R.T)[:, 2], (pts @ FRONT_R.T)[:, 2])  # aynı kamera derinliği
+    assert np.array_equal(tg[2], pts[2])  # pikseli olmayan nokta yerinde
+
+
+def test_alt_yuz_maskesi_goz_ve_alni_disarida_birakir() -> None:
+    from types import SimpleNamespace
+
+    v, f = _mesh()
+    cen = v[f].mean(axis=1)
+    spots = {2: [0.0, -0.03, 0.09], 133: [-0.015, 0.03, 0.09], 362: [0.015, 0.03, 0.09]}
+    face_idx = [int(np.argmin(np.linalg.norm(cen - np.array(p), axis=1))) for p in spots.values()]
+    emb = SimpleNamespace(mp_indices=np.array(list(spots)), face_indices=np.array(face_idx),
+                          bary_coords=np.full((3, 3), 1.0 / 3.0))  # fmt: skip
+    y_sub, y_eye = cen[face_idx[0], 1], cen[face_idx[1:], 1].mean()
+    top = y_sub + register.LIP_MASK_EYE_SHARE * (y_eye - y_sub)
+
+    mask = register.lower_face_mask(v, f, emb)
+
+    assert np.all(mask[v[:, 1] <= y_sub] == 1.0) and np.all(mask[v[:, 1] >= top] == 0.0)
+    mid = (v[:, 1] > y_sub) & (v[:, 1] < top)
+    order = np.argsort(v[mid, 1])
+    assert mid.any() and np.all(np.diff(mask[mid][order]) <= 1e-12)  # yukarı doğru azalır
+
+
+def test_dudak_asamasi_ifadeyle_on_fotografa_oturur() -> None:
+    from types import SimpleNamespace
+
+    v, f = _mesh(36, 48)
+    basis = _basis(v, f)
+    # "ifade": alt yüzün önünde yüzey boyunca (teğet) 2 mm yukarı kayma, dudağın sınırı fotoğrafta yukarıda gibi.
+    # Teğet: tarama yüzeyi değişmez, kaymayı yalnız yüz noktaları görür (şekil aşaması soğuramaz).
+    w = register._smoothstep((-v[:, 1] - 0.01) / 0.03) * register._smoothstep(v[:, 2] / 0.04)
+    n_v = register._vertex_normals(v, f)
+    up = np.array([0.0, 1.0, 0.0]) - n_v[:, 1:2] * n_v
+    up /= np.maximum(np.linalg.norm(up, axis=1, keepdims=True), 1e-12)
+    expr = (0.002 * w[:, None] * up)[:, :, None]
+    true = v + expr[:, :, 0]
+    pts, nrm = _surface_samples(true, f, per_face=8)
+    cen = v[f].mean(axis=1)
+    spots = ([0.0, -0.06, 0.08], [-0.015, -0.055, 0.08], [0.015, -0.055, 0.08])
+    lm_faces = np.array([int(np.argmin(np.linalg.norm(cen - np.array(p), axis=1))) for p in spots])
+    bary = np.full((3, 3), 1.0 / 3.0)
+    vn = register._vertex_normals(v, f)
+    normals = np.einsum("lk,lkc->lc", bary, vn[f[lm_faces]])
+    normals /= np.linalg.norm(normals, axis=1, keepdims=True)
+    terms = _terms(v, f, basis)
+    terms.lm_faces, terms.lm_bary = lm_faces, bary
+    terms.lm_targets = np.einsum("lk,lkc->lc", bary, v[f[lm_faces]])
+    terms.lm_dirs = register._tangent_frames(normals)
+    mp = np.array([17, 84, 314])
+    px = np.full((478, 2), np.nan)
+    px[mp] = _project(np.einsum("lk,lkc->lc", bary, true[f[lm_faces]]))
+    obs = SimpleNamespace(landmarks_px=px, valid=None, source="mediapipe")
+    p = register.RegistrationParams(shape_iters=6, offset_iters=4)
+
+    lips = register.lip_stage(terms, mp, normals, obs, (FRONT_R, FRONT_T, FRONT_K), expr, p)
+    prep = register.Prepared(v, f, terms, pts, nrm, {}, None, lips)
+    res = register.register_stages(prep, p)
+    without = register.register_stages(register.Prepared(v, f, terms, pts, nrm), p)
+
+    assert lips.info["landmarks"] == 3 and lips.info["oblique"] == 0
+    assert abs(res.report["lip_expression_change"] - 1.0) < 0.15  # ifade geri bulunur
+    assert register.lip_residual(prep, res.vertices)[0] < 0.1  # mm, ön fotoğrafa oturur
+    assert register.lip_residual(prep, without.vertices)[0] > 1.5  # aşamasız noktalar Yol 1'de kalır
+    upper = v[:, 1] > 0.02  # ifadenin dışı: A'daki gibi
+    assert np.abs(res.vertices[upper] - without.vertices[upper]).max() * 1000.0 < 0.05
+
+
+def test_dudak_noktalari_olcumle_ayni() -> None:
+    from app.eval.likeness import LIP_MP
+    from app.pipeline.flame.embedding import LIP_MP_SET
+
+    assert set(LIP_MP) == LIP_MP_SET
+
+
 def test_sac_alti_flamei_sacin_icine_ceker() -> None:
     from app.pipeline.scan.hair import signed_distance
 

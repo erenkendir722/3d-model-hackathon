@@ -9,8 +9,11 @@ noktalarınınki olmalı: Set A'da yüzeyi en iyi örten katı düzeltme 2,3° (
 2,34 → 2,86 mm büyütüyor. Kalan fark (alın +2, çene −1,5 mm) şekle geçer. Katı düzeltme isteğe bağlı
 (RegistrationParams.rigid).
 
-Kademeli serbestlik (plan 2.7):
+Kademeli serbestlik (plan 2.7, 2.7b):
   A. Şekil: FLAME'in 300 şekil bileşeni, Yol 1'in β'sından. Kapalı biçimde IRLS (her turda eşleşme yenilenir).
+  A2. Dudak (2.7b): şekil sabit; yalnız alt yüzde FLAME'in ifade bileşenleri (lower_face_mask), dudak noktaları ön
+     fotoğrafın yüz noktasında. Ön fotoğrafın PnP kamerası yoksa aşama yok, dudak noktaları Yol 1'de kalır.
+     Ayrıntı: lip_stage.
   B. Ofset: vertex başına yer değiştirme; seyrek doğrusal sistem, yine IRLS.
 Kayıplar:
   - Taramadan FLAME'e ve FLAME'den taramaya düzleme uzaklık, Huber. Yalnız saçsız noktalar (kare başına saç
@@ -19,7 +22,8 @@ Kayıplar:
     aynı ölçekte.
   - Yüz noktaları (gömme, kontur hariç; çene ucu dahil) Yol 1'deki yerlerinde, derinlikleri taramadan: gözler ve
     çene ucu ön fotoğrafın görüntüsünde (kamera ışını boyunca serbest), burun ve dudak Yol 1 yüzeyinin teğet
-    düzleminde (normal boyunca serbest). Ayrıntı: prepare_registration.
+    düzleminde (normal boyunca serbest). A2 ve B'de dudak noktaları ön fotoğrafın yüz noktasında. Ayrıntı:
+    prepare_registration, lip_stage.
   - Şekil öncülü β ~ N(0, 1); Laplace (aşama A'nın yüzeyine göre, düzgün ofset); ofsette teğet bileşene direnç
     (yüzey normali boyunca serbest: doku yüzeyde kaymasın); burunda yumuşak simetri (compute_mirror_map).
   - Taramanın zayıf olduğu yerde (en yakın saçsız nokta uzak: tepe ve saç altı, boynun altı, çene altı) Yol 1'e
@@ -75,6 +79,9 @@ ZONE_ARM_MM = 30.0  # kulak bölgesinin yarıçapı ölçeğinde: ölçek ve dö
 FRONT_PNP_NOSE_ANCHORS_MP = (9, 168, 2)
 FRONT_PNP_MIN_POINTS = 8
 FRONT_PNP_MAX_ROTATION_DEG = 15.0  # Yol 1'in ön kamerasından bundan çok dönerse PnP yanlış çözüm sayılır
+# Dudak aşamasının ifade maskesi (FLAME şablonunda, lower_face_mask): subnasale'nin altında tam, subnasale ile iç göz
+# köşeleri arasının bu payında sıfır. Göz, kaş ve alın ifadeyle oynamaz.
+LIP_MASK_EYE_SHARE = 0.6
 
 
 @dataclass(frozen=True)
@@ -128,6 +135,16 @@ class RegistrationParams:
     scalp: float = 3.0  # aşama B
     scalp_margin_mm: float = 1.0
     scalp_hysteresis_mm: float = 0.5
+    # Dudak aşaması (2.7b, lip_stage): alt yüz maskeli FLAME ifade bileşeni sayısı (0: aşama yok, 2.8'deki gibi).
+    lip_expressions: int = 100
+    # Işını Yol 1 normaline bundan eğik dudak noktası (köşeler, iç dudak) ışın boyunca Yol 1 derinliğine lip_ray
+    # ağırlıkla bağlı (mm² başına): ışın yüzeye teğet, derinliği tarama tek başına vermez.
+    lip_oblique_deg: float = 45.0
+    lip_ray: float = 5.0
+    # Aşama B'de dudak noktalarının ağırlığı (öteki noktalar landmark_offset). Set A'da 25'te dudakta sınırda bir
+    # sivri (fark Laplace'ı 1,02 mm, teğet kayma) çıkıyordu; 10'da dudakta en büyük < 0,87 mm, ön fotoğrafa artık
+    # 0,38 mm (25'te 0,26).
+    lip_offset: float = 10.0
 
 
 @dataclass
@@ -163,8 +180,10 @@ class SurfaceTerms:
     lm_bary: np.ndarray | None = None  # (L, 3)
     lm_targets: np.ndarray | None = None  # (L, 3) Yol 1'deki yerleri
     # (L, 2, 3) kaymanın cezalandığı iki doğrultu: ön kameranın görüntü düzlemi (camera_plane_dirs; ışın serbest)
-    # ya da Yol 1 yüzeyinin teğet düzlemi (normal serbest)
+    # ya da Yol 1 yüzeyinin teğet düzlemi (normal serbest). İkinci doğrultu sıfır olabilir: tek doğrultulu kısıt
+    # (dudak aşamasında eğik noktanın ışın boyunca derinliği).
     lm_dirs: np.ndarray | None = None
+    lm_scale: np.ndarray | None = None  # (L,) nokta başına ağırlık çarpanı (aşamanın ağırlığına); yoksa 1
     # Saç altı (Faz 2.8): gözlenen saç yüzeyi (metre) ve vertex başına [0, 1] ağırlık (veri terimine girmeyen yer)
     hair_vertices: np.ndarray | None = None
     hair_faces: np.ndarray | None = None
@@ -523,6 +542,124 @@ def front_camera_pnp(
     return R, t, info
 
 
+@dataclass
+class LipStage:
+    """Dudak aşamasının (2.7b) girdileri: A2'nin (alt yüz ifadesi) ve B'nin (ofset) terimleri."""
+
+    terms_expr: SurfaceTerms
+    terms_offset: SurfaceTerms
+    rows: np.ndarray  # (L,) bool: ön fotoğrafa taşınan dudak noktaları (lm satırları, ilk L)
+    info: dict[str, Any] = field(default_factory=dict)
+
+
+def lower_face_mask(template: np.ndarray, faces: np.ndarray, emb: Any) -> np.ndarray:
+    """(V,) [0, 1] dudak aşamasının ifade maskesi (FLAME şablonunda): subnasale'nin (MP 2) altında 1, subnasale ile
+    iç göz köşeleri (MP 133, 362) arasının LIP_MASK_EYE_SHARE'inde 0."""
+    tmpl = np.asarray(template, np.float64)
+    tri = tmpl[np.asarray(faces, np.int64)[emb.face_indices]]
+    pts = np.einsum("ki,kij->kj", np.asarray(emb.bary_coords, np.float64), tri)
+    row = {int(m): i for i, m in enumerate(emb.mp_indices)}
+    y_sub = pts[row[2], 1]
+    y_eye = (pts[row[133], 1] + pts[row[362], 1]) / 2.0
+    top = y_sub + LIP_MASK_EYE_SHARE * (y_eye - y_sub)
+    return 1.0 - _smoothstep((tmpl[:, 1] - y_sub) / (top - y_sub))
+
+
+def photo_targets(
+    points: np.ndarray, R: np.ndarray, t: np.ndarray, K: np.ndarray, pixels: np.ndarray
+) -> np.ndarray:
+    """(L, 3) noktaların fotoğraftaki karşılığı: pikselin kamera ışını üstünde, noktanın kamera derinliğinde
+    (X_c = R X + t). Pikseli sonlu olmayan nokta yerinde kalır."""
+    pts = np.asarray(points, np.float64)
+    px = np.asarray(pixels, np.float64)
+    ok = np.isfinite(px).all(axis=1)
+    homog = np.concatenate([np.where(ok[:, None], px, 0.0), np.ones((len(px), 1))], axis=1)
+    rays = homog @ np.linalg.inv(K).T
+    depth = (pts @ R.T + t)[:, 2:3]
+    moved = (rays * depth / rays[:, 2:3] - t) @ R
+    return np.where(ok[:, None], moved, pts)
+
+
+def lip_stage(
+    terms: SurfaceTerms,
+    mp_indices: np.ndarray,
+    normals: np.ndarray,
+    observation: Any,
+    camera: tuple[np.ndarray, np.ndarray, np.ndarray],
+    expr_basis: np.ndarray,
+    p: RegistrationParams,
+) -> LipStage:
+    """Dudak aşaması (2.7b). terms: aşama A'nınkiler (yüz noktaları Yol 1'de); mp_indices: lm satırlarının MediaPipe
+    indeksleri; normals: (L, 3) Yol 1 yüzeyinin birim normali; observation: ön fotoğrafın yüz noktaları; camera:
+    ön fotoğrafın (R, t, K)'sı (Yol 1'in son yüzeyiyle PnP); expr_basis: (V, 3, E) maskeli ifade tabanı.
+
+    Kayıt yüz noktalarını Yol 1'deki yerinde tutunca Yol 1'in dudak hatası kayda geçiyordu. Set A'nın ön
+    fotoğrafında Yol 1'in alt dudak noktaları (84, 314) 2,6–2,75 mm, 17 1,0 mm yukarıda; üst dudağın tepeleri (37,
+    267) 1,4 mm aşağıda: model dudakları ince. Kayıtlı yüzeyde taramanın renginden (a*) bulunan alt dudak sınırı da
+    noktaların 1,6–3,6 mm altındaydı; Set A'nın 45° fotoğrafları (kayıt kullanmaz) da aynı yönde.
+      - Dudak noktaları (LIP_MP_SET) ön fotoğrafın yüz noktasında, kamera ışını boyunca serbest. Işını Yol 1
+        normaline lip_oblique_deg'den eğik olanlar (köşeler, iç dudak) ışın boyunca Yol 1 derinliğine lip_ray ile
+        bağlı.
+      - Dudağı ifade bileşenleri kalınlaştırır, FLAME'in kendi biçiminde. Noktaları yalnız ofsetle çekmek kusur
+        sayacında dudakta 2 sivri veriyordu: FLAME'in dudak kenarları 2,5–6,5 mm, 2,7 mm uzatma vertex aralığını
+        eşitsizleştiriyor (fark Laplace'ının teğet bileşeni 1,1–1,4 mm, normal bileşeni 0,1–0,5 mm).
+      - Şekil A'daki gibi sabit, ifade alt yüzde: şekil ve ifade birlikte çözülünce dudak hedefi bütün kafayı
+        oynatıyordu (Set A'da kulak medyan 1,0–1,3 mm, alın 0,5 mm). Böyle alın, göz, kulak ve boyun A'daki gibi kalır
+        (medyan 0,00–0,01 mm).
+      - B'de dudak noktalarının ağırlığı lip_offset."""
+    from app.pipeline.flame.embedding import LIP_MP_SET
+
+    R, t, K = camera
+    L = len(mp_indices)
+    lips = np.isin(mp_indices, sorted(LIP_MP_SET))
+    px = np.asarray(observation.landmarks_px, np.float64)[mp_indices].copy()
+    valid = getattr(observation, "valid", None)
+    if valid is not None:
+        px[~np.asarray(valid, bool)[mp_indices]] = np.nan
+    px[~lips] = np.nan
+    rows = lips & np.isfinite(px).all(axis=1)
+    tg0 = np.asarray(terms.lm_targets, np.float64)
+    tg = photo_targets(tg0, R, t, K, px)
+    dirs = np.asarray(terms.lm_dirs, np.float64).copy()
+    dirs[rows] = camera_plane_dirs(tg[rows], R, t)
+    ray = (-R.T @ t)[None] - tg0
+    ray /= np.linalg.norm(ray, axis=1, keepdims=True)
+    angle = np.degrees(np.arccos(np.clip(np.abs(np.einsum("ij,ij->i", normals, ray)), 0.0, 1.0)))
+    oblique = np.flatnonzero(rows & (angle >= p.lip_oblique_deg))
+    depth_dirs = np.zeros((len(oblique), 2, 3))
+    depth_dirs[:, 0] = ray[oblique]
+    n_all = L + len(oblique)
+    scale_expr = np.ones(n_all)
+    scale_expr[L:] = p.lip_ray / p.landmark_shape if p.landmark_shape > 0 else 0.0
+    scale_offset = np.ones(n_all)
+    if p.landmark_offset > 0:
+        scale_offset[:L][rows] = p.lip_offset / p.landmark_offset
+        scale_offset[L:] = p.lip_ray / p.landmark_offset
+    common = {
+        **terms.__dict__,
+        "basis": expr_basis,
+        "coef0": np.zeros(expr_basis.shape[2]),
+        "lm_faces": np.concatenate([terms.lm_faces, terms.lm_faces[oblique]]),
+        "lm_bary": np.concatenate([terms.lm_bary, terms.lm_bary[oblique]]),
+        "lm_targets": np.concatenate([tg, tg0[oblique]]),
+        "lm_dirs": np.concatenate([dirs, depth_dirs]),
+    }
+    shift = np.linalg.norm(tg[rows] - tg0[rows], axis=1) * 1000.0
+    shift_mm = [round(float(np.median(shift)), 2), round(float(shift.max()), 2)] if len(shift) else []
+    info = {
+        "landmarks": int(rows.sum()),
+        "oblique": len(oblique),
+        "target_shift_mm": shift_mm,
+        "expressions": int(expr_basis.shape[2]),
+    }
+    return LipStage(
+        SurfaceTerms(**{**common, "lm_scale": scale_expr}),
+        SurfaceTerms(**{**common, "lm_scale": scale_offset}),
+        rows,
+        info,
+    )
+
+
 def _feature_rows(v: np.ndarray, faces: np.ndarray, terms: SurfaceTerms, weight: float) -> _Rows | None:
     """Yüz noktaları: gömülü noktanın Yol 1'deki yerinden lm_dirs doğrultularında kayması (mm, iki satır). Üçüncü
     doğrultu (kamera ışını ya da yüzey normali) serbest: orada yeri tarama verir."""
@@ -543,7 +680,10 @@ def _feature_rows(v: np.ndarray, faces: np.ndarray, terms: SurfaceTerms, weight:
     cols = np.repeat(3 * tri[:, :, None] + np.arange(3)[None, None, :], 2, axis=0).reshape(2 * L, 9)
     vals = (terms.lm_bary[:, None, :, None] * dirs[:, :, None, :]).reshape(2 * L, 9)
     A = sp.csr_matrix((vals.reshape(-1), (ri, cols.reshape(-1))), shape=(2 * L, 3 * nv))
-    return _Rows(A, res.reshape(-1), np.full(2 * L, float(weight)))
+    w = np.full(2 * L, float(weight))
+    if terms.lm_scale is not None:
+        w *= np.repeat(np.asarray(terms.lm_scale, np.float64), 2)
+    return _Rows(A, res.reshape(-1), w)
 
 
 def _scalp_points(terms: SurfaceTerms) -> np.ndarray | None:
@@ -993,6 +1133,7 @@ class Prepared:
     normals: np.ndarray
     info: dict[str, Any] = field(default_factory=dict)
     hair: Any = None  # hair.HairSurface (Faz 2.8); çıkarılamadıysa None
+    lips: LipStage | None = None  # dudak aşaması (2.7b); kurulamadıysa None (dudak noktaları Yol 1'de)
 
 
 def prepare_registration(
@@ -1106,7 +1247,8 @@ def prepare_registration(
     lm_targets = np.einsum("lk,lkc->lc", lm_bary, base[faces[lm_faces]])
     vn = _vertex_normals(base, faces)
     lm_n = np.einsum("lk,lkc->lc", lm_bary, vn[faces[lm_faces]])
-    lm_dirs = _tangent_frames(lm_n / np.maximum(np.linalg.norm(lm_n, axis=1, keepdims=True), 1e-12))
+    lm_n /= np.maximum(np.linalg.norm(lm_n, axis=1, keepdims=True), 1e-12)
+    lm_dirs = _tangent_frames(lm_n)
     front = (getattr(fit, "all_cameras", None) or {}).get("front")
     front_info: dict[str, Any] = {"source": "tangent"}
     if front is not None:
@@ -1144,6 +1286,27 @@ def prepare_registration(
         hair_faces=None if hair is None else hair.faces,
         scalp_weight=None if hair is None else scalp_weight,
     )
+    # Dudak aşaması (2.7b): ön fotoğrafın PnP kamerasıyla; katı düzeltme açıksa yok (A'nın düzeltmesi A2 ve B'ye
+    # taşınmaz).
+    lips: LipStage | None = None
+    lip_info: dict[str, Any] = {"used": False}
+    if p.lip_expressions > 0 and not p.rigid and front_info.get("source") == "pnp":
+        try:
+            n_expr = min(p.lip_expressions, data.shapedirs.shape[2] - 300)
+            if n_expr <= 0:
+                raise ValueError("FLAME tabanında ifade bileşeni yok")
+            expr = float(fit.scale_factor) * np.einsum(
+                "vck,dc->vdk", data.shapedirs[:, :, 300 : 300 + n_expr].astype(np.float64), R
+            )
+            expr[EYEBALL_FIRST_VERTEX:] = 0.0
+            expr *= lower_face_mask(tmpl, faces, emb)[:, None, None]
+            camera = (R_f, t_f, np.asarray(front["K"], np.float64))
+            lips = lip_stage(terms, emb.mp_indices[use], lm_n, front_observation, camera, expr, p)
+            lip_info = {"used": True, **lips.info}
+        except Exception:
+            log.exception("dudak aşaması kurulamadı: dudak noktaları Yol 1'in yerinde kalıyor")
+    elif p.lip_expressions > 0:
+        log.warning("dudak aşaması yok (ön fotoğrafın PnP kamerası yok): dudak noktaları Yol 1'de kalıyor")
     info = {
         "alignment": {"residual_mm": round(al.residual_mm, 3), "points": al.used, "scale": al.scale},
         "scan": {
@@ -1158,8 +1321,9 @@ def prepare_registration(
         "unseen_vertices": int((seen[:EYEBALL_FIRST_VERTEX] == 0).sum()),
         "hair_region_vertices": int((hair_share[:EYEBALL_FIRST_VERTEX] >= hi).sum()),
         "hair_surface": None if hair is None else hair.info,
+        "lip_stage": lip_info,
     }
-    return Prepared(base, faces, terms, pts, nrm, info, hair)
+    return Prepared(base, faces, terms, pts, nrm, info, hair, lips)
 
 
 def feature_drift(prep: Prepared, v: np.ndarray) -> dict[str, float]:
@@ -1193,6 +1357,55 @@ class ScanFit:
     hair: Any = None  # hair.HairSurface: gözlenen saç yüzeyi (güven, renk, deri kanıtı); çıkarılamadıysa None
 
 
+def register_stages(prep: Prepared, params: RegistrationParams | None = None) -> RegistrationResult:
+    """Kayıt aşamaları. Dudak aşaması yoksa register_surface tek çağrı (A + B). Varsa A (şekil, yüz noktaları Yol
+    1'de) → A2 (alt yüz ifadesi, dudak noktaları ön fotoğrafta) → B (ofset): her biri register_surface, bir öncekinin
+    yüzeyinden. Rapor A'nın şekil, A2'nin ifade ve B'nin ofset bilgisini birleştirir."""
+    import dataclasses
+
+    p = params or RegistrationParams()
+    if prep.lips is None:
+        return register_surface(prep.base, prep.faces, prep.terms, prep.points, prep.normals, p)
+    a = register_surface(
+        prep.base, prep.faces, prep.terms, prep.points, prep.normals, dataclasses.replace(p, offset_iters=0)
+    )
+    a2 = register_surface(
+        a.vertices.astype(np.float64), prep.faces, prep.lips.terms_expr, prep.points, prep.normals,
+        dataclasses.replace(p, offset_iters=0),
+    )  # fmt: skip
+    b = register_surface(
+        a2.vertices.astype(np.float64), prep.faces, prep.lips.terms_offset, prep.points, prep.normals,
+        dataclasses.replace(p, shape_iters=0),
+    )  # fmt: skip
+    report = {
+        **b.report,
+        "stage_a": a.report["stage_a"],
+        "stage_lip": a2.report["stage_a"],
+        "shape_change": a.report["shape_change"],
+        "shape_clamped": a.report["shape_clamped"],
+        "lip_expression_change": round(float(a2.report["shape_change"]), 3),
+        "lip_expression_clamped": a2.report["shape_clamped"],
+        "seconds": round(a.report["seconds"] + a2.report["seconds"] + b.report["seconds"], 2),
+        "flipped_vs_base": flipped_faces(prep.base, b.vertices.astype(np.float64), prep.faces),
+    }
+    if "scalp_before" in a.report:
+        report["scalp_before"] = a.report["scalp_before"]
+    return RegistrationResult(b.vertices, a.coef, b.offsets, a.rigid_deg, a.rigid_mm, report)
+
+
+def lip_residual(prep: Prepared, v: np.ndarray) -> list[float]:
+    """Ön fotoğrafa taşınan dudak noktalarının hedefe artığı (mm, kamera düzleminde): medyan ve en büyük."""
+    if prep.lips is None or not prep.lips.rows.any():
+        return []
+    t = prep.lips.terms_offset
+    rows = np.flatnonzero(prep.lips.rows)
+    faces, bary, targets, dirs = t.lm_faces, t.lm_bary, t.lm_targets, t.lm_dirs
+    assert faces is not None and bary is not None and targets is not None and dirs is not None
+    e = np.einsum("lk,lkc->lc", bary[rows], np.asarray(v, np.float64)[prep.faces[faces[rows]]])
+    r = np.linalg.norm(np.einsum("lac,lc->la", dirs[rows], e - targets[rows]), axis=1) * 1000.0
+    return [round(float(np.median(r)), 3), round(float(r.max()), 3)]
+
+
 def register_fit(
     fit: Any, work: Path, params: RegistrationParams | None = None, front_observation: Any = None
 ) -> ScanFit:
@@ -1203,13 +1416,14 @@ def register_fit(
     p = params or RegistrationParams()
     t0 = time.perf_counter()
     prep = prepare_registration(fit, work, p, front_observation)
-    res = register_surface(prep.base, prep.faces, prep.terms, prep.points, prep.normals, p)
+    res = register_stages(prep, p)
     out = res.vertices.astype(np.float64)
     pushed = keep_outside_eyeballs(prep.base, out)
     report = {
         **res.report,
         **prep.info,
         "feature_drift_mm": feature_drift(prep, out),
+        "lip_residual_mm": lip_residual(prep, out),
         "rigid_deg": round(res.rigid_deg, 3),
         "rigid_mm": round(res.rigid_mm, 3),
         "pushed_out_of_eyeballs": pushed,

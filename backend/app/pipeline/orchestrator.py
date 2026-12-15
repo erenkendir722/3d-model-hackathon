@@ -244,7 +244,8 @@ def _with_eyelids(ctx: Context, fit: Any) -> Any:
 def _with_scan(ctx: Context, fit: Any) -> Any:
     """Tarama verildiyse (BURUN_SCAN_DIR, Faz 2.7) kapaklı oturtma taramaya kaydedilir (scan/register.py): yüz,
     kulak ve boyun yüzeyi taramadan; yüz noktaları oturtmadaki yerinde (gözler ve çene ucu ön fotoğrafta),
-    derinlikleri taramadan; kapaklar oturtmadaki gibi; kafa derisi taramanın saç yüzeyinin içinde (Faz 2.8).
+    derinlikleri taramadan; dudak noktaları ön fotoğrafın yüz noktasında, dudak alt yüz ifadesiyle (Faz 2.7b);
+    kapaklar oturtmadaki gibi; kafa derisi taramanın saç yüzeyinin içinde (Faz 2.8).
     Kamera ve kanonik çerçeve değişmez. Kayıt tutmazsa Yol 1 kalır (SCAN_NOT_USED). Kayıt tutarsa taramanın
     saç mesh'i çıkarılır (_scan_hair)."""
     scan_dir = get_settings().scan_dir
@@ -261,14 +262,18 @@ def _with_scan(ctx: Context, fit: Any) -> Any:
         _check_geometry(vertices, fit.faces)
         pivot = flame_pivot(vertices)
         stage_a, stage_b = report.get("stage_a") or [{}], report.get("stage_b") or [{}]
+        lip = report.get("lip_stage") or {}
         log.info(
             "taramaya kayıt: hiza artığı %s mm · yüzey artığı %s → %s mm · |Δβ| %.1f · yüz noktasının ön "
-            "görüntüde kayması medyan %s mm · %s sn",
+            "görüntüde kayması medyan %s mm · dudak: %s nokta ön fotoğrafta, |Δψ| %s, artık %s mm · %s sn",
             report.get("alignment", {}).get("residual_mm"),
             stage_a[0].get("residual_mm"),
             stage_b[-1].get("residual_mm"),
             float(report.get("shape_change", float("nan"))),
             report.get("feature_drift_mm", {}).get("plane_median"),
+            lip.get("landmarks", 0) if lip.get("used") else 0,
+            report.get("lip_expression_change"),
+            report.get("lip_residual_mm"),
             report.get("seconds_total"),
         )
     except Exception:

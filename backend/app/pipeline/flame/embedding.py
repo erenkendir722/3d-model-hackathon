@@ -54,6 +54,8 @@ EYE_MP_SET = {
     33, 133, 159, 145, 158, 153, 173, 246,
     263, 362, 386, 374, 385, 380, 398, 466,
 }
+# Dudak: dış kontur (köşeler, üst dudağın tepeleri ve ortası, alt dudak) ve iç dudak (eval/likeness.LIP_MP ile aynı)
+LIP_MP_SET = {61, 291, 0, 17, 13, 14, 37, 267, 40, 270, 84, 314, 78, 308}
 EAR_JAW_ANCHOR_MP_SET = {234, 454, 132, 361, 152}
 CONTOUR_MP_SET = {
     152, 377, 400, 378, 379, 365, 397, 288, 361, 454,
