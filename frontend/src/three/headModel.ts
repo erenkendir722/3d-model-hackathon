@@ -27,12 +27,22 @@ export interface HeadModel {
   hasVertexColors: boolean;
 }
 
+/**
+ * Kafa dışındaki mesh (Faz 2.8: taramanın saçı, GLB'de `hair` düğümü). Deforme edilmez, düzenlemeye ve ölçüme girmez;
+ * görüntüleyici ve pafta kafayla birlikte çizer.
+ */
+export interface ExtraMesh extends HeadModel {
+  name: string;
+}
+
 export interface WeldGroups {
   /** vertex → grup; aynı konumdaki vertex'ler (UV dikişi kopyaları) aynı gruptadır. */
   groupOf: Uint32Array;
   groupCount: number;
 }
 
+/** GLB'de kafanın düğüm adı (docs/api.md, backend export.py). */
+export const HEAD_NODE_NAME = 'head';
 export const CLAY_COLOR = '#cbc2ba';
 const CLAY_ROUGHNESS = 0.85;
 const TEXTURE_ROUGHNESS = 0.9;
@@ -53,14 +63,28 @@ function textureOf(material: Material | Material[]): Texture | null {
   return (first as { map?: Texture | null } | undefined)?.map ?? null;
 }
 
-/** Sahnedeki en çok vertex'li mesh: kafa (FLAME dışa aktarımı tek mesh'tir). Dünya matrisleri güncellenir. */
+/** GLTFLoader tek primitive'li düğümde mesh'e düğümün adını verir; çok primitive'lide adı taşıyan üst gruptur. */
+function underHeadNode(object: Object3D): boolean {
+  for (let node: Object3D | null = object; node; node = node.parent) if (node.name === HEAD_NODE_NAME) return true;
+  return false;
+}
+
+function largest(meshes: Mesh[]): Mesh | null {
+  return meshes.reduce<Mesh | null>((best, mesh) => (best && vertexCount(best) >= vertexCount(mesh) ? best : mesh), null);
+}
+
+/**
+ * Kafa mesh'i: `head` düğümündeki (çok primitive'liyse en çok vertex'li) mesh; adlı düğüm yoksa sahnedeki en çok
+ * vertex'li mesh (eski ya da dışarıdan gelen GLB). Saç kafadan çok vertex'li olabilir: yalnız boyuta bakılamaz.
+ * Dünya matrisleri güncellenir.
+ */
 export function findHeadMesh(root: Object3D): Mesh | null {
   root.updateMatrixWorld(true);
   const meshes: Mesh[] = [];
   root.traverse((object) => {
     if (isMesh(object)) meshes.push(object);
   });
-  return meshes.reduce<Mesh | null>((best, mesh) => (best && vertexCount(best) >= vertexCount(mesh) ? best : mesh), null);
+  return largest(meshes.filter(underHeadNode)) ?? largest(meshes);
 }
 
 /**
@@ -76,6 +100,25 @@ export function extractHeadModel(root: Object3D): HeadModel | null {
   // GLB'deki normaller dikişteki kopyalar için ayrı ayrı hesaplanmış olabilir; ışıkta dikiş görünmesin.
   computeSeamlessNormals(geometry);
   return { geometry, map: textureOf(head.material), hasVertexColors: geometry.hasAttribute('color') };
+}
+
+/** Kafa dışındaki mesh'ler (ExtraMesh): kopya geometri, düğüm dönüşümü işlenmiş. Kafa yoksa boş. */
+export function extractExtraMeshes(root: Object3D): ExtraMesh[] {
+  const head = findHeadMesh(root);
+  if (!head) return [];
+  const extras: ExtraMesh[] = [];
+  root.traverse((object) => {
+    if (!isMesh(object) || object === head) return;
+    const geometry = object.geometry.clone();
+    if (!object.matrixWorld.equals(IDENTITY)) geometry.applyMatrix4(object.matrixWorld);
+    extras.push({
+      name: object.name,
+      geometry,
+      map: textureOf(object.material),
+      hasVertexColors: geometry.hasAttribute('color'),
+    });
+  });
+  return extras;
 }
 
 /** Aynı konumdaki vertex'leri gruplar. Konumlar 1 µm'lik ızgaraya yuvarlanarak karşılaştırılır. */

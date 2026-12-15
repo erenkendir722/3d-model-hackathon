@@ -27,6 +27,10 @@ Kayıplar:
   - Göz bölgesi (göz küresi ve kapaklar) göz başına bütün olarak taşınır: açıklık ve kapak çizgisi kapak
     oturtmasındaki gibi kalır (Faz 1.1, 1.8). Kirpikler taramayı bozar; kapaklar veri terimine girmez.
   - Kulak bölgesi kulak başına benzerlik dönüşümüyle (aşama B); şekil aşamasına kulak verisi girmez.
+  - Saç altında (Faz 2.8) FLAME, taramanın saç yüzeyinin (hair.observed_hair) en az scalp_margin_mm içinde: tek
+    yönlü terim, veri almayan vertex'lerde; çoğu aşama A'da (RegistrationParams.scalp_shape). Kayıt saç bölgesine
+    veri vermediği için orada FLAME Yol 1'e yaslanıyordu: Set A'da kafa arkasında saç Yol 1'in 3–16 mm içinde (kafa
+    önden arkaya FLAME öncülünden kısa).
 """
 
 from __future__ import annotations
@@ -111,6 +115,19 @@ class RegistrationParams:
     rigid: bool = False  # taramaya katı düzeltme (aşama A); varsayılan kapalı, yukarıdaki gerekçe
     rigid_prior: float = 1.0  # katı düzeltme öncülü: (100 mm kolda mm)² ve mm² başına
     shape_clamp: float = 3.0  # |β| sınırı (Yol 1 ile aynı)
+    # Saç altı (Faz 2.8): saç vertex'inin FLAME'in scalp_margin_mm'den az dışında kalması (mm²), en yakın FLAME
+    # vertex'i başına toplam; tek yönlü. Gereken içeri çekme çoğunlukla kafa arkasında (Set A'da saçın 3 mm'den fazla
+    # içeride kaldığı yerin %79–100'ü yön ±135–180°): kafa önden arkaya FLAME öncülünden kısa. Bu küresel bir şekil
+    # farkı: ağırlık çoğunlukla aşama A'da (şekil bileşenleri), aşama B'de küçük. Set A'da (kusur sayacı, eval/defects):
+    #   - yalnız aşama B, 100: 117 sivri (kısıt saç yüzeyinin çukurlarını ve veri/kulak bölgesiyle çatışmayı ofsete
+    #     basıyor; Laplace ×30, kısıt yüzeyini düzleştirme, saç altında düzgün RBF alanı, kayıttan sonra ayrı içeri
+    #     çekme denendi: 23–105 sivri),
+    #   - aşama A 100 (+ B 3): 2 sivri; 50: 1; 30: 0; 20: 0. Aşama A'da kulak Yol 1'e bağlanınca göz çevresi taramadan
+    #     0,39 → 0,65–0,94 mm uzaklaştı: bağlanmaz, kulak aşama B'de taramaya oturur (0,71 → 0,64 mm).
+    scalp_shape: float = 20.0  # aşama A
+    scalp: float = 3.0  # aşama B
+    scalp_margin_mm: float = 1.0
+    scalp_hysteresis_mm: float = 0.5
 
 
 @dataclass
@@ -121,6 +138,7 @@ class ScanPoints:
     normals: np.ndarray  # (N, 3)
     hair: np.ndarray  # (N,) saç oyu [0, 1]; oy veren kare yoksa NaN
     views: np.ndarray  # (N,) oy veren kare
+    colors: np.ndarray | None = None  # (N, 3) uint8 nokta rengi (video karelerinden, COLMAP'in ortalaması)
 
     def skin(self) -> np.ndarray:
         """(N,) saçsız ve en az iki karede oylanmış."""
@@ -147,6 +165,10 @@ class SurfaceTerms:
     # (L, 2, 3) kaymanın cezalandığı iki doğrultu: ön kameranın görüntü düzlemi (camera_plane_dirs; ışın serbest)
     # ya da Yol 1 yüzeyinin teğet düzlemi (normal serbest)
     lm_dirs: np.ndarray | None = None
+    # Saç altı (Faz 2.8): gözlenen saç yüzeyi (metre) ve vertex başına [0, 1] ağırlık (veri terimine girmeyen yer)
+    hair_vertices: np.ndarray | None = None
+    hair_faces: np.ndarray | None = None
+    scalp_weight: np.ndarray | None = None
 
 
 @dataclass
@@ -237,7 +259,12 @@ def load_scan_points(work: Path, cams: list[ScanCamera]) -> ScanPoints:
     if missing:
         write_scan_masks(work, names=missing, hair_only=True)
     vote, views = hair_votes(pts, sub_offsets, sub_indices, order, hair_dir)
-    return ScanPoints(pts, nrm, vote, views)
+    colors = (
+        np.clip(np.round(np.asarray(head.colors) * 255.0), 0, 255).astype(np.uint8)
+        if head.has_colors() and len(head.colors) == len(pts)
+        else None
+    )
+    return ScanPoints(pts, nrm, vote, views, colors)
 
 
 def voxel_points(
@@ -519,6 +546,63 @@ def _feature_rows(v: np.ndarray, faces: np.ndarray, terms: SurfaceTerms, weight:
     return _Rows(A, res.reshape(-1), np.full(2 * L, float(weight)))
 
 
+def _scalp_points(terms: SurfaceTerms) -> np.ndarray | None:
+    """Saç yüzeyinin vertex'leri (mm); saç ya da saç altı ağırlığı yoksa None."""
+    if terms.hair_vertices is None or terms.scalp_weight is None or len(terms.hair_vertices) == 0:
+        return None
+    if not (terms.scalp_weight > 0).any():
+        return None
+    return np.asarray(terms.hair_vertices, np.float64) * 1000.0
+
+
+def _scalp_rows(
+    v: np.ndarray,
+    faces: np.ndarray,
+    terms: SurfaceTerms,
+    hair_pts: np.ndarray,
+    p: RegistrationParams,
+    prev: np.ndarray | None,
+    weight: float,
+) -> tuple[_Rows | None, dict[str, Any], np.ndarray]:
+    """Saç altı (mm): saç vertex'i en yakın FLAME noktasının en az scalp_margin_mm dışında (FLAME normali yönünde).
+    Tek yönlü: ihlal eden saç vertex'i satır alır; önceki turda satır alan, payın scalp_hysteresis_mm içindeyken de
+    alır (yoksa Newton adımı vertex'i sınırın öte yanına atıp terimi düşürür, sonraki adım geri getirir: salınım).
+    Ağırlık FLAME üçgenindeki saç altı ağırlığıyla, en yakın vertex başına toplam weight. Dönen: satırlar, rapor ve
+    satır alan saç vertex'leri (sonraki tura)."""
+    import scipy.sparse as sp
+
+    from app.pipeline.scan.hair import REACH_IN_M
+
+    assert terms.scalp_weight is not None
+    q, fid = _closest_on_mesh(v, faces, terms.face_ok, hair_pts)
+    tri = faces[fid]
+    bary = _barycentric(q, v[tri[:, 0]], v[tri[:, 1]], v[tri[:, 2]])
+    fn = _face_normals(v, faces)[fid]
+    s = np.einsum("ij,ij->i", hair_pts - q, fn)  # + = saç FLAME'in dışında
+    w = (bary * terms.scalp_weight[tri]).sum(axis=1)
+    r = p.scalp_margin_mm - s  # + = ihlal
+    near = (np.abs(s) <= REACH_IN_M * 1000.0) & (w > 0)
+    act = near & (r > 0)
+    if prev is not None:
+        act |= near & prev & (r > -p.scalp_hysteresis_mm)
+    info = {
+        "scalp_hair_points": int(near.sum()),
+        "scalp_violations": int((near & (r > 0)).sum()),
+        "scalp_max_mm": round(float(r[near].max()), 2) if near.any() else 0.0,
+    }
+    idx = np.flatnonzero(act)
+    if not len(idx):
+        return None, info, act
+    nearest_v = tri[idx, np.argmax(bary[idx], axis=1)]
+    per_v = np.bincount(nearest_v, minlength=len(v)).astype(np.float64)
+    # r = m − n · (h − q(v + x)) = r0 + Σ_k b_k n · x_{f_k}
+    ri = np.repeat(np.arange(len(idx)), 9)
+    cols = (3 * tri[idx][:, :, None] + np.arange(3)[None, None, :]).reshape(len(idx), 9)
+    vals = (bary[idx][:, :, None] * fn[idx][:, None, :]).reshape(len(idx), 9)
+    A = sp.csr_matrix((vals.reshape(-1), (ri, cols.reshape(-1))), shape=(len(idx), 3 * len(v)))
+    return _Rows(A, r[idx], weight * w[idx] / per_v[nearest_v]), info, act
+
+
 def _tangent_blocks(normals: np.ndarray, tangential: float, normal: float) -> np.ndarray:
     """(V, 3, 3) vertex başına tangential · (I − n nᵀ) + normal · n nᵀ."""
     nn = normals[:, :, None] * normals[:, None, :]
@@ -612,15 +696,18 @@ def register_surface(
             **{**terms.__dict__, "lm_targets": np.asarray(terms.lm_targets, np.float64) * 1000.0}
         )
     tree = cKDTree(pts_all)
+    hair_pts = _scalp_points(terms) if p.scalp > 0 or p.scalp_shape > 0 else None
+    scalp_prev: np.ndarray | None = None
     rng = np.random.default_rng(0)
     sub = np.sort(rng.choice(len(pts_all), min(STAGE_A_POINTS, len(pts_all)), replace=False))
     lap = uniform_laplacian(faces, nv)
     sym = _sym_operator(nv, terms.sym_pairs) if terms.sym_pairs is not None and len(terms.sym_pairs) else None
     report: dict[str, Any] = {"points": len(pts_all), "stage_a": [], "stage_b": []}
+    if hair_pts is not None:
+        report["scalp_before"] = _scalp_rows(v0, faces, terms, hair_pts, p, None, 1.0)[1]
 
     # ---- aşama A: şekil (+ isteğe bağlı katı düzeltme)
     coef0 = np.asarray(terms.coef0, np.float64)
-    dcoef = np.zeros(K)
     R_acc, t_acc = np.eye(3), np.zeros(3)  # taramanın katı düzeltmesi (mm)
     center = pts_all.mean(axis=0) if p.rigid else None
     # eşleşmeden bağımsız düzenleyiciler, δ = Δβ'nın adımına göre: ½ δᵀ H_reg δ + δᵀ H_reg Δβ (+ öncül)
@@ -639,6 +726,9 @@ def register_surface(
     terms_a = terms
     if terms.shape_weight is not None:
         terms_a = SurfaceTerms(**{**terms.__dict__, "data_weight": terms.data_weight * terms.shape_weight})
+
+    dcoef = np.zeros(K)
+    scalp_prev_a: np.ndarray | None = None
     for it in range(p.shape_iters):
         pts = pts_all[sub] @ R_acc.T + t_acc
         nrm = nrm_all[sub] @ R_acc.T
@@ -650,6 +740,11 @@ def register_surface(
         fr = _feature_rows(v, faces, feat, p.landmark_shape)
         if fr is not None:
             rows.append(fr)
+        if hair_pts is not None and p.scalp_shape > 0:
+            sr, s_info, scalp_prev_a = _scalp_rows(v, faces, terms, hair_pts, p, scalp_prev_a, p.scalp_shape)
+            info = {**info, **s_info}
+            if sr is not None:
+                rows.append(sr)
         n_x = K + (6 if p.rigid else 0)
         H = np.zeros((n_x, n_x))
         g = np.zeros(n_x)
@@ -723,6 +818,11 @@ def register_surface(
         fr = _feature_rows(v, faces, feat, p.landmark_offset)
         if fr is not None:
             rows.append(fr)
+        if hair_pts is not None and p.scalp > 0:
+            sr, s_info, scalp_prev = _scalp_rows(v, faces, terms, hair_pts, p, scalp_prev, p.scalp)
+            info = {**info, **s_info}
+            if sr is not None:
+                rows.append(sr)
         H = reg.copy()
         g = reg @ x  # düzenleyiciler x'te: gradyan reg · x
         for rw in rows:
@@ -733,6 +833,8 @@ def register_surface(
         x = x + step
         report["stage_b"].append(info)
     v_b = v_a + x[: 3 * nv].reshape(nv, 3)
+    if hair_pts is not None:
+        report["scalp_after"] = _scalp_rows(v_b, faces, terms, hair_pts, p, None, 1.0)[1]
     theta = [x[a:b] for a, b in pairwise(zone_cols)]
     eye_t = theta[: len(terms.eye_zones)]
     ear_m = [
@@ -890,6 +992,7 @@ class Prepared:
     points: np.ndarray  # (N, 3) saçsız, vokselde ortalanmış tarama noktaları
     normals: np.ndarray
     info: dict[str, Any] = field(default_factory=dict)
+    hair: Any = None  # hair.HairSurface (Faz 2.8); çıkarılamadıysa None
 
 
 def prepare_registration(
@@ -944,9 +1047,40 @@ def prepare_registration(
     data_weight = 1.0 - np.max(np.stack(zones), axis=0)
     lo, hi = HAIR_REGION_SHARE
     data_weight *= 1.0 - _smoothstep((hair_share - lo) / (hi - lo))
-    seen = camera_visibility(base, faces, al.apply(np.stack([-c.R.T @ c.t for c in cams])))
+    cam_centers = al.apply(np.stack([-c.R.T @ c.t for c in cams]))
+    seen = camera_visibility(base, faces, cam_centers)
     data_weight *= _smoothstep(seen / VISIBLE_CAMERAS)
     data_weight[EYEBALL_FIRST_VERTEX:] = 0.0
+    # Saç altı (Faz 2.8): veri almayan yer (veri ağırlığı düşük ya da yakında saçsız nokta yok: kafanın yanında FLAME
+    # saçın 5–7 mm dışındayken saç payı 0, görünürlük tam; veri yine yok). Göz ve kulak bölgesi bütün olarak
+    # taşınır, dışarıda.
+    from scipy.spatial import cKDTree
+
+    near_skin, _ = cKDTree(pts).query(base, k=1)
+    lo_s, hi_s = p.support_mm
+    support = 1.0 - _smoothstep((near_skin * 1000.0 - lo_s) / (hi_s - lo_s))
+    scalp_weight = (1.0 - data_weight * support) * (1.0 - np.max(np.stack(zones), axis=0)) * (1.0 - ear)
+    scalp_weight[EYEBALL_FIRST_VERTEX:] = 0.0
+    hair = None
+    try:
+        from app.pipeline.fitting.eyelids import EYE_JOINT
+        from app.pipeline.scan.hair import POISSON_FILE, observed_hair
+
+        if scan.colors is None:
+            raise RuntimeError("tarama noktalarında renk yok")
+        joints = np.asarray(data.j_regressor, np.float64) @ base
+        hair = observed_hair(
+            work / "dense" / POISSON_FILE,
+            al.apply,
+            al.apply(scan.points),
+            scan.hair,
+            scan.colors,
+            eye_centers=np.stack([joints[EYE_JOINT[e]] for e in EYES]),
+            head_center=base[:EYEBALL_FIRST_VERTEX].mean(axis=0),
+            camera_centers=cam_centers,
+        )
+    except Exception:
+        log.exception("taramanın saç yüzeyi çıkarılamadı: kayıt saç altı terimsiz, model saçsız")
     names = _region_names() if p.region_weights or p.shape_region_weights else None
     for name, w in p.region_weights:
         data_weight[names == name] *= float(w)
@@ -1006,6 +1140,9 @@ def prepare_registration(
         lm_bary=lm_bary,
         lm_targets=lm_targets,
         lm_dirs=lm_dirs,
+        hair_vertices=None if hair is None else hair.vertices,
+        hair_faces=None if hair is None else hair.faces,
+        scalp_weight=None if hair is None else scalp_weight,
     )
     info = {
         "alignment": {"residual_mm": round(al.residual_mm, 3), "points": al.used, "scale": al.scale},
@@ -1020,8 +1157,9 @@ def prepare_registration(
         "front_camera": front_info,
         "unseen_vertices": int((seen[:EYEBALL_FIRST_VERTEX] == 0).sum()),
         "hair_region_vertices": int((hair_share[:EYEBALL_FIRST_VERTEX] >= hi).sum()),
+        "hair_surface": None if hair is None else hair.info,
     }
-    return Prepared(base, faces, terms, pts, nrm, info)
+    return Prepared(base, faces, terms, pts, nrm, info, hair)
 
 
 def feature_drift(prep: Prepared, v: np.ndarray) -> dict[str, float]:
@@ -1046,11 +1184,20 @@ def feature_drift(prep: Prepared, v: np.ndarray) -> dict[str, float]:
     }
 
 
+@dataclass
+class ScanFit:
+    """register_fit çıktısı (kanonik çerçeve, metre)."""
+
+    vertices: np.ndarray  # (5023, 3) float32 kayıtlı FLAME
+    report: dict[str, Any]
+    hair: Any = None  # hair.HairSurface: gözlenen saç yüzeyi (güven, renk, deri kanıtı); çıkarılamadıysa None
+
+
 def register_fit(
     fit: Any, work: Path, params: RegistrationParams | None = None, front_observation: Any = None
-) -> tuple[np.ndarray, dict[str, Any]]:
-    """Yol 1 oturtması + tarama iş klasörü (+ ön fotoğrafın yüz noktaları) → (5023, 3) kayıtlı vertex'ler
-    (kanonik çerçeve) ve rapor. Hata olursa istisna: çağıran Yol 1'de kalır."""
+) -> ScanFit:
+    """Yol 1 oturtması + tarama iş klasörü (+ ön fotoğrafın yüz noktaları) → kayıtlı vertex'ler, rapor ve taramanın
+    saç yüzeyi. Hata olursa istisna: çağıran Yol 1'de kalır."""
     from app.pipeline.fitting.eyelids import keep_outside_eyeballs
 
     p = params or RegistrationParams()
@@ -1070,4 +1217,4 @@ def register_fit(
         "regions_after": surface_report(out, prep.faces, prep.points, prep.normals, p.knn),
         "seconds_total": round(time.perf_counter() - t0, 1),
     }
-    return out.astype(np.float32), report
+    return ScanFit(out.astype(np.float32), report, prep.hair)

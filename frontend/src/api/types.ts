@@ -35,7 +35,8 @@ export type JobOnlyIssueCode =
   | 'TEXTURE_FALLBACK'
   | 'TEXTURE_DEGRADED'
   | 'VIDEO_NOT_USED'
-  | 'SCAN_NOT_USED';
+  | 'SCAN_NOT_USED'
+  | 'HAIR_NOT_USED';
 
 /** Akışın yedeğe düşmemesi için gereken bileşenler (backend/app/core/components.py COMPONENT_KEYS). */
 export type ComponentKey = 'pipeline' | 'flame' | 'mediapipe' | 'ultralytics' | 'yolo_pose' | 'yolo_seg';

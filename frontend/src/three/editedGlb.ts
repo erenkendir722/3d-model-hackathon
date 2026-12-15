@@ -11,7 +11,7 @@
 import { BufferAttribute, BufferGeometry, Matrix3, Matrix4, Quaternion, Vector3 } from 'three';
 import { TOOL_IDS } from '../config/tools';
 import { clampToolValue, createDeformer, type ToolValueInput } from '../features/deform/deformer';
-import { extractHeadModel, findHeadMesh } from './headModel';
+import { extractHeadModel, findHeadMesh, HEAD_NODE_NAME } from './headModel';
 
 export const GLB_MIME = 'model/gltf-binary';
 
@@ -52,6 +52,7 @@ interface GltfPrimitive {
   extensions?: Record<string, unknown>;
 }
 interface GltfNode {
+  name?: string;
   mesh?: number;
   children?: number[];
   matrix?: number[];
@@ -111,25 +112,28 @@ function localMatrix(node: GltfNode): Matrix4 {
 }
 
 /**
- * Görüntüleyicinin kafa saydığı primitive (findHeadMesh): varsayılan sahnedeki en çok vertex'li; eşitlikte ilk.
- * Sahne ağacı three.js'in gezdiği sırayla (derinlik öncelikli) dolaşılır; düğümün dünya matrisi de bulunur.
+ * Görüntüleyicinin kafa saydığı primitive (findHeadMesh): `head` düğümündeki en çok vertex'li; adlı düğüm yoksa
+ * sahnedeki en çok vertex'li; eşitlikte ilk. Sahne ağacı three.js'in gezdiği sırayla (derinlik öncelikli) dolaşılır;
+ * düğümün dünya matrisi de bulunur.
  */
 function headPrimitive(json: GltfJson): { primitive: GltfPrimitive; world: Matrix4 } | null {
   const roots = json.scenes?.[json.scene ?? 0]?.nodes;
   if (!roots) return null;
   // Atama iç fonksiyonda yapılıyor: tür, ilk değerle null'a daraltılmasın diye açıkça verilir.
-  let found = null as { primitive: GltfPrimitive; world: Matrix4; count: number } | null;
-  const visit = (index: number, parent: Matrix4, depth: number) => {
+  let found = null as { primitive: GltfPrimitive; world: Matrix4; count: number; named: boolean } | null;
+  const visit = (index: number, parent: Matrix4, depth: number, parentNamed: boolean) => {
     const node = json.nodes?.[index];
     if (!node || depth > 64) return;
     const world = parent.clone().multiply(localMatrix(node));
+    const named = parentNamed || node.name === HEAD_NODE_NAME;
     for (const primitive of node.mesh !== undefined ? (json.meshes?.[node.mesh]?.primitives ?? []) : []) {
       const count = json.accessors?.[primitive.attributes.POSITION]?.count ?? 0;
-      if (!found || count > found.count) found = { primitive, world, count };
+      const better = !found || (named && !found.named) || (named === found.named && count > found.count);
+      if (better) found = { primitive, world, count, named };
     }
-    for (const child of node.children ?? []) visit(child, world, depth + 1);
+    for (const child of node.children ?? []) visit(child, world, depth + 1, named);
   };
-  for (const root of roots) visit(root, new Matrix4(), 0);
+  for (const root of roots) visit(root, new Matrix4(), 0, false);
   return found;
 }
 

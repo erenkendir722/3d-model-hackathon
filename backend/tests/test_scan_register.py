@@ -120,6 +120,40 @@ def test_on_kamera_pnp_burun_seklini_kullanmaz() -> None:
     )
 
 
+def test_sac_alti_flamei_sacin_icine_ceker() -> None:
+    from app.pipeline.scan.hair import signed_distance
+
+    v, f = _mesh(32, 48)
+    top = v[:, 1] > 0.0
+    pts, nrm = _surface_samples(v, f)
+    skin = pts[:, 1] < -0.01  # tarama yalnız alt yarıda deri görüyor; tepe saç: veri yok
+    cap = f[top[f].all(axis=1)]
+    used = np.unique(cap)
+    remap = np.full(len(v), -1)
+    remap[used] = np.arange(len(used))
+    hair_v, hair_f = v[used] * 0.97, remap[cap]  # saç yüzeyi FLAME'in ~3 mm içinde (kayıttan önceki giriş)
+    terms = _terms(v, f, _basis(v, f))
+    terms.data_weight = (~top).astype(np.float64)
+    terms.hair_vertices, terms.hair_faces = hair_v, hair_f
+    terms.scalp_weight = top.astype(np.float64)
+    strong = register.RegistrationParams(shape_iters=3, offset_iters=8, scalp_shape=0.0, scalp=100.0)
+    default = register.RegistrationParams(shape_iters=3, offset_iters=8)
+
+    res = register.register_surface(v, f, terms, pts[skin], nrm[skin], strong)
+
+    sd = signed_distance(hair_v, res.vertices.astype(np.float64), f) * 1000.0  # + = saç FLAME'in dışında
+    assert np.percentile(sd, 1) > 0.9 and sd.min() > 0.8  # mm: FLAME saçın en az ~1 mm içinde
+    assert res.report["scalp_before"]["scalp_violations"] > 0
+    assert res.report["scalp_after"]["scalp_max_mm"] < 0.2
+    low = v[:, 1] < -0.03  # veri alan alt yarı yerinde
+    assert np.median(np.linalg.norm(res.vertices[low] - v[low], axis=1)) * 1000.0 < 0.1
+    # Varsayılan ağırlıklar (aşama A ağırlıklı, B hafif): giriş kalmaz, kalan pay sınırı saç itmesi kapatır
+    res = register.register_surface(v, f, terms, pts[skin], nrm[skin], default)
+    sd = signed_distance(hair_v, res.vertices.astype(np.float64), f) * 1000.0
+    assert sd.min() > 0.0 and np.median(sd) > 0.9
+    assert res.report["scalp_after"]["scalp_max_mm"] < 0.25 * res.report["scalp_before"]["scalp_max_mm"]
+
+
 def test_kulak_bolgesi_benzerlikle_tasinir() -> None:
     rng = np.random.default_rng(2)
     v = rng.normal(size=(50, 3)) * 10.0
