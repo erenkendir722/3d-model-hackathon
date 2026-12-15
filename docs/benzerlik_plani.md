@@ -637,9 +637,14 @@
 - Fotoğraflar arasında ton farkı var: sol 45° ön fotoğraftan burun kökünde +6,1, yan duvarda +3,0 L* açık; sağ 45° sırtta −3,2. Baskın görünüm değişince fark keskin kenar olur: sol kanadın %31'i geçiş bölgesinde ve oradaki fark medyan 9,5 L* (ön / sol 45°); kolumellada 14,7.
 - Konum kayması değil: görünümler yüzeyde birbirine göre medyan ≤ 0,06 mm, p90 ≤ 0,28 mm kayık (UV'de optik akış); kaydırınca fark azalmıyor (5,4 → 5,3 L*). Fark ışık ve pozlamadan.
 - Arka plan sızıntısı değil: baskın kaynak piksellerinin doku ön planı kenarına uzaklığı medyan 84–227 px.
+- **Video karelerini burundan çekmek denendi, geri alındı (Eren: "abi burun bozuluyo geri al değişiklikleri").** Burunda video kareleri yalnız fotoğrafların görmediği yerde kaldı: FLAME burun bölgesi, dışa 5 mm geçiş; fotoğrafların toplam ağırlığı 0,02'ye çıktıkça video ağırlığı 0'a indi.
+  - Sol kanatta video baskınlığı %15 → %1, sol yan duvarda %5 → 0. Burun ucunun alt kenarı (%3) ve kolumella (%1) videoda kaldı; ön fotoğraf oraları görmüyor.
+  - Set B (`20261215-165012`): ΔE 5,533 → 5,534 (göreli 5,380 → 5,380), keskinlik 0,954 → 0,954, burun deliği IoU 0,568 → 0,567; geometri aynı.
+  - Sol kanatta ön ile sol 45° arasındaki geçişte görünümler arası fark medyan 9,5 → 15,9 L*: video karesi bu geçişi yumuşatıyormuş.
+  - Geri almadan sonra Set B (`20261215-165621`): v1.1 ile birebir aynı.
 
 **Sırada:**
-- Doku, burun (Durum, 15 Aralık: doku tanısı): önce video kareleri burunda yalnız hiçbir fotoğrafın görmediği yerde kalır; yama kalırsa 45° fotoğraflar burunda ön fotoğrafın tonuna yerel olarak uydurulur. Her adım Set B'de ölçülür, Eren gözle bakar.
+- Doku, burun (Durum, 15 Aralık: doku tanısı): video karelerini burundan çekmek burnu bozdu, geri alındı. Kalan aday: 45° fotoğrafları ve video karelerini burunda ön fotoğrafın tonuna yerel olarak uydurmak. Yapılıp yapılmayacağı Eren'in kararı.
 - Faz 2'nin nasıl süreceği Eren'in kararı: tarama kaydı geri alındı (yukarıda). Burun profili ve çene taramadan güvenilir gelmedi; Yol 2'nin kalan parçaları (2.1–2.6) duruyor.
 - Yeniden çekim (B): şimdilik bırakıldı (Eren, 15 Aralık). Hem saç (arka tur, üstten yay) hem ağız köşesi (iki yanda ağız hizasında 45° → 90° yay) için gerekli; zamanlaması Eren'in kararı.
 - Ölçüm kararı (Eren): ±90° IoU'ya saç girsin mi? Plan hedefi saç mesh'iyle ≥ 0,97 (§2.2). Şu an fotoğrafın saç pikselleri dışarıda; saç mesh'i (2.8) 15 Aralık'ta geri alındı.
