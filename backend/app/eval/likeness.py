@@ -6,7 +6,8 @@ docs/benzerlik_plani.md §2.2 ve Faz 0.5. Her Set B fotoğrafı için:
 2. Kamera fotoğraftan kurulur. Odak EXIF'ten gelir (akışın varsayımı), poz PnP ile modelin kendi gömülü
    noktalarına bulunur. PnP burnun şekil noktalarını kullanmaz (göz, dudak, çene ucu, glabella, nasion, subnasale):
    burun hatası kameraya emilmesin. ±90° profilde YOLO-pose'un yakın taraf noktalarıyla PnP yapılır, ardından
-   kamera burunsuz ön kontura 2B hizalanır (texture/profile_align.register_profile). Ölçülen burun bandı hizaya girmez.
+   kamera burunsuz ön kontura 2B hizalanır (texture/profile_align.register_profile). Ölçülen burun bandı hizaya
+   girmez. Profil biçimi (tanı; eval/profile.py) kendi hizasıyla ölçülür: çene altı ve giysi de girmez.
 3. Model bu kameradan çizilir (render.py) ve fotoğrafla karşılaştırılır.
 4. Bir açının birden çok karesi varsa (`<açı>_2`, `<açı>_3` …) her kare kendi kamerasıyla ölçülür; açının sayıları
    karelerin ortalamasıdır (merge_frames).
@@ -65,6 +66,26 @@ NOSTRIL_VIEWS = ("front", "below")
 NOSTRIL_MARGIN_MM = 3.0  # arama bölgesi: çizimde görünen cep + bu kadar
 NOSTRIL_MIN_BLOB_MM2 = 3.0  # bundan küçük koyu leke delik sayılmaz
 NOSE_BASE_PARTS = ("tip_lobule", "columella", "alar_left", "alar_right", "alar_base_left", "alar_base_right")
+
+# Profil biçiminin (eval/profile.py) çene penceresi için modelin alt dudak noktası (MediaPipe gömmesi)
+PROFILE_SHAPE_MP = {"lower_lip": (17,)}
+# Profil biçimi farkları (model − foto; eval/profile.py), işaretli: çene burun ucuna göre (+ = model önde), burun
+# bölümleri fotoğraf silüetine göre (+ = model dışarıda). Tanı, hedefsiz. Burun bölümleri gözle doğrulanmadı: v1.1'in
+# burnunu basık ölçüyor, Eren kilde iyi buldu (15 Aralık).
+PROFILE_SHAPE_KEYS = (
+    "profile_chin_signed_mm",
+    "profile_chin_angle_signed_deg",
+    "profile_nose_root_signed_mm",
+    "profile_nose_dorsum_signed_mm",
+    "profile_nose_tip_signed_mm",
+    "profile_nose_columella_signed_mm",
+)
+# Profil biçiminin hizasında (profile_shape_errors) modelin konturu çene ucunun bu kadar üstünde biter
+# (glabella–çene açıklığının oranı). Ana ölçülerin hizası akışın varsayılanında kalır (0,10 alta). Çene altında yaka,
+# boyun ya da giysi kareden kareye değişir: Set B'de aynı pozun üç karesinde ana hizanın ölçeği 0,99 ile 1,08
+# arasında oynuyor, burun konturu da onu izliyor (aynı pozda 0,8–2,2 mm). Çene altı çıkınca v1.1'in ölçeği altı karede
+# 0,98–1,00. Ana ölçüye alınmadı: v1.1'in burun konturu 1,23 → 2,30 mm oluyor, Eren kilde burnu iyi buldu (15 Aralık).
+PROFILE_SHAPE_BELOW_CHIN = -0.05
 
 MIN_PNP_POINTS = 6
 # YOLO-pose'un (profil) 18 noktasının çoğu burunda. PnP yalnız burun dışı yakın taraf noktalarını kullanır: burun
@@ -138,6 +159,7 @@ FRAME_SPREAD_KEYS = (
     "nose_width_mm",
     "alar_position_mm",
     "sharpness_ratio",
+    *PROFILE_SHAPE_KEYS,
 )
 
 
@@ -315,10 +337,15 @@ def estimate_camera(
 
 
 def align_profile_camera(
-    cam: Camera, model: EvalModel, flame_faces: np.ndarray, person: np.ndarray
+    cam: Camera,
+    model: EvalModel,
+    flame_faces: np.ndarray,
+    person: np.ndarray,
+    below_chin: float | None = None,
 ) -> tuple[Camera, dict[str, Any]]:
     """±90°: PnP kamerasını burunsuz ön kontura (alından çeneye) 2B benzerlikle hizalar
-    (texture/profile_align.register_profile). Ölçülen burun bandı hizaya girmez.
+    (texture/profile_align.register_profile). Ölçülen burun bandı hizaya girmez. below_chin: modelin konturu çene
+    ucunun bu kadar altında biter (glabella–çene açıklığının oranı); None → akışın varsayılanı.
 
     Düzlem dışı açılar (yükseklik, sapma) PnP'den kalır ve zayıf belirlidir: gerçek profillerde yüksekliği ±10°
     oynatmak burun kontur hatasını ±0,1 mm, IoU'yu 0,85–0,92 arasında değiştirdi (8 Aralık). Hizanın gerektirdiği
@@ -326,7 +353,12 @@ def align_profile_camera(
     from app.pipeline.texture.profile_align import flame_profile_anchors, register_profile
 
     anchors = flame_profile_anchors(model.flame_vertices, flame_faces)
-    reg = register_profile(model.flame_vertices, flame_faces, cam, person, anchors) if anchors else None
+    extra = {} if below_chin is None else {"below_chin": below_chin}
+    reg = (
+        register_profile(model.flame_vertices, flame_faces, cam, person, anchors, **extra)
+        if anchors
+        else None
+    )
     if reg is None:
         return cam, {"method": "pnp (contour alignment failed)"}
     return reg.camera, {
@@ -614,6 +646,24 @@ def ridge_errors(obs: Any, cam: Camera, points: np.ndarray, mp_indices: np.ndarr
     }
 
 
+def profile_shape_priors(
+    model: EvalModel, flame_faces: np.ndarray, anchors: dict[str, np.ndarray]
+) -> dict[str, np.ndarray] | None:
+    """Profil biçiminin çene pencereleri için modelin noktaları (3B, metre): profil hizasının noktaları
+    (glabella, nasion, pronasale, subnasale, çene ucu) ve gömmeden alt dudak (PROFILE_SHAPE_MP)."""
+    from app.pipeline.flame.embedding import load_mp_flame_embedding
+
+    emb = load_mp_flame_embedding()
+    mp = [int(m) for m in np.asarray(emb.mp_indices)]
+    if any(m not in mp for ids in PROFILE_SHAPE_MP.values() for m in ids):
+        return None
+    pts = emb.evaluate_numpy(model.flame_vertices, flame_faces)
+    out = {k: np.asarray(v, np.float64) for k, v in anchors.items()}
+    for name, ids in PROFILE_SHAPE_MP.items():
+        out[name] = np.mean([pts[mp.index(m)] for m in ids], axis=0).astype(np.float64)
+    return out
+
+
 def profile_errors(
     model: EvalModel,
     flame_faces: np.ndarray,
@@ -656,6 +706,59 @@ def profile_errors(
         if iou is not None:
             out["profile_iou"] = iou
     return out
+
+
+def profile_shape_errors(
+    model: EvalModel,
+    flame_faces: np.ndarray,
+    cam: Camera,
+    renderer: Any,
+    photo_rgb: np.ndarray,
+    masks: Any,
+) -> dict[str, float]:
+    """±90° profil biçimi, tanı (eval/profile.py): çene burun ucuna göre ve burnun bölümleri, model − foto.
+
+    Kendi hizasıyla ölçülür: PnP kamerası (cam) giysisiz kişi maskesine, çene altı olmadan hizalanır
+    (PROFILE_SHAPE_BELOW_CHIN; ana ölçülerin hizası çene altını kullanır ve ölçeği kareden kareye oynar). Fotoğraf
+    maskesi görüntünün kenarına oturtulur (profile.refine_silhouette; giysi kesin arka plan). renderer: modelin
+    render.Renderer'ı. Hiza tutmazsa ya da noktalar kameranın arkasına düşerse boş."""
+    from app.eval import profile
+    from app.pipeline.flame.embedding import find_anatomical_flame_vertices
+    from app.pipeline.texture.profile_align import flame_profile_anchors
+
+    clothes = getattr(masks, "clothes", None)
+    person = masks.person if clothes is None else masks.person & ~clothes  # modelde giysi yok
+    cam, info = align_profile_camera(cam, model, flame_faces, person, PROFILE_SHAPE_BELOW_CHIN)
+    anchors = flame_profile_anchors(model.flame_vertices, flame_faces)
+    priors = profile_shape_priors(model, flame_faces, anchors) if anchors else None
+    if info["method"] != "pnp+contour" or anchors is None or priors is None:
+        return {}
+    lms = find_anatomical_flame_vertices()
+    tip = anchors["pronasale"]
+    points = np.stack(
+        [
+            *(priors[n] for n in profile.CHIN_PRIORS),
+            *(model.flame_vertices[lms[n]] for n in profile.NOSE_POINTS),
+            model.flame_vertices[:FLAME_HEAD_VERTEX_COUNT].mean(axis=0),
+            tip,
+            tip + np.array([0.0, 0.0, 0.01]),  # kameranın ön yönü: burun ucunda +Z (ileri)
+        ]
+    )
+    pts_px, pts_z = project(points, cam)
+    if (pts_z <= 0).any():
+        return {}
+    pts_px = pts_px.astype(np.float64)
+    k, n = len(profile.CHIN_PRIORS), len(profile.NOSE_POINTS)
+    priors_px = dict(zip(profile.CHIN_PRIORS, pts_px[:k], strict=True))
+    nose_px = dict(zip(profile.NOSE_POINTS, pts_px[k : k + n], strict=True))
+    face_right = bool(pts_px[-2][0] > pts_px[-3][0])
+    px_per_mm = cam.K[0, 0] / float(pts_z[-2]) / 1000.0
+    mesh = metrics.largest_component(renderer.render(cam, color=False).hit)
+    photo = metrics.largest_component(person)
+    if photo_rgb.shape[:2] == photo.shape:
+        photo = metrics.largest_component(profile.refine_silhouette(photo_rgb, photo, px_per_mm, clothes))
+    ahead = pts_px[-1] - pts_px[-2]
+    return profile.shape_errors(photo, mesh, face_right, priors_px, nose_px, ahead, px_per_mm)
 
 
 def color_errors(render: Render, photo_rgb: np.ndarray, masks: Any, regions: np.ndarray) -> dict[str, Any]:
@@ -795,6 +898,7 @@ def evaluate_view(slot: str, path: Path, model: EvalModel, context: dict[str, An
     cam, n_points, resid_px, nose_used = fit
     masks = segmentation.segment(rgb)
     profile_info: dict[str, Any] = {"method": "pnp"}
+    pnp_cam = cam
     if slot in PROFILE_VIEWS:
         cam, profile_info = align_profile_camera(cam, model, flame_faces, masks.person)
     render = context["renderer"].render(cam)
@@ -822,6 +926,7 @@ def evaluate_view(slot: str, path: Path, model: EvalModel, context: dict[str, An
         out.update(ridge_errors(obs, cam, points, emb.mp_indices))
     if slot in PROFILE_VIEWS:
         out.update(profile_errors(model, flame_faces, cam, render, masks.person, masks.hair))
+        out.update(profile_shape_errors(model, flame_faces, pnp_cam, context["renderer"], rgb, masks))
     out.update(color_errors(render, rgb, masks, region_map(render, flame_faces, context["labels"])))
     if slot in NOSTRIL_VIEWS:
         out.update(
@@ -863,6 +968,8 @@ def summarize(views: dict[str, dict[str, Any]], defects: dict[str, Any]) -> dict
         "profile_contour_signed_mm": mean(_values(views, "profile_contour_signed_mm", PROFILE_VIEWS)),
         "profile_contour_max_mm": max(_values(views, "profile_contour_max_mm", PROFILE_VIEWS), default=None),
         "profile_iou": mean(_values(views, "profile_iou", PROFILE_VIEWS)),
+        # Profil biçimi (model − foto; eval/profile.py): iki profilin ortalaması, işaretli. Hedefsiz, tanı.
+        **{k: mean(_values(views, k, PROFILE_VIEWS)) for k in PROFILE_SHAPE_KEYS},
         "nose_width_mm": mean(_values(views, "nose_width_mm", NOSE_BASE_VIEWS)),
         "nose_width_signed_mm": mean(_values(views, "nose_width_signed_mm", NOSE_BASE_VIEWS)),
         "alar_position_mm": mean(_values(views, "alar_position_mm", NOSE_BASE_VIEWS)),

@@ -44,6 +44,7 @@ class Masks:
     has_yolo: bool = False
     mp_face_skin: np.ndarray | None = None  # (H, W) bool: MediaPipe face-skin (YOLO'dan bağımsız)
     body_skin: np.ndarray | None = None     # (H, W) bool: MediaPipe body-skin (boyun vb.)
+    clothes: np.ndarray | None = None       # (H, W) bool: MediaPipe giysi (yaka silüete karışabilir)
 
 
 @lru_cache(maxsize=1)
@@ -142,6 +143,7 @@ def segment(image_rgb: np.ndarray, use_yolo: bool = True) -> Masks:
     mp_hair = cat == 1
     mp_body_skin = cat == 2
     mp_face_skin = cat == 3
+    mp_clothes = cat == 4
 
     if use_yolo:
         yolo_out = _run_yolo_seg(image_rgb)
@@ -172,6 +174,7 @@ def segment(image_rgb: np.ndarray, use_yolo: bool = True) -> Masks:
                     has_yolo=True,
                     mp_face_skin=mp_face_skin,
                     body_skin=mp_body_skin,
+                    clothes=mp_clothes,
                 )
 
     return Masks(
@@ -181,4 +184,5 @@ def segment(image_rgb: np.ndarray, use_yolo: bool = True) -> Masks:
         has_yolo=False,
         mp_face_skin=mp_face_skin,
         body_skin=mp_body_skin,
+        clothes=mp_clothes,
     )

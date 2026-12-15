@@ -55,6 +55,15 @@ LABELS: dict[str, tuple[str, str]] = {  # anahtar → (Türkçe ad, birim)
     "ridge_lateral_mm": ("Burun sırtı yanal sapma", "mm"),
     "defects_total": ("Kusur (ters üçgen+delik+sivri)", ""),
 }
+# Profil biçimi (backend/app/eval/profile.py): model − foto, işaretli; hedefsiz, tanı
+PROFILE_SHAPE_LABELS: dict[str, tuple[str, str]] = {
+    "profile_chin_signed_mm": ("Çene, burun ucuna göre (+ = model önde)", "mm"),
+    "profile_chin_angle_signed_deg": ("  açı N'–Prn–Pg' (+ = modelde geniş)", "°"),
+    "profile_nose_root_signed_mm": ("Burun kökü (+ = model dışarıda)", "mm"),
+    "profile_nose_dorsum_signed_mm": ("Burun sırtı", "mm"),
+    "profile_nose_tip_signed_mm": ("Burun ucu", "mm"),
+    "profile_nose_columella_signed_mm": ("Kolumella", "mm"),
+}
 REGION_NAMES = {
     "alin": "alın",
     "yanak": "yanak",
@@ -198,6 +207,18 @@ def render_report(doc: dict[str, Any], json_path: Path, timings: dict[str, float
             lines.append(
                 f"  {'    işaretli (+ = model daha açık)':40} {_fmt(s['eye_aperture_signed_mm'], 'mm'):>10}"
             )
+    shape = [k for k in PROFILE_SHAPE_LABELS if s.get(k) is not None]
+    if shape:
+        lines += [
+            "",
+            "  Profil biçimi (±90°, model − foto, kendi hizasıyla; tanı, hedefsiz; burun gözle doğrulanmadı)",
+            f"  {'':40} {'ortalama':>10}  {'sağ':>7} {'sol':>7}",
+        ]
+        for key in shape:
+            label, unit = PROFILE_SHAPE_LABELS[key]
+            right = doc["views"].get("right90", {}).get(key)
+            left = doc["views"].get("left90", {}).get(key)
+            lines.append(f"  {label:40} {_fmt(s[key], unit):>10}  {_fmt(right):>7} {_fmt(left):>7}")
     regions = s.get("color_de2000_by_region") or {}
     if regions:
         lines += [

@@ -107,10 +107,13 @@ def register_profile(
     cam: Camera,
     person_mask: np.ndarray,
     anchors: dict[str, np.ndarray],
+    below_chin: float = 0.10,
 ) -> ProfileRegistration | None:
     """Profil kamerasını ön kontura hizalar. anchors: glabella, nasion, subnasale, chin, pronasale (3B, metre).
 
-    Hizalama tutmazsa (kısa kontur, sınır dışı ölçek/dönme, büyük artık) None: çağıran görünümü kullanmaz."""
+    Modelin konturu glabellanın 0,30 açıklık üstünden çene ucunun below_chin açıklık altına dek alınır (açıklık:
+    glabella–çene ucu satır farkı). Hizalama tutmazsa (kısa kontur, sınır dışı ölçek/dönme, büyük artık) None:
+    çağıran görünümü kullanmaz."""
     from scipy.spatial import cKDTree
 
     if person_mask.shape != (cam.height, cam.width) or abs(cam.K[0, 0] - cam.K[1, 1]) > 1e-3 * cam.K[0, 0]:
@@ -138,7 +141,7 @@ def register_profile(
     mr, mx = _front_contour(mesh_m, face_right)
     pr, pxs = _front_contour(photo_m, face_right)
     nose_lo, nose_hi = a["nasion"][1] - 0.05 * span, a["subnasale"][1] + 0.05 * span
-    sel_m = (mr > r_g - 0.30 * span) & (mr < r_c + 0.10 * span) & ~((mr > nose_lo) & (mr < nose_hi))
+    sel_m = (mr > r_g - 0.30 * span) & (mr < r_c + below_chin * span) & ~((mr > nose_lo) & (mr < nose_hi))
     sel_p = (pr > r_g - 0.60 * span) & (pr < r_c + 0.40 * span)
     if sel_m.sum() < MIN_CONTOUR_ROWS or sel_p.sum() < MIN_CONTOUR_ROWS:
         return None

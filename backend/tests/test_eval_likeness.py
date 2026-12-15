@@ -414,7 +414,7 @@ class _Scene:
         none = np.zeros(person.shape, bool)
         return SimpleNamespace(
             person=person, hair=none, face_skin=person, mp_face_skin=person, body_skin=none,
-            eyeglasses=None, eye=None, eyebrow=None,
+            eyeglasses=None, eye=None, eyebrow=None, clothes=none,
         )  # fmt: skip
 
 
@@ -464,6 +464,11 @@ def test_identical_model_scores_near_perfect(scene: _Scene, tmp_path: Path) -> N
     assert 0.9 < summary["sharpness_ratio"] < 1.1
     assert summary["defects_total"] == 0
     assert all(result["targets"][k]["met"] for k in ("landmark_mm", "profile_contour_mm", "defects_total"))
+    # Profil biçimi (tanı, kendi hizasıyla): aynı kafada burun bölümleri ve çene ~0
+    nose_keys = [k for k in likeness.PROFILE_SHAPE_KEYS if k.startswith("profile_nose_")]
+    assert all(abs(summary[k]) < 0.3 for k in nose_keys), {k: summary[k] for k in nose_keys}
+    if summary.get("profile_chin_signed_mm") is not None:  # Pg' teğete duyarlı: taban ~0,6 mm (Set B'de SD 0,65)
+        assert abs(summary["profile_chin_signed_mm"]) < 1.0
 
 
 @needs_flame
@@ -483,6 +488,10 @@ def test_nose_error_is_measured_not_absorbed_by_camera(scene: _Scene, tmp_path: 
         0.0, abs=0.3
     )  # kamera burnu kullanmaz
     assert nose["summary"]["profile_contour_mm"] > same["summary"]["profile_contour_mm"] + 0.4
+    # Profil biçimi: burun ucu bölümü öne taşar, burun kökü yerinde kalır
+    tip_key, root_key = "profile_nose_tip_signed_mm", "profile_nose_root_signed_mm"
+    assert nose["summary"][tip_key] > same["summary"][tip_key] + 0.8
+    assert abs(nose["summary"][root_key] - same["summary"][root_key]) < 0.4
     assert nose["summary"]["profile_contour_signed_mm"] > 0.4  # modelin burnu önde
     assert nose["summary"]["profile_contour_max_mm"] > 1.5  # uçtaki 2 mm, bant ortalamasında seyrelir
     assert nose["views"]["right90"]["landmark_nose_mm"] > same["views"]["right90"]["landmark_nose_mm"] + 0.3

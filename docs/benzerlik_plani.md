@@ -603,7 +603,43 @@
   - Set B (`20261215-143411`, `BURUN_SCAN_DIR` yok): v1.1 ile birebir aynı. Profil 1,229 mm, ±90° IoU 0,917, burun genişliği 1,112 mm, kanat 1,122 mm, ΔE 5,533 (göreli 5,380), keskinlik 0,954, yüz noktası 1,632 mm, burun deliği IoU 0,568, sırt 1,157 mm, 0 kusur. Akış 63 → 23 sn.
   - Faz 2 kapısı yine ✖ (profil ≤ 1 mm; yüz noktası ve renk Faz 1'den iyi olmalı).
 
+**15 Aralık, 3090: çene ve burun bölümü ölçüsü (Set B, tanı; akış ve ana ölçüler değişmedi).** Yeni ölçüler hedefsiz, `make eval` raporunda "Profil biçimi" altında. Doğrulama: v1.1'in çenesi ya da burun ucu 3B'de bilinen miktar oynatıldı ve gerçek Set B'nin altı profil karesinde ölçüldü.
+- **Burun bölümleri (`eval/profile.py`).** Modelin ön yolunun (silüet konturu) fotoğraf silüetine işaretli uzaklığı (+ = model dışarıda), FLAME'in anatomik noktalarıyla dört bölümde: kök, sırt, uç, kolumella. Fotoğraf maskesi önce görüntünün kenarına oturtulur (GrabCut; giysi dışarıda).
+  - Burun ucu 1,5 mm öne: uç +1,26 ± 0,03 mm, sırt +0,21, kolumella +0,28, kök 0. Çene 1,6–1,8 mm öne: burun bölümleri ≤ 0,2 mm.
+- **Çene: çene–burun açısı ∠N'–Prn–Pg'** (nasomental açı; mm karşılığı açı farkı × fotoğrafta |Prn–Pg'|). Noktalar her silüette ayrı bulunur; kamera hizası açıyı değiştirmez.
+  - Çene 1,6–1,8 mm öne: +1,75 ± 0,65 mm. Burun ucu 1,5 mm öne: −3,71 ± 0,44 mm. Ölçü çeneyle burnun dengesidir; burun bölümleriyle birlikte okunur.
+  - `right90`'ın ilk iki karesinde fotoğrafın çenesi pencerede tepe yapmıyor (çene altına yaka giriyor): sağ yan tek kareden.
+  - Denenip bırakılan iki tanım. Hizaya bağlı çene bölgesi: hiza çenedeki değişimin ~%80'ini yutuyor (+0,37 ± 0,21 mm), çünkü PnP çene ucunu, kontur hizası çenenin önünü kullanıyor. Sn köşeli yüz dışbükeyliği: burundan bağımsız (uç 1,5 mm öne: −0,30 ± 0,71 mm) ama Sn'nin derinliğine 1,6 kat bağlı; v1.1'in Sn'si fotoğraftakinden 0,7–2,4 mm sığ olduğu için çeneyi −4,2 mm gösterdi.
+- **Profil biçiminin kendi hizası; ana ölçüler değişmedi (Eren, 15 Aralık).** Profil biçimi PnP kamerasını ayrıca hizalar: hizaya çene altı girmez (modelin konturu çene ucunun glabella–çene açıklığının %5'i kadar üstünde biter, `PROFILE_SHAPE_BELOW_CHIN`), giysi (MediaPipe sınıf 4) fotoğrafın kişi maskesinden çıkar. Ana ölçülerin hizası eskisi gibi (çene altı dahil, %10 alta).
+  - Neden: aynı model, aynı poz, üç kare. Ana hizanın ölçeği sağda 0,99 / 0,99 / 1,05, solda 1,05 / 1,08 / 1,08 oynuyor; burun konturu da onu izliyor (sağda 2,21 / 1,68 / 0,79 mm). Fark fotoğrafların çene altından (yaka, boyun); `right90` 2. karede çene bölgesinin %44'ü giysi. Çene altısız hizada v1.1'in ölçeği altı karede 0,98–1,00.
+  - Bu hiza ana ölçüye alınsaydı (v1.1 / kayıt): profil 1,229 / 0,677 → 2,297 / 1,125 mm (yalnız giysi çıkınca 1,364 / 0,634; yalnız çene altı çıkınca 2,447 / 1,335), ±90° IoU 0,917 / 0,949 → 0,958 / 0,965, YOLO profil noktası (tanı) 4,798 / 4,602 → 4,442 / 4,299 mm.
+  - Kayıtlı modelde çene altısız hizada da ölçek 1,01–1,05 oynuyor ve burun konturu onu izliyor (`right90` 1. kare 2,34 mm, 2. kare 1,00 mm).
+  - Set B (son hâl): v1.1 (`20261215-164451`) ve kayıt (`20261215-164525`) ana ölçülerde öncekiyle birebir aynı (v1.1: profil 1,229 mm, ±90° IoU 0,917, ΔE 5,533).
+- **İki model, profil biçimi** (model − foto, mm, sağ / sol; çenede sağ yan tek kare):
+
+| | v1.1 | kayıt (2.7b) |
+|---|---|---|
+| Çene, burun ucuna göre | +5,08 / +5,44 | −2,05 / −1,65 |
+| Burun kökü | +2,09 / +1,40 | +1,77 / −0,09 |
+| Burun sırtı | +1,34 / +1,92 | +1,31 / +0,03 |
+| Burun ucu | −1,18 / −1,00 | +0,91 / −0,05 |
+| Kolumella | −2,51 / −2,63 | −1,72 / −0,74 |
+
+- v1.1'in burnu yandan basık: kök ve sırt dışarıda, uç ve kolumella içeride. Çene açısındaki +5,3 mm'nin büyük kısmı burundan; uçtaki −1,1 mm tek başına ~+2,7 mm getirir.
+- Kayıtlı modelde çene iki yanda ~2 mm geride (Eren: "alt çene çok geriye gelmiş"). Burun sağdan kök, sırt ve uç boyunca 0,9–1,8 mm dışarıda, soldan yerinde.
+- Set A'daki çene tanısıyla (yukarıda, başka tanım) yön aynı: kayıt orada −1,84 / −1,75 mm; Yol 1 orada +2,0, burada +5,3 mm.
+- **Eren'in gözle kontrolü (v1.1, 15 Aralık):** "kil gayet okey de doku sanki biraz bozuluyor". Burun bölümleri burnu basık ölçüyor, göz basık görmüyor; beğenilmeyen kayıtlı modelin burnunu da ölçü v1.1'den iyi sayıyor. Burun bölümleri gözle doğrulanmadı. Çene açısı kayıtlı modelde göze uyuyor.
+- **Karar (Eren, 15 Aralık):** ana ölçü eski hâliyle kalır; çene açısı ve burun bölümleri raporda tanı olarak, burun "gözle doğrulanmadı" notuyla. Hizanın oynaması Ölçüm notlarında.
+
+**15 Aralık, 3090: doku tanısı, burun (yalnız sayı; akış değişmedi).** Eren, v1.1 için: "doku sanki biraz bozuluyor". Ekran görüntüsünde burnun sol yan duvarında kenarı keskin, açık bir yama ve kanadın kenarında açık mavi-beyaz bir leke var. Akış Set A'dan yeniden çalıştırıldı ve harmanlamanın girdileri burnun alt bölgelerinde ölçüldü (`shared/flame_regions.json`).
+- Burun dokusu ön ve iki 45° fotoğraftan, bir de videodan 7 kareden harmanlanıyor; profiller yalnız yanak arkasını dokuyor. Renk eşitleme kapalı (9 Aralık'ta açılınca her bölge ~2 L* koyulaşmıştı).
+- Video kareleri fotoğraflardan açık ve mavi: `video_1` ön fotoğraftan +6,6 L* açık, b* −4,4 (sol 45°'ye göre +5,4 L*). Sol kanadın %15'inde ve sol yan duvarın %5'inde baskın kaynak `video_1`; burun ucunun ön fotoğrafın görmediği kenarını (%3) video kareleri dolduruyor. Mavi lekenin adayı bu.
+- Fotoğraflar arasında ton farkı var: sol 45° ön fotoğraftan burun kökünde +6,1, yan duvarda +3,0 L* açık; sağ 45° sırtta −3,2. Baskın görünüm değişince fark keskin kenar olur: sol kanadın %31'i geçiş bölgesinde ve oradaki fark medyan 9,5 L* (ön / sol 45°); kolumellada 14,7.
+- Konum kayması değil: görünümler yüzeyde birbirine göre medyan ≤ 0,06 mm, p90 ≤ 0,28 mm kayık (UV'de optik akış); kaydırınca fark azalmıyor (5,4 → 5,3 L*). Fark ışık ve pozlamadan.
+- Arka plan sızıntısı değil: baskın kaynak piksellerinin doku ön planı kenarına uzaklığı medyan 84–227 px.
+
 **Sırada:**
+- Doku, burun (Durum, 15 Aralık: doku tanısı): önce video kareleri burunda yalnız hiçbir fotoğrafın görmediği yerde kalır; yama kalırsa 45° fotoğraflar burunda ön fotoğrafın tonuna yerel olarak uydurulur. Her adım Set B'de ölçülür, Eren gözle bakar.
 - Faz 2'nin nasıl süreceği Eren'in kararı: tarama kaydı geri alındı (yukarıda). Burun profili ve çene taramadan güvenilir gelmedi; Yol 2'nin kalan parçaları (2.1–2.6) duruyor.
 - Yeniden çekim (B): şimdilik bırakıldı (Eren, 15 Aralık). Hem saç (arka tur, üstten yay) hem ağız köşesi (iki yanda ağız hizasında 45° → 90° yay) için gerekli; zamanlaması Eren'in kararı.
 - Ölçüm kararı (Eren): ±90° IoU'ya saç girsin mi? Plan hedefi saç mesh'iyle ≥ 0,97 (§2.2). Şu an fotoğrafın saç pikselleri dışarıda; saç mesh'i (2.8) 15 Aralık'ta geri alındı.
@@ -617,6 +653,8 @@
 - Ölçüm notları:
   - Set B kamerası gömmeye bağlı (1.8). Burun genişliği kamera ölçeğine çok duyarlı; aynı model iki tanımda 0,70 ve 2,16 mm ölçüldü. PnP'yi sağlam (Huber) kurmak ya da ölçeği göz dışı noktalarla sabitlemek denenebilir.
   - Profil kontur hizası göz bölgesine duyarlı (1.1'de `right90` 1. kare). Hizadan göz bölgesi çıkarılabilir.
+  - Çene ölçüsü burna bağlı (çene–burun açısı). Çeneyi tek başına ölçmek için çeneyi kullanmayan bir hiza gerekir (alın, göz, kulak).
+  - Ana ölçülerin profil hizası çene altını kullanıyor; ölçeği aynı pozun karelerinde 0,99–1,08 oynuyor ve burun konturu onu izliyor (Durum, 15 Aralık: çene ve burun). Çene altısız hiza profil biçiminde kullanılıyor; ana ölçüye alınmadı (v1.1 1,23 → 2,30 mm, gözle doğrulanmadı). Orada da kayıtlı modelde ölçek 1,01–1,05 oynuyor; ölçeği PnP'den sabitlemek denenebilir.
 - Set A'nın iki profili koyu arka planla yeniden çekilirse silüetli burun ince ayarı yeniden denenir (Durum, 9 Aralık).
 
 **Başlangıçtaki repo durumu (8 Aralık):**
