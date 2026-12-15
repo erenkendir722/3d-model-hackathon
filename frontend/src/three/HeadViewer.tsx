@@ -20,7 +20,6 @@ import {
   createClayMaterial,
   createHeadMaterial,
   createHeatmapMaterial,
-  extractExtraMeshes,
   extractHeadModel,
   type HeadModel,
   type ShadingMode,
@@ -288,12 +287,6 @@ function HeadMesh({
   const gltf = useLoader(GLTFLoader, url);
   const model = useMemo(() => extractHeadModel(gltf.scene), [gltf]);
   const material = useMemo(() => (model ? createHeadMaterial(model, shading) : null), [model, shading]);
-  // Kafa dışındaki mesh'ler (taramanın saçı, Faz 2.8) deforme edilmeden çizilir; fark haritasında kil rengindedir.
-  const extras = useMemo(() => extractExtraMeshes(gltf.scene), [gltf]);
-  const extraMaterials = useMemo(
-    () => extras.map((extra) => createHeadMaterial(extra, heatmap ? 'clay' : shading)),
-    [extras, heatmap, shading],
-  );
   // Motor model ya da metadata değişince bir kez kurulur (~10 ms); kaydırıcı yalnız apply'ı çağırır (<1 ms).
   const deformer = useMemo(() => safeDeformer(model, { vertexMap, pivot }), [model, vertexMap, pivot]);
   // Fark haritası yalnız açıkken kurulur ve kendi geometrisini çizer; asıl geometri ve GLB renkleri değişmez.
@@ -309,8 +302,6 @@ function HeadMesh({
   );
   useEffect(() => () => model?.geometry.dispose(), [model]);
   useEffect(() => () => material?.dispose(), [material]);
-  useEffect(() => () => extras.forEach((extra) => extra.geometry.dispose()), [extras]);
-  useEffect(() => () => extraMaterials.forEach((m) => m.dispose()), [extraMaterials]);
   useEffect(() => () => heat?.dispose(), [heat]);
   useEffect(() => () => heatMaterial?.dispose(), [heatMaterial]);
   // En büyük sapma yalnız değişince bildirilir; geri çağrı değişirse yenisine ilk değer yeniden gider.
@@ -345,21 +336,8 @@ function HeadMesh({
     return () => onDeformer?.(null);
   }, [deformer, onDeformer]);
   if (!model || !material) throw new Error('GLB dosyasında mesh bulunamadı');
-  const head =
-    heat && heatMaterial ? (
-      <mesh geometry={heat.geometry} material={heatMaterial} />
-    ) : (
-      <mesh geometry={model.geometry} material={material} />
-    );
-  if (extras.length === 0) return head;
-  return (
-    <group>
-      {head}
-      {extras.map((extra, i) => (
-        <mesh key={i} geometry={extra.geometry} material={extraMaterials[i]} />
-      ))}
-    </group>
-  );
+  if (heat && heatMaterial) return <mesh geometry={heat.geometry} material={heatMaterial} />;
+  return <mesh geometry={model.geometry} material={material} />;
 }
 
 /** Model yokken yer tutucu kafa. Burun +Z'ye bakar; görünüm yönleri bununla denetlenebilir. */

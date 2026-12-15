@@ -15,7 +15,6 @@ import {
   CLAY_COLOR,
   computeSeamlessNormals,
   createHeadMaterial,
-  extractExtraMeshes,
   extractHeadModel,
   pivotCenter,
   weldGroups,
@@ -116,33 +115,6 @@ describe('kafa mesh\'i çıkarma', () => {
 
   it('mesh yoksa null döner', () => {
     expect(extractHeadModel(new Group())).toBeNull();
-    expect(extractExtraMeshes(new Group())).toEqual([]);
-  });
-
-  it('kafayı düğüm adıyla seçer: saç daha çok vertex\'li olsa da (Faz 2.8)', () => {
-    const root = new Group();
-    const head = new Mesh(new BoxGeometry(0.2, 0.2, 0.2, 2, 2, 2));
-    head.name = 'head';
-    const hairGeometry = new BoxGeometry(0.22, 0.22, 0.22, 8, 8, 8);
-    const colors = new Float32Array(hairGeometry.getAttribute('position').count * 3).fill(0.1);
-    hairGeometry.setAttribute('color', new BufferAttribute(colors, 3));
-    const hair = new Mesh(hairGeometry);
-    hair.name = 'hair';
-    hair.position.set(0, 0.02, 0);
-    root.add(hair, head);
-    expect(hairGeometry.getAttribute('position').count).toBeGreaterThan(head.geometry.getAttribute('position').count);
-
-    const result = extractHeadModel(root);
-    expect(result?.geometry.getAttribute('position').count).toBe(head.geometry.getAttribute('position').count);
-    const extras = extractExtraMeshes(root);
-    expect(extras.map((e) => e.name)).toEqual(['hair']);
-    expect(extras[0].hasVertexColors).toBe(true);
-    // Düğüm dönüşümü kopyaya işlenir; asıl geometri değişmez.
-    extras[0].geometry.computeBoundingBox();
-    expect(extras[0].geometry.boundingBox!.getCenter(new Vector3()).y).toBeCloseTo(0.02, 6);
-    hairGeometry.computeBoundingBox();
-    expect(hairGeometry.boundingBox!.getCenter(new Vector3()).y).toBeCloseTo(0, 6);
-    expect(createHeadMaterial(extras[0], 'texture').vertexColors).toBe(true);
   });
 });
 

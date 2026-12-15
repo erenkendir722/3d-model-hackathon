@@ -28,6 +28,8 @@
 - [ ] Faz 4: Uygulamaya bağlama
 - [ ] Faz 5: Portföy paketi
 
+**15 Aralık: tarama kaydı (2.7, 2.8, 2.7b) geri alındı (Eren); main yine Yol 1'de ve aşağıdaki son ölçüm (v1.1) geçerli. Ayrıntı: Durum, 15 Aralık: geri alma.**
+
 **Son ölçüm (10 Aralık, 1.4 sonu + burun deliği açıklığı fotoğraflardan + doku GPU'da + ayrıntı dengeleme: 300 şekil bileşeni, gömme v4, göz bölgesi kaydırma, yeni ölçüm tanımı; gerçek Set B, açı başına 3 kare, burun ince ayarı kapalı, video ağırlığı 0,15; `make eval`, 3090; akış ~23 sn):**
 - Sayılar: profil burun konturu 1,23 mm, ±90° IoU 0,917, burun genişliği 1,11 mm, kanat konumu 1,12 mm, ΔE2000 5,53 (göreli 5,38), keskinlik 0,954 (sol 45° 0,932, sağ 45° 0,954), yüz noktası hatası 1,63 mm, göz açıklığı IoU 0,727 (göz ekseninde +1,89 mm), kapak açıklığı farkı 0,43 mm, burun deliği IoU 0,568 (alan oranı 1,48, merkez farkı 1,71 mm), sırt sapması 1,16 mm, 0 kusur.
 - Faz 0 modeli (`ab3b186`) aynı tanımla: profil 2,99 mm, ±90° IoU 0,894, burun genişliği 2,41 mm, kanat 2,10 mm, ΔE 6,61 (göreli 8,13), keskinlik 0,826, yüz noktası 2,85 mm, göz açıklığı IoU 0,652, burun deliği IoU 0,523, sırt 1,46 mm, 24 sivri (burun 10, dudak 6, göz çevresi 4).
@@ -579,13 +581,35 @@
   - Set A'da prototiple birebir aynı (en büyük fark 0,0000 mm).
   - Set B (`20261215-112724`): prototiple aynı. Yüz noktası 1,484 mm, göreli ΔE 5,586, 0 kusur, akış 63 sn.
 
+**15 Aralık, 3090: tarama kaydı geri alındı (2.7, 2.8, 2.7b; Eren).** main yine Yol 1'de; Set B v1.1 ile birebir aynı.
+- **2.9 doku (denendi, commit edilmeden geri alındı).** Doku kameraları kayıtlı yüzeyin çerçevesinde kuruldu: video kareleri COLMAP kameralarıyla (8 kare, tam çözünürlük, bozulmasız), fotoğraflar tarama karelerine SIFT + PnP.
+  - Set B (`20261215-122554`): ΔE 5,871 → 4,851 (göreli 5,586 → 4,927), keskinlik 0,974 → 0,964; geometri aynı, 0 kusur. Akış 63 → 77 sn. Renk kapısı (≤ 5,533) geçiliyordu.
+  - Eren'in gözle kontrolü: "alt çene çok geriye gelmiş"; ardından "SON DEĞİŞİKLİĞİ GERİ ALALIM" (2.9'un tamamı).
+  - Yan bulgu: yüksek çözünürlüklü video kaynakları ton eğrisinden geçmiyordu. 2.7b'de ve Yol 1'de etkisiz, çünkü orada dokuya yüksek çözünürlüklü video karesi girmiyor.
+- **Çene tanısı (Set A, yalnız sayı).** Çene 2.7'deki kayıttan beri geride; 2.7b ve 2.9 oynatmadı.
+  - Burun ucuna göre çene ucu derinliği: Yol 1 −39,2 mm, kayıt −45,1 mm (2.8'de −44,9).
+  - Set A profil fotoğrafları (tarama karelerine SIFT ile kurulan kameralar), çene − burun (+ = önde), sağ / sol 90°: Yol 1 +2,0 / +2,0; kayıt −1,84 / −1,75; tarama −3,0 / −3,1 mm. İki yan aynı; kamera hatası değil.
+  - Video profil kareleri (18 sağ / 7 sol): Yol 1 +2,8 / +4,3; kayıt −0,9 / +0,1; tarama −1,9 / −0,8 mm.
+  - Sebep taramanın çenesi: tarama çeneyi fotoğraflara göre ~3 mm geride kuruyor, kayıt yüzeyi taramaya oturtuyor. Videoda ağız kapalı (iç dudak aralığı 0,2 mm), çenede saç maskesi yok.
+  - Set B'de çene için ölçü yok: profil hatası yalnız burun bandında, ölçüm kamerası da çene dahil konturla hizalanıyor.
+- **Çene için profil silüet terimi (prototip; repoya girmedi).** Aşama B'de alt dudaktan çene ucuna kadar her kontur örneği için bir yatay görüntü düzlemi satırı. Fotoğraf konturu burun bandının medyan kaymasıyla düzeltildi; Huber 2 mm, ağırlık 10.
+  - Set A çene − burun: −1,84 / −1,75 → −0,24 / −0,46 mm; bir yana oturtup öbüründe ölçünce −1,06 / −1,07. Çene ucu +1,7 mm öne; 85 vertex, en çok 2,4 mm.
+  - Set B (`20261215-142142`): profil 0,677 → 0,588 mm, ±90° IoU 0,949 → 0,948, yüz noktası 1,484 → 1,473 mm, ΔE 5,871 → 5,784 (göreli 5,586 → 5,450), keskinlik 0,974 → 0,949, burun genişliği 0,925 → 0,895 mm, 0 kusur.
+  - Eren'in gözle kontrolü: "yok gene iyi değil. burunu da beğenmedim geri alalım". Burunda beğenilmeyen: profil ya da sırt (yandan sırt veya uç yanlış duruyor).
+- **Karar (Eren, 15 Aralık): taramanın tamamı geri alınır.** 2.7 (`b602005`), 2.8 (`22e520e`) ve 2.7b (`a91a49c`) tek bir revert commit'inde; geçmiş yeniden yazılmadı.
+  - Giden: `scan/register.py`, `scan/hair.py` ve testleri; `BURUN_SCAN_DIR` (`scan_dir`); `SCAN_NOT_USED` ve `HAIR_NOT_USED`; GLB'deki `hair` düğümü ve `hair.ply`; ön yüzde kafanın `head` adıyla bulunması (4.1).
+  - Kalan: 2.1–2.6 (kareler, maskeler, COLMAP, yoğun yüzey, hizalama), `_tarama/bas_maskeli` ve bu planın tarihçesi.
+  - 2.9'un yedeği `register.py`'ye bağlı; bu geri almadan sonra olduğu gibi uygulanmaz.
+  - Set B (`20261215-143411`, `BURUN_SCAN_DIR` yok): v1.1 ile birebir aynı. Profil 1,229 mm, ±90° IoU 0,917, burun genişliği 1,112 mm, kanat 1,122 mm, ΔE 5,533 (göreli 5,380), keskinlik 0,954, yüz noktası 1,632 mm, burun deliği IoU 0,568, sırt 1,157 mm, 0 kusur. Akış 63 → 23 sn.
+  - Faz 2 kapısı yine ✖ (profil ≤ 1 mm; yüz noktası ve renk Faz 1'den iyi olmalı).
+
 **Sırada:**
-- Ağız (2.7b): dudak düzeltmesi uygulandı (Eren: önden güzel). Köşe 2.7c: yandan geride ve çökük, veri gerekiyor. Sonra 2.9 doku (fotoğraf kameraları kayıtlı yüzeye göre yeniden kurulur, video kareleri COLMAP kameralarıyla), 2.10 orkestratör.
+- Faz 2'nin nasıl süreceği Eren'in kararı: tarama kaydı geri alındı (yukarıda). Burun profili ve çene taramadan güvenilir gelmedi; Yol 2'nin kalan parçaları (2.1–2.6) duruyor.
 - Yeniden çekim (B): şimdilik bırakıldı (Eren, 15 Aralık). Hem saç (arka tur, üstten yay) hem ağız köşesi (iki yanda ağız hizasında 45° → 90° yay) için gerekli; zamanlaması Eren'in kararı.
-- Ölçüm kararı (Eren): ±90° IoU'ya saç girsin mi? Plan hedefi saç mesh'iyle ≥ 0,97 (§2.2). Şu an fotoğrafın saç pikselleri dışarıda, saç mesh'i çizilmiyor.
+- Ölçüm kararı (Eren): ±90° IoU'ya saç girsin mi? Plan hedefi saç mesh'iyle ≥ 0,97 (§2.2). Şu an fotoğrafın saç pikselleri dışarıda; saç mesh'i (2.8) 15 Aralık'ta geri alındı.
 - Faz 2'ye taşınanlar (A5 ≥ 3 artık Faz 2 kapısında):
-  - Kulak: FLAME kulağı gerçek kulağa oturmuyor; iki açı kulağı farklı yere yapıştırıyor (1.7). Kalıcı çözüm taramadan geometri (2.7).
-  - Saç hacmi: saç mesh'i (2.8). Boyun ve tepedeki çizgi; kafa arkası, ense ve boyun gözle kontrol edilecek.
+  - Kulak: FLAME kulağı gerçek kulağa oturmuyor; iki açı kulağı farklı yere yapıştırıyor (1.7). Kalıcı çözüm taramadan geometri (2.7; 15 Aralık'ta geri alındı).
+  - Saç hacmi: saç mesh'i (2.8; 15 Aralık'ta geri alındı). Boyun ve tepedeki çizgi; kafa arkası, ense ve boyun gözle kontrol edilecek.
 - Faz 3'e taşınanlar:
   - Burun deliği (1.6): delik önden ve alttan büyük (alan oranı 1,60 / 1,35) ve fotoğraftan ~1,7 mm kayık. Sebep FLAME çukurunun şekli; tek eşik bütün açıları dengeliyor. Kalıcı çözüm deliğin şeklini ve yerini geometride fotoğrafa oturtmak.
   - Göz (1.8): kalan ~1,9 mm dış kayma (bir kısmı görünüm başına kaymalarda) ve 45°'den bakış yönü (iris ön fotoğraftan). Video karelerine göz açıklığı maskesi Set B'de nötrdü (göreli ΔE 5,38, keskinlik 0,89–0,90); gözle bakılırsa yeniden değerlendirilir.
@@ -923,7 +947,8 @@ Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
   - Metrik ölçek iris çapından (11,7 mm) ve Yol 1 oturtmasından alınır; ikisi karşılaştırılır.
   - ✔ 10 Aralık (`pipeline/scan/align.py`): yaw'ı ±40° içindeki karelerde MediaPipe noktaları, bozulması giderilmiş DLT, aykırı görüş ayıklama. Umeyama, Yol 1 oturtmasındaki gömme noktalarına (kontur hariç); aykırı noktalar ayıklanır. Set A (başa göre pozlar): 81 kare, 55 nokta, artık 2,09 mm; iris ölçeği Procrustes'inkiyle %2,2 farklı (arka planlı pozlarda %4,7).
   - Tarama ile Yol 1 FLAME'i (FLAME vertex'inden tarama yüzeyine; medyan / p90, mm): yüz 1,31 / 5,06; yanak 0,60 / 1,40, burun 1,19 / 5,60 (tarama +0,67 dışarıda), göz çevresi 1,50 / 4,07, dudak 1,50 / 6,75 (tarama −0,96 içeride), alın 3,47 / 7,98 (bölgenin üstü saç çizgisi), kulak 2,50 / 7,53, boyun 11,6 / 59 (tarama boyunda biter). Hangisinin gerçeğe yakın olduğu Set B'de 2.7'den sonra ölçülür.
-- [x] 2.7 FLAME kaydı (CPU'da da çalışır):
+- [ ] 2.7 FLAME kaydı (CPU'da da çalışır):
+  - ✖ 15 Aralık: geri alındı (Eren; Durum, 15 Aralık: geri alma). Çene ~1,8 mm geride kaldı, burun profili ve sırtı beğenilmedi.
   - **Başlangıç:** Yol 1 oturtması.
   - **Kayıp terimleri:** taramaya nokta–yüzey uzaklığı (yüz, kulak ve boyun; saç hariç), yüz noktaları, Laplacian düzenleme ve burunda yumuşak simetri (#68'deki `compute_mirror_map`).
   - **Kademeli serbestlik:** önce şekil bileşenleri, sonra vertex ofsetleri.
@@ -931,7 +956,8 @@ Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
   - ✔ 11 Aralık (`pipeline/scan/register.py`, `BURUN_SCAN_DIR`; tutmazsa Yol 1 kalır ve `SCAN_NOT_USED` uyarısı çıkar). Kurgu, bulgular ve Set B: Durum, 11 Aralık. Set B'de profil 1,229 → 0,635 mm, yüz noktası 1,632 → 1,670 mm, ΔE 5,533 → 5,654 (göreli 5,380 → 5,421), 0 kusur.
   - Eren'in gözle kontrolü (11 Aralık): genel olarak iyi. Ağız yanlardan biraz farklı duruyor, kendi ağzı gibi değil: tanı Durum'da (12 Aralık, ağız), düzeltme 2.7b.
   - Kaş kılları saç maskesine eklendi: taramada derinin 1–3 mm önünde yüzey veriyorlar.
-- [x] 2.7b Ağız (Eren'in kararı, 11 Aralık: ayrı iş, 2.8'den sonra, 2.9'dan önce; 2.9 kameraları son geometriye göre kurar):
+- [ ] 2.7b Ağız (Eren'in kararı, 11 Aralık: ayrı iş, 2.8'den sonra, 2.9'dan önce; 2.9 kameraları son geometriye göre kurar):
+  - ✖ 15 Aralık: 2.7 ile birlikte geri alındı (Durum, 15 Aralık: geri alma).
   - Geometri: kayıt alt dudağı geri alırken yukarı da kaydırıyor (teğet düzlem kısıtı dudakta ön kameradan eğik); ağız köşeleri yerinde kaldığı için köşe çevresi bükülüyor (4 ters üçgen).
   - İlk öneri (12 Aralık): ön kameraya dönük dudak noktaları (ışın ile normal arası < 45°) ön görüntüde, ağız köşeleri ve iç dudak teğet düzlemde; köşedeki kıvrım ayrıca giderilir. Deneme (Set B): yüz noktası 1,670 → 1,640 mm, önden dudak 1,482 → 1,336 mm (Yol 1 1,295), 1 sivri ("diğer", incelenecek).
   - Tanı (15 Aralık, 2.8'in kaydıyla): asıl neden dudak noktalarının Yol 1'in yerinde tutulması. Model dudakları ince: alt dudak yanlarda ~2,7 mm, üst dudak tepelerde ~1,4 mm. Fotoğraf, 45° fotoğrafları ve taramanın rengi aynı yönde (Durum, 15 Aralık: ağız).
@@ -946,12 +972,14 @@ Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
     - Akış 55 → 63 sn.
   - Doku kayması 2.9'da: kameralar kayıtlı yüzeye göre yeniden kurulunca (deneme) göreli ΔE 5,421 → 4,902, dudak 5,90 → 5,42.
 - [ ] 2.7c Ağız köşesi: yandan (45°, 90°) fazla geride ve çökük (Eren, 15 Aralık; kilde de, Yol 1'de hafif). Köşenin çevresine göre derinliğini FLAME'in köşe biçimi veriyor, taramadaki çukur bunu büyütüyor; elimizdeki veri köşeyi yandan ağız hizasında görmüyor (Durum, 15 Aralık: ağız). Önerilen veri: yeniden çekimde (B) iki yanda ağız hizasında 45° → 90° yay. Zamanlaması Eren'in kararı.
-- [x] 2.8 Saç: taramanın saç bölgesi ayrı bir mesh olarak kesilir, sadeleştirilir ve `hair` düğümü olur. Saç bölgesi, saç maskelerinin karelere izdüşümüyle oylanarak bulunur.
+- [ ] 2.8 Saç: taramanın saç bölgesi ayrı bir mesh olarak kesilir, sadeleştirilir ve `hair` düğümü olur. Saç bölgesi, saç maskelerinin karelere izdüşümüyle oylanarak bulunur.
+  - ✖ 15 Aralık: 2.7 ile birlikte geri alındı; `hair` düğümü ve ön yüzdeki `head` adıyla arama da gitti (Durum, 15 Aralık: geri alma).
   - ✔ 12 Aralık (`pipeline/scan/hair.py`; GLB'de `hair` düğümü, `export.zip`'te `hair.ply`; çıkmazsa `HAIR_NOT_USED`). Kurgu, bulgular ve Set B: Durum, 12 Aralık. Eren'in kararları: kayıt kafa derisini saçın altına çeker; görülmeyen kafa arkası FLAME'den ofset kabukla örtülür; renk taramanın nokta renklerinden. Set B'de ±90° IoU 0,916 → 0,949, 0 kusur; profil 0,635 → 0,659 mm, yüz noktası 1,670 → 1,687 mm, göreli ΔE 5,421 → 5,493.
   - Eren'in gözle kontrolü (12 Aralık): "genel olarak iyi. saçta ufak tefek bozulmalar var. kafanın tam ortasında arkadan öne doğru bi sivrileşme görüyorum. bir de bazı yerlerde deri gözüküyor gibi. arka tarafı da net değil" Tanı: Durum, 12 Aralık (saçın gözle kontrolü). Karar (Eren): A.
   - ✔ 12 Aralık, A: saç artık FLAME kafa derisinin üstünde, güvenle ağırlıklı düzgün bir kalınlık katmanı. Sırt, oluk, buruşukluk ve açık lekeler gitti, kafa arkası örtülü (Durum, 12 Aralık: saç katmanı). Eren'in gözle kontrolü (15 Aralık): "baktım, iyi olmuş".
   - Ön yüz (4.1 öne alındı): kafa `head` adıyla bulunur; saç deforme edilmeden çizilir.
 - [ ] 2.9 Doku: COLMAP kameraları, tam çözünürlüklü kareler ve fotoğraflar kullanılır. Pişirme Faz 1'deki gibidir; atlas 4096.
+  - 15 Aralık: denendi (Set B ΔE 5,871 → 4,851), commit edilmeden geri alındı (Durum, 15 Aralık: geri alma).
 - [ ] 2.10 Orkestratöre `scan` aşaması eklenir:
   - Video varsa Yol 2 çalışır; başarısız olursa Yol 1'e düşer ve uyarı verir.
   - Süre yalnız bilgi için ölçülür.

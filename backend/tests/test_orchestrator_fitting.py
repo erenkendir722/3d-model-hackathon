@@ -26,7 +26,6 @@ PIVOT = {"nasion": [0.0, 0.03, 0.09], "pronasale": [0.0, 0.0, 0.11], "subnasale"
 def _settings(monkeypatch) -> Iterator[None]:
     monkeypatch.delenv("BURUN_ENABLE_FITTING", raising=False)
     monkeypatch.delenv("BURUN_ENABLE_EYELID_FIT", raising=False)
-    monkeypatch.delenv("BURUN_SCAN_DIR", raising=False)
     monkeypatch.setenv("BURUN_ENABLE_NOSE_REFINE", "true")  # varsayılan kapalı; buradaki testler ince ayar yolunu sınar
     get_settings.cache_clear()
     yield
@@ -269,89 +268,6 @@ def test_kapak_oturtmasi_kapaliysa_calismaz(monkeypatch):
     ctx = _context("front")
     orchestrator._run_fitting(ctx)
     assert called == [] and np.allclose(ctx.vertices, _fit().vertices)
-
-
-# ------------------------------------------------------------------ taramaya kayıt (Faz 2.7)
-
-
-def _install_scan(
-    monkeypatch, register_fit: Callable[..., Any], build_hair: Callable[..., Any] | None = None
-) -> None:
-    module = types.ModuleType("app.pipeline.scan.register")
-    module.register_fit = register_fit  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "app.pipeline.scan.register", module)
-    hair = types.ModuleType("app.pipeline.scan.hair")
-    hair.build_hair = build_hair or _fake_hair  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "app.pipeline.scan.hair", hair)
-
-
-def _fake_hair(surface, vertices, faces) -> SimpleNamespace:
-    v, f = _head(1.05)
-    colors = np.full((len(v), 3), 40, np.uint8)
-    return SimpleNamespace(vertices=v.astype(np.float32), faces=f, colors=colors, info={"seen": surface})
-
-
-def _scan_fit(vertices: np.ndarray, hair: Any = "yüzey") -> SimpleNamespace:
-    """register_fit'in ScanFit'i gibi."""
-    report = {"stage_a": [{"residual_mm": 2.0}], "stage_b": []}
-    return SimpleNamespace(vertices=vertices, report=report, hair=hair)
-
-
-def test_tarama_kaydi_vertexi_ve_pivotu_gunceller(monkeypatch, tmp_path):
-    monkeypatch.setenv("BURUN_SCAN_DIR", str(tmp_path))
-    get_settings.cache_clear()
-    seen: dict[str, Any] = {}
-
-    def register_fit(fit, work, front_observation=None):
-        seen.update(fit=fit, work=work, front=front_observation)
-        return _scan_fit(fit.vertices + 0.0005)
-
-    scan_pivot = {**PIVOT, "pronasale": [0.0, 0.0, 0.112]}
-    _install_scan(monkeypatch, register_fit)
-    _install(monkeypatch, fit=lambda *a: _fit(), pivot=lambda v: scan_pivot)
-    ctx = _context("front")
-    ctx.observations["front"] = front = SimpleNamespace(source="mediapipe")
-    orchestrator._run_fitting(ctx)
-
-    assert seen["work"] == tmp_path and seen["front"] is front  # ön fotoğrafın yüz noktaları (PnP kamerası)
-    assert np.allclose(ctx.vertices, _fit().vertices + 0.0005)
-    assert ctx.fit.vertices is ctx.vertices  # sonraki aşamalar kayıtlı yüzeyle çalışır
-    assert seen["fit"].vertices is not ctx.vertices  # oturtma sonucu yerinde değişmez
-    assert ctx.pivot == scan_pivot and ctx.warnings == []
-    assert ctx.hair is not None and ctx.hair.info["seen"] == "yüzey"  # saç mesh'i taramanın saç yüzeyinden
-
-
-@pytest.mark.parametrize("hair", [None, "yüzey"])
-def test_sac_cikmazsa_kayit_kalir_ve_uyarir(monkeypatch, tmp_path, hair):
-    monkeypatch.setenv("BURUN_SCAN_DIR", str(tmp_path))
-    get_settings.cache_clear()
-    register_fit = lambda fit, work, **_: _scan_fit(fit.vertices + 0.0005, hair)
-    _install_scan(monkeypatch, register_fit, build_hair=_boom)
-    _install(monkeypatch, fit=lambda *a: _fit(), pivot=lambda v: {})
-    ctx = _context("front")
-    orchestrator._run_fitting(ctx)
-    assert np.allclose(ctx.vertices, _fit().vertices + 0.0005) and ctx.hair is None
-    assert _codes(ctx) == ["HAIR_NOT_USED"]
-
-
-@pytest.mark.parametrize("register_fit", [_boom, lambda fit, work, **_: _scan_fit(fit.vertices[:10])])
-def test_tarama_kaydi_tutmazsa_yol1_kalir_ve_uyarir(monkeypatch, tmp_path, register_fit):
-    monkeypatch.setenv("BURUN_SCAN_DIR", str(tmp_path))
-    get_settings.cache_clear()
-    _install_scan(monkeypatch, register_fit)
-    _install(monkeypatch, fit=lambda *a: _fit(), pivot=lambda v: {})
-    ctx = _context("front")
-    orchestrator._run_fitting(ctx)
-    assert np.allclose(ctx.vertices, _fit().vertices) and ctx.pivot == PIVOT
-    assert _codes(ctx) == ["SCAN_NOT_USED"] and ctx.hair is None
-
-
-def test_tarama_verilmezse_kayit_calismaz(monkeypatch):
-    _install_scan(monkeypatch, _boom)
-    _install(monkeypatch, fit=lambda *a: _fit(), pivot=lambda v: {})
-    ctx = _context("front")
-    orchestrator._run_fitting(ctx)
-    assert np.allclose(ctx.vertices, _fit().vertices) and ctx.warnings == []
 
 
 # ------------------------------------------------------------------ burun ince ayarı

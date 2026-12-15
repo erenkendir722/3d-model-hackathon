@@ -13,9 +13,9 @@
 | POST | `/api/validate` | Tek fotoğrafın uygunluk kontrolü (yükleme anında, alan başına) |
 | POST | `/api/reconstruct` | 3D üretimi başlatır, iş kimliği döner |
 | GET | `/api/jobs/{id}` | İş durumu (arayüz ~4 Hz yoklar) |
-| GET | `/api/jobs/{id}/model.glb` | Dokulu, düzenlenmemiş model (düğümler: aşağıda `model.glb`) |
+| GET | `/api/jobs/{id}/model.glb` | Dokulu, düzenlenmemiş model |
 | GET | `/api/jobs/{id}/metadata.json` | vertex_map, kameralar, süreler |
-| GET | `/api/jobs/{id}/export.zip` | GLB + OBJ/MTL/PNG (+ saç varsa `hair.ply`) |
+| GET | `/api/jobs/{id}/export.zip` | GLB + OBJ/MTL/PNG |
 | GET | `/api/jobs/{id}/photos/{slot}.jpg` | Oturtmada kullanılan fotoğraf (bindirme görünümü) |
 | DELETE | `/api/jobs/{id}` | İşe ait tüm kişisel veriyi (girdiler + çıktılar) siler |
 
@@ -114,15 +114,6 @@ Bindirme görünümünün arka planı. Yüklenen dosya yerine bunu kullanın: Ch
 - Akışa dokunmaz: dosya istek gelince yeniden işlenir. 12 MP JPEG'de ~0,2 sn sürer, yanıt ~330 KB'tır (M serisi Mac).
 - Uç yeni dosya ya da günlük kaydı yazmaz. Kaynak, iş klasöründeki yüklenen fotoğraftır (`data/runtime/<iş>/inputs/`). `DELETE /api/jobs/{id}` ve `make purge` onu da siler.
 
-## `model.glb`
-
-GLB 2.0, metre, kanonik çerçeve (`+Y` yukarı, `+Z` ileri). Düğümlerde dönüşüm yoktur.
-
-- **`head`:** FLAME kafası, dokulu (`skin` malzemesi, `baseColorTexture`). `metadata.json → vertex_map` ve düzenleme araçları yalnız bu düğümün vertex'lerine uygulanır. Ölçüm (`make eval`) de yalnız bu düğümü okur. Kafa tamponları (bufferView 0–4) saç olsa da aynı yerde durur; arayüz düzenlenen konumları yerinde yazar.
-- **`hair` (isteğe bağlı, Faz 2.8):** taramanın saçı: kafa derisinin üstünde, kenarı kafa derisine inen düzgün bir katman. Yalnız tarama kullanıldıysa (`BURUN_SCAN_DIR`) ve saç çıkarılabildiyse bulunur; yoksa `HAIR_NOT_USED` uyarısı döner. Dokusuzdur: renk `COLOR_0`'da (glTF kuralı, doğrusal), `hair` malzemesi çift yüzlüdür. Düzenlenmez; kafa düzenlense de olduğu gibi çizilir. FLAME topolojisinde değildir, `vertex_map`'e girmez.
-- **Kafayı bulma:** adı `head` olan düğüm. Saç kafadan çok vertex'li olabilir; "en büyük mesh" kuralı yalnız adlı düğüm yoksa (eski ya da dışarıdan gelen GLB) yedektir.
-- **`export.zip`:** `model.glb`, `model.obj` + `model.mtl` + `texture.png` (yalnız kafa). Saç varsa ayrıca `hair.ply` (ikili PLY, vertex rengi sRGB `uchar`): OBJ'nin standart vertex rengi yoktur.
-
 ## `metadata.json`
 
 ```json
@@ -185,7 +176,5 @@ Kodlar `backend/app/core/errors.py` içindedir. Arayüz önce `frontend/src/i18n
 | `TEXTURE_FALLBACK` | texture | Doku pişirme çöktü; yalnız ön fotoğraf izdüşümü |
 | `TEXTURE_DEGRADED` | texture | Dokunun bir iç adımı atlandı: çok bantlı harmanlama, bölge kuralları, video ton eşleme, yüksek çözünürlüklü kaynak, göz maskesi… Liste günlükte |
 | `VIDEO_NOT_USED` | io, texture | Video verildi ama okunamadı ya da hiçbir karesi modele katılmadı |
-| `SCAN_NOT_USED` | fitting | Tarama verildi (`BURUN_SCAN_DIR`, Faz 2) ama kayıt tutmadı: tarama okunamadı, yüz noktası hizası tutmadı ya da sonuç akla yatkın değil. Yol 1 oturtması (kapaklarla) kaldı |
-| `HAIR_NOT_USED` | fitting | Kayıt tuttu ama taramadan saç mesh'i çıkarılamadı (Poisson yüzeyi ya da nokta rengi yok, saç bulunamadı, saç mesh'i adımı çöktü). GLB'de `hair` düğümü yok |
 
 Eşikler `backend/app/pipeline/quality.py` (`FRONT_MAX_YAW`, `OBLIQUE_YAW`, `PROFILE_MIN_YAW`, `BLUR_MIN_LAPLACIAN`, `MIN_FACE_HEIGHT_*`) ve `landmarks.classify_view` ile aynıdır; biri değişirse öteki de güncellenir. Değerler FEI ve takım ölçümleriyle ayarlandı (#28).

@@ -1,12 +1,8 @@
 """Dışa aktarma. Sahip: Eren.
 
-    write_glb(path, mesh, texture_jpeg, hair)       dokulu GLB 2.0; saf numpy (trimesh gerekmez → son yedek de bu)
-    write_zip(path, mesh, texture_jpeg, glb, hair)  export.zip: model.glb + model.obj + model.mtl + texture.png
-                                                    (+ hair.ply)
-    write_metadata(path, metadata)                  metadata.json (alanlar: docs/api.md)
-
-Düğümler (docs/api.md): `head` FLAME kafası (dokulu, vertex_map geçerli, düzenlenen) ve isteğe bağlı `hair` (Faz 2.8,
-taramanın saç mesh'i: vertex rengi, düzenlenmez). Ölçüm ve arayüz kafayı adıyla bulur.
+    write_glb(path, mesh, texture_jpeg)       dokulu GLB 2.0; saf numpy (trimesh gerekmez → son yedek de bu)
+    write_zip(path, mesh, texture_jpeg, glb)  export.zip: model.glb + model.obj + model.mtl + texture.png
+    write_metadata(path, metadata)            metadata.json (alanlar: docs/api.md)
 
 Çerçeve: glTF ile kanonik çerçevemiz aynı (+Y yukarı, +Z ileri, sağ el); eksen dönüşümü yok.
 UV: glTF kuralı, (0, 0) = görüntünün SOL ÜST köşesi. OBJ'ye yazarken v ters çevrilir.
@@ -39,21 +35,6 @@ class MeshData:
     normals: np.ndarray | None = None  # verilmezse hesaplanır
 
 
-@dataclass
-class HairData:
-    """GLB'nin `hair` düğümü: vertex renkli mesh (dokusuz)."""
-
-    vertices: np.ndarray  # (N, 3) metre, kanonik çerçeve
-    faces: np.ndarray  # (F, 3) dışa bakan CCW
-    colors: np.ndarray  # (N, 3) uint8 sRGB
-
-
-def srgb_to_linear(colors: np.ndarray) -> np.ndarray:
-    """(N, 3) uint8 sRGB → [0, 1] doğrusal (glTF COLOR_0 doğrusaldır)."""
-    c = np.asarray(colors, np.float64) / 255.0
-    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
-
-
 def vertex_normals(vertices: np.ndarray, faces: np.ndarray) -> np.ndarray:
     v = vertices.astype(np.float64)
     f = faces.astype(np.int64)
@@ -69,8 +50,7 @@ def _pad4(data: bytes, fill: bytes) -> bytes:
     return data + fill * (-len(data) % 4)
 
 
-def glb_bytes(mesh: MeshData, texture_jpeg: bytes, hair: HairData | None = None) -> bytes:
-    """Kafa düğümünün tamponları (bufferView 0–4) saç olsa da aynı yerde: arayüz düzenlenen konumları yerinde yazar."""
+def glb_bytes(mesh: MeshData, texture_jpeg: bytes) -> bytes:
     positions = np.ascontiguousarray(mesh.vertices, dtype=np.float32)
     normals = mesh.normals if mesh.normals is not None else vertex_normals(mesh.vertices, mesh.faces)
     normals = np.ascontiguousarray(normals, dtype=np.float32)
@@ -79,15 +59,6 @@ def glb_bytes(mesh: MeshData, texture_jpeg: bytes, hair: HairData | None = None)
 
     blobs = [positions.tobytes(), normals.tobytes(), uvs.tobytes(), indices.tobytes(), texture_jpeg]
     targets = [_ARRAY_BUFFER, _ARRAY_BUFFER, _ARRAY_BUFFER, _ELEMENT_ARRAY_BUFFER, None]
-    with_hair = hair is not None and len(hair.faces) > 0 and len(hair.vertices) > 0
-    if with_hair:
-        assert hair is not None
-        hair_pos = np.ascontiguousarray(hair.vertices, dtype=np.float32)
-        hair_nrm = vertex_normals(hair.vertices, hair.faces)
-        hair_col = np.ascontiguousarray(srgb_to_linear(hair.colors), dtype=np.float32)
-        hair_idx = np.ascontiguousarray(hair.faces, dtype=np.uint32).reshape(-1)
-        blobs += [hair_pos.tobytes(), hair_nrm.tobytes(), hair_col.tobytes(), hair_idx.tobytes()]
-        targets += [_ARRAY_BUFFER, _ARRAY_BUFFER, _ARRAY_BUFFER, _ELEMENT_ARRAY_BUFFER]
     buffer_views: list[dict[str, Any]] = []
     binary = b""
     for blob, target in zip(blobs, targets, strict=True):
@@ -144,39 +115,6 @@ def glb_bytes(mesh: MeshData, texture_jpeg: bytes, hair: HairData | None = None)
         "bufferViews": buffer_views,
         "buffers": [{"byteLength": len(binary)}],
     }
-    if with_hair:
-        m = len(hair_pos)
-        gltf["scenes"][0]["nodes"].append(1)
-        gltf["nodes"].append({"mesh": 1, "name": "hair"})
-        gltf["meshes"].append(
-            {
-                "name": "hair",
-                "primitives": [
-                    {"attributes": {"POSITION": 4, "NORMAL": 5, "COLOR_0": 6}, "indices": 7, "material": 1}
-                ],
-            }
-        )
-        gltf["materials"].append(
-            {
-                "name": "hair",
-                "pbrMetallicRoughness": {"baseColorFactor": [1.0, 1.0, 1.0, 1.0], "metallicFactor": 0.0,
-                                         "roughnessFactor": 0.9},
-                "doubleSided": True,  # açık yüzey: kenarından içi görünür
-            }
-        )  # fmt: skip
-        gltf["accessors"] += [
-            {
-                "bufferView": 5,
-                "componentType": _FLOAT,
-                "count": m,
-                "type": "VEC3",
-                "min": hair_pos.min(axis=0).tolist(),
-                "max": hair_pos.max(axis=0).tolist(),
-            },
-            {"bufferView": 6, "componentType": _FLOAT, "count": m, "type": "VEC3"},
-            {"bufferView": 7, "componentType": _FLOAT, "count": m, "type": "VEC3"},
-            {"bufferView": 8, "componentType": _UINT, "count": len(hair_idx), "type": "SCALAR"},
-        ]
     json_chunk = _pad4(json.dumps(gltf, separators=(",", ":")).encode(), b" ")
     total = 12 + 8 + len(json_chunk) + 8 + len(binary)
     return b"".join(
@@ -191,8 +129,8 @@ def glb_bytes(mesh: MeshData, texture_jpeg: bytes, hair: HairData | None = None)
     )
 
 
-def write_glb(path: Path, mesh: MeshData, texture_jpeg: bytes, hair: HairData | None = None) -> bytes:
-    data = glb_bytes(mesh, texture_jpeg, hair)
+def write_glb(path: Path, mesh: MeshData, texture_jpeg: bytes) -> bytes:
+    data = glb_bytes(mesh, texture_jpeg)
     path.write_bytes(data)
     return data
 
@@ -207,26 +145,7 @@ def _obj_text(mesh: MeshData) -> str:
     return "\n".join(lines) + "\n"
 
 
-def hair_ply(hair: HairData) -> bytes:
-    """Saç mesh'i, ikili PLY (vertex rengi sRGB uchar): OBJ'de standart vertex rengi yok."""
-    v = np.asarray(hair.vertices, np.float32)
-    f = np.asarray(hair.faces, np.int64)
-    header = (
-        "ply\nformat binary_little_endian 1.0\ncomment Burun 3D: metre, +Y yukari, +Z ileri\n"
-        f"element vertex {len(v)}\nproperty float x\nproperty float y\nproperty float z\n"
-        "property uchar red\nproperty uchar green\nproperty uchar blue\n"
-        f"element face {len(f)}\nproperty list uchar int vertex_indices\nend_header\n"
-    ).encode("ascii")  # PLY başlığı ASCII
-    vert = np.zeros(len(v), [("p", "<f4", 3), ("c", "u1", 3)])
-    vert["p"], vert["c"] = v, np.asarray(hair.colors, np.uint8)
-    face = np.zeros(len(f), [("n", "u1"), ("i", "<i4", 3)])
-    face["n"], face["i"] = 3, f
-    return header + vert.tobytes() + face.tobytes()
-
-
-def write_zip(
-    path: Path, mesh: MeshData, texture_jpeg: bytes, glb: bytes, hair: HairData | None = None
-) -> None:
+def write_zip(path: Path, mesh: MeshData, texture_jpeg: bytes, glb: bytes) -> None:
     from PIL import Image
 
     png = io.BytesIO()
@@ -240,8 +159,6 @@ def write_zip(
         zf.writestr("model.obj", _obj_text(mesh))
         zf.writestr("model.mtl", mtl)
         zf.writestr("texture.png", png.getvalue(), compress_type=zipfile.ZIP_STORED)
-        if hair is not None and len(hair.faces):
-            zf.writestr("hair.ply", hair_ply(hair))
 
 
 def write_metadata(path: Path, metadata: dict[str, Any]) -> None:

@@ -17,8 +17,6 @@ interface GlbOptions {
   extensionsUsed?: string[];
   /** Aynı konum/normal erişimcilerini kullanan ikinci bir primitive (ilk 30 üçgen, ayrı indeks). */
   secondPrimitive?: boolean;
-  /** Sahnede kafadan önce, kafadan çok vertex'li `hair` düğümü (Faz 2.8; kendi konum ve indeks erişimcileri). */
-  hair?: boolean;
 }
 
 /** Sentetik yüzden bir GLB: konum, normal, UV, indeks ve hiçbir yerden başvurulmayan 64 baytlık ek veri. */
@@ -78,21 +76,14 @@ function makeGlb(options: GlbOptions = {}) {
   const extraView = push(extra);
   const secondIndices = indices.slice(0, 90);
   const secondView = options.secondPrimitive ? push(new Uint8Array(secondIndices.buffer)) : -1;
-  const hairPositions = Float32Array.from({ length: count * 6 }, (_, k) => 0.1 + ((k * 7919) % 1000) / 10000);
-  const hairIndices = Uint32Array.from({ length: 3 * count }, (_, k) => k % (2 * count));
-  const hairView = options.hair ? push(new Uint8Array(hairPositions.buffer)) : -1;
-  const hairIndexView = options.hair ? push(new Uint8Array(hairIndices.buffer)) : -1;
   const min = [0, 1, 2].map((a) => Math.min(...positions.filter((_, k) => k % 3 === a)));
   const max = [0, 1, 2].map((a) => Math.max(...positions.filter((_, k) => k % 3 === a)));
   const json = {
     asset: { version: '2.0' },
     ...(options.extensionsUsed ? { extensionsUsed: options.extensionsUsed } : {}),
     scene: 0,
-    scenes: [{ nodes: options.hair ? [1, 0] : [0] }],
-    nodes: [
-      { mesh: 0, name: 'head', ...(options.matrix ? { matrix: options.matrix.toArray() } : {}) },
-      ...(options.hair ? [{ mesh: 1, name: 'hair' }] : []),
-    ],
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0, name: 'head', ...(options.matrix ? { matrix: options.matrix.toArray() } : {}) }],
     meshes: [
       {
         primitives: [
@@ -100,7 +91,6 @@ function makeGlb(options: GlbOptions = {}) {
           ...(options.secondPrimitive ? [{ attributes: { POSITION: 0, NORMAL: 1 }, indices: 4, mode: 4 }] : []),
         ],
       },
-      ...(options.hair ? [{ primitives: [{ attributes: { POSITION: 4 }, indices: 5, mode: 4 }] }] : []),
     ],
     accessors: [
       { bufferView: positionView, componentType: 5126, count, type: 'VEC3', min, max },
@@ -109,12 +99,6 @@ function makeGlb(options: GlbOptions = {}) {
       { bufferView: indexView, componentType: 5125, count: indices.length, type: 'SCALAR' },
       ...(options.secondPrimitive
         ? [{ bufferView: secondView, componentType: 5125, count: secondIndices.length, type: 'SCALAR' }]
-        : []),
-      ...(options.hair
-        ? [
-            { bufferView: hairView, componentType: 5126, count: 2 * count, type: 'VEC3' },
-            { bufferView: hairIndexView, componentType: 5125, count: hairIndices.length, type: 'SCALAR' },
-          ]
         : []),
     ],
     bufferViews: views.map((view) => ({ buffer: 0, ...view })),
@@ -127,7 +111,7 @@ function makeGlb(options: GlbOptions = {}) {
     bin.set(part, at);
     at += part.length;
   }
-  return { buffer: glbOf(json, bin), face, extraView, uvView, indexView, hairView, json };
+  return { buffer: glbOf(json, bin), face, extraView, uvView, indexView, json };
 }
 
 function glbOf(json: object, bin: Uint8Array): ArrayBuffer {
@@ -222,13 +206,6 @@ describe('düzenlenmiş GLB (yerinde)', () => {
     expect(maxDiff(readVec3(after, 1), expected.normals)).toBe(0);
     expect(maxDiff(readVec3(after, 0), readVec3(before, 0))).toBeGreaterThan(0.001); // gerçekten değişti (≈1.9 mm)
     for (const view of [glb.uvView, glb.indexView, glb.extraView]) expect(viewBytes(after, view)).toEqual(viewBytes(before, view));
-  });
-
-  it('saç düğümü kafadan çok vertex\'li olsa da kafa adıyla bulunur; saç baytları korunur (Faz 2.8)', async () => {
-    const glb = makeGlb({ hair: true });
-    const out = parse(await edited(glb, VALUES));
-    expect(maxDiff(readVec3(out, 0), reference(VALUES).positions)).toBeLessThan(1e-6);
-    expect(viewBytes(out, glb.hairView)).toEqual(viewBytes(parse(glb.buffer), glb.hairView));
   });
 
   it('konumların min/max değerleri yeni sınırlar', async () => {

@@ -23,7 +23,6 @@ import { VIEW_DISTANCE_M, VIEW_FOV_DEG, VIEW_IDS, VIEW_PRESETS, cameraPosition, 
 import {
   createHeadMaterial,
   createHeatmapMaterial,
-  extractExtraMeshes,
   extractHeadModel,
   pivotCenter,
   type HeadModel,
@@ -143,13 +142,6 @@ export async function renderPaftaViews(input: PaftaRenderInput): Promise<PaftaTi
       : { geometry: after.geometry, material: createHeadMaterial(after, shading) },
   ];
   for (const side of sides) disposables.push(side.material);
-  // Kafa dışındaki mesh'ler (saç, Faz 2.8) iki karede de aynı ve deforme edilmeden çizilir.
-  const extras = extractExtraMeshes(gltf.scene).map((extra) => {
-    if (extra.map) textures.add(extra.map);
-    const material = createHeadMaterial(extra, heat ? 'clay' : shading);
-    disposables.push(extra.geometry, material);
-    return new Mesh(extra.geometry, material);
-  });
 
   const canvas = document.createElement('canvas');
   let renderer: WebGLRenderer | null = null;
@@ -166,7 +158,7 @@ export async function renderPaftaViews(input: PaftaRenderInput): Promise<PaftaTi
     const key = new DirectionalLight('#ffffff', KEY_INTENSITY);
     scene.add(new HemisphereLight(HEMI_SKY, HEMI_GROUND, HEMI_INTENSITY), key, key.target);
     const mesh = new Mesh(sides[0].geometry, sides[0].material);
-    scene.add(mesh, ...extras);
+    scene.add(mesh);
     const camera = new PerspectiveCamera(VIEW_FOV_DEG, width / height, 0.01, 10);
     const [tx, ty, tz] = pivotCenter(input.pivot);
     const target = new Vector3(tx, ty, tz);

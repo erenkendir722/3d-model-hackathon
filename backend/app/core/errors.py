@@ -69,14 +69,6 @@ MESSAGES: dict[str, tuple[Severity, str]] = {
         "warning",
         "Video kullanılamadı: okunamadı ya da karelerinde yüz bulunamadı. Model videosuz oluşturuldu.",
     ),
-    "SCAN_NOT_USED": (
-        "warning",
-        "Videodan çıkarılan 3B tarama kullanılamadı; model yalnız yüz noktalarıyla oturtuldu.",
-    ),
-    "HAIR_NOT_USED": (
-        "warning",
-        "Videodan çıkarılan 3B taramadan saç çıkarılamadı; model saçsız oluşturuldu.",
-    ),
 }
 
 JOB_ONLY_CODES: frozenset[str] = frozenset(
@@ -91,8 +83,6 @@ JOB_ONLY_CODES: frozenset[str] = frozenset(
         "TEXTURE_FALLBACK",
         "TEXTURE_DEGRADED",
         "VIDEO_NOT_USED",
-        "SCAN_NOT_USED",
-        "HAIR_NOT_USED",
     }
 )
 
