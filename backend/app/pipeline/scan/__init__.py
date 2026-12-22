@@ -7,6 +7,9 @@
     sfm.py      kamera pozları: CPU'da SIFT, sıralı eşleme, artımlı SfM; özellikler yalnız baştan (2.4).
     dense.py    yoğun yüzey: PatchMatch, birleştirme, baş maskesi oylaması, Poisson (2.5).
     align.py    taramayı FLAME çerçevesine hizalama: yüz noktalarının üçgenlemesi ve Umeyama (2.6).
+    points.py   yoğun noktalar ve nokta başına saç oyu (2.8).
+    hair.py     saç: taramanın saç yüzeyi ve güveni, başın arka köşelerini saçın altına alma, kafa derisinin üstünde
+                kalınlık katmanı, renk (2.8).
 
 Tarama isteğe bağlıdır: bileşen denetimine (/api/health) girmez; `make doctor` ayrı bir satırda söyler.
 """

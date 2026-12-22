@@ -7,8 +7,8 @@ bölütlenir (segmentation.segment), maske tam çözünürlüğe büyütülür.
 Maskeler yalnız yoğun yüzeyde kullanılır (plan 2.4): kişi sabitken arka plan kamera pozunu bulmaya yardım eder.
 COLMAP adlandırması: `images/frame_00012.jpg` için `masks/frame_00012.jpg.png`; 0 = dışarıda.
 
-Aynı bölütlemeden saç maskesi de yazılır (`masks_hair/`, aynı adlandırma): FLAME kaydı (2.7) saç noktalarını
-kafa derisine uydurmaz, saç mesh'i (2.8) onlardan kurulur.
+Aynı bölütlemeden saç maskesi de yazılır (`masks_hair/`, aynı adlandırma): saç katmanı (2.8) tarama noktalarını
+onunla oylar.
 """
 
 from __future__ import annotations

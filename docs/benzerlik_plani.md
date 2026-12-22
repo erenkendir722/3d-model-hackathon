@@ -30,6 +30,8 @@
 
 **15 Aralık: tarama kaydı (2.7, 2.8, 2.7b) geri alındı (Eren); main yine Yol 1'de ve aşağıdaki son ölçüm (v1.1) geçerli. Ayrıntı: Durum, 15 Aralık: geri alma.**
 
+**22 Aralık: saç katmanı (2.8) yüz kaydı olmadan geri geldi: `BURUN_SCAN_DIR` verilince v1.1'in kafasının üstüne eklenir, başın saç altındaki arka köşeleri içeri alınır. Yüz ve doku aynı; Set B'de yalnız ±90° IoU değişti (0,917 → 0,919). Eren son hâli onayladı. Ayrıntı: Durum, 22 Aralık.**
+
 **Son ölçüm (10 Aralık, 1.4 sonu + burun deliği açıklığı fotoğraflardan + doku GPU'da + ayrıntı dengeleme: 300 şekil bileşeni, gömme v4, göz bölgesi kaydırma, yeni ölçüm tanımı; gerçek Set B, açı başına 3 kare, burun ince ayarı kapalı, video ağırlığı 0,15; `make eval`, 3090; akış ~23 sn):**
 - Sayılar: profil burun konturu 1,23 mm, ±90° IoU 0,917, burun genişliği 1,11 mm, kanat konumu 1,12 mm, ΔE2000 5,53 (göreli 5,38), keskinlik 0,954 (sol 45° 0,932, sağ 45° 0,954), yüz noktası hatası 1,63 mm, göz açıklığı IoU 0,727 (göz ekseninde +1,89 mm), kapak açıklığı farkı 0,43 mm, burun deliği IoU 0,568 (alan oranı 1,48, merkez farkı 1,71 mm), sırt sapması 1,16 mm, 0 kusur.
 - Faz 0 modeli (`ab3b186`) aynı tanımla: profil 2,99 mm, ±90° IoU 0,894, burun genişliği 2,41 mm, kanat 2,10 mm, ΔE 6,61 (göreli 8,13), keskinlik 0,826, yüz noktası 2,85 mm, göz açıklığı IoU 0,652, burun deliği IoU 0,523, sırt 1,46 mm, 24 sivri (burun 10, dudak 6, göz çevresi 4).
@@ -643,14 +645,39 @@
   - Sol kanatta ön ile sol 45° arasındaki geçişte görünümler arası fark medyan 9,5 → 15,9 L*: video karesi bu geçişi yumuşatıyormuş.
   - Geri almadan sonra Set B (`20261215-165621`): v1.1 ile birebir aynı.
 
+**22 Aralık, 3090: saç katmanı, yüz kaydı olmadan (2.8).** 15 Aralık'ta kayıtla birlikte geri alınan saç katmanı (A) tek başına geri geldi (Eren'in kararı, 22 Aralık). `BURUN_SCAN_DIR` verilince taramanın saçı v1.1'in kafa derisinin üstüne eklenir. Kayıt (2.7), dudak (2.7b) ve `SCAN_NOT_USED` geri gelmedi.
+- **Neden ayrılabildi:** katman kayda değil, nokta oylarına ve yüz noktası hizasına dayanıyor. Giriş noktası `scan/hair.py`'de `scan_hair`, oylar `scan/points.py`'de. Kafanın `head` adıyla bulunması (4.1), `hair.ply` ve `HAIR_NOT_USED` de geri geldi.
+- **Onaylanan sürüme göre (`20261212-193231`; dış yüzey, medyan / p90):** tepe +0,1 / 0,8 mm, ön üst −0,9 / 3,1 mm, yanlar +0,1 / 2,6 mm. Arkada saç 9,0 / 12,5 mm daha dışarıdaydı (ilk hâl; aşağıda düzeltildi): gözlenen saçın %27,5'i v1.1'in kafa derisinin içinde kalıyor ve katman orada 1 mm'lik en ince hâliyle kafa derisini izliyordu. Renk çok yakın (L* medyanı arkada 27,2 → 26,8, tepede 12,5 → 12,5, önde 31,9 → 35,0).
+- **Bulunan ve düzeltilen hata (`column_data`):** bir sütundaki saç noktaları iki ayrı yükseklikte toplanınca medyan aradaki boşluğa düşüyor, renk bandı boş kalıyor ve renk NaN çıkıyordu. NaN dolguyla yayılınca ilk koşuda (`20261222-105304`) saçın %36'sı simsiyahtı (arka %49, tepe %39). Kayıtlı kafada böyle bir sütun yoktu. Renk artık medyana en yakın noktalardan geliyor; testi var.
+- **Hiza sınırı 3 mm (`SCAN_ALIGN_MAX_RESIDUAL_MM`):** Set A'nın taramasına Eren'in kafası 2,09 mm, FLAME'in ortalama yüzü 3,33 mm artıkla oturuyor; 200 rastgele FLAME yüzünün %2'si sınırın altında (4 mm'de %44 olurdu). Kesin bir kimlik denetimi değil; tarama modeli çıkarılan kişinin olmalı.
+- **Set B, ilk hâl (`20261222-105513`):** v1.1 ile birebir aynı; `head` düğümü ve doku bayt bayt aynı. Akış 23 → 34 sn, GLB 1,8 → 2,1 MB.
+- **Eren'in gözle kontrolü (ilk hâl):** "saç çok fazla dışarı çıkmış gibi görünüyor. kaç mm çıkardın?" Eklenen kalınlık (medyan / en çok): tepe 4,5 / 8,0 mm, ön 3,9 / 6,7, yan 1,8 / 5,5, arka 1,0 / 3,6. Fazlalık saçta değil, altındaki kafada: model silüetinin fotoğraf silüetine uzaklığı, başın yönüne göre (Set A ve B, 20 fotoğraf; foto maskesi saç dahil, giysi hariç; kare medyanı, mm, + = model dışarıda):
+
+| Yön (0 ön, 180 arka) | v1.1, saçsız | + saç (ilk hâl) | + arka köşeler içeride | 12 Aralık'ta beğenilen |
+|---|---|---|---|---|
+| Tepe | −9,3 | −4,1 | −3,9 | −5,8 |
+| Ön üst | −1,0 | −1,3 | −1,3 | −1,3 |
+| Yan (60–110°) | −8,2 | −5,6 | −4,1 | −3,4 |
+| Arka köşe (110–155°) | +5,7 | +6,6 | +0,5 | +2,9 |
+| Arka köşe, sol 45° fotoğrafları | +7,5 | +8 | +5 | +6,5 |
+| Arka köşe, sağ 45° fotoğrafları | +6 | +7 | +0,5 | +2,5 |
+| Arka orta | −0,5 | +0,4 | −0,3 | −3,8 |
+
+- **Arka köşeler saçın altına alındı (Eren'in kararı, 22 Aralık; `tuck_scalp`):** kafa derisi yalnız arkada, gözlenen saçın 1,5 mm altına inecek şekilde yumuşak bir alanla kayar (en çok 7,8 mm). Arkanın taranmamış ortası yerinde tutulur. Kulak kepçesi tek parça öteler: sol 2,9, sağ 4,8 mm. Kayma dokudan sonra, dışa aktarımda uygulanır (`HairMesh.head_offset`); saç yazılamazsa kafa da eski hâlinde kalır.
+  - Alın, yanak, burun, dudak ve göz çevresi 0,0000 mm; boyun en çok 1,8 mm; doku bayt bayt aynı.
+  - Kulak sabit tutulunca (ilk deneme) köşe ancak 4,8 mm'ye indi ve 7 sivri çıktı: en kalın yer kulağın hemen arkası. Bükülme ağırlığı 5'te 2 sivri var ve sağ köşe fotoğrafların ~3 mm içine giriyor; 40'ta 0 sivri. Ağırlık seçilirken Set B silüetlerine de bakıldı (yüz ölçüleri bundan etkilenmiyor).
+  - Kalan: sol köşe sol 45° fotoğraflarında hâlâ ~5 mm dışarıda. Video başın sol arkasını az görüyor (135–155°'de 25 kafa derisi vertex'inin 13'ü taranmış, güven 0,18). Kalıcı çözüm arka tur (yeniden çekim, B).
+- **Set B, son hâl (`20261222-112739`):** ±90° IoU 0,917 → 0,919, göreli ΔE 5,380 → 5,376; öbür ana ölçüler v1.1 ile aynı (profil 1,229 mm, yüz noktası 1,632 mm, burun genişliği 1,112 mm, ΔE 5,533, keskinlik 0,954), 0 kusur. Kulakta ΔE 8,78 → 8,79. Akış 34 sn.
+- **Eren'in onayı (son hâl, 22 Aralık):** "evet, commit edip main'e push et".
+
 **Sırada:**
 - Doku, burun (Durum, 15 Aralık: doku tanısı): video karelerini burundan çekmek burnu bozdu, geri alındı. Kalan aday: 45° fotoğrafları ve video karelerini burunda ön fotoğrafın tonuna yerel olarak uydurmak. Yapılıp yapılmayacağı Eren'in kararı.
-- Faz 2'nin nasıl süreceği Eren'in kararı: tarama kaydı geri alındı (yukarıda). Burun profili ve çene taramadan güvenilir gelmedi; Yol 2'nin kalan parçaları (2.1–2.6) duruyor.
-- Yeniden çekim (B): şimdilik bırakıldı (Eren, 15 Aralık). Hem saç (arka tur, üstten yay) hem ağız köşesi (iki yanda ağız hizasında 45° → 90° yay) için gerekli; zamanlaması Eren'in kararı.
-- Ölçüm kararı (Eren): ±90° IoU'ya saç girsin mi? Plan hedefi saç mesh'iyle ≥ 0,97 (§2.2). Şu an fotoğrafın saç pikselleri dışarıda; saç mesh'i (2.8) 15 Aralık'ta geri alındı.
+- Faz 2'nin nasıl süreceği Eren'in kararı: tarama kaydı geri alındı (yukarıda). Burun profili ve çene taramadan güvenilir gelmedi; Yol 2'nin kalan parçaları (2.1–2.6 ve saç katmanı, 2.8) duruyor.
+- Yeniden çekim (B): şimdilik bırakıldı (Eren, 15 Aralık). Hem saç (arka tur, üstten yay) hem ağız köşesi (iki yanda ağız hizasında 45° → 90° yay) için gerekli; zamanlaması Eren'in kararı. Başın sol arka köşesi de bunu bekliyor: fotoğraflara göre ~5 mm dışarıda (Durum, 22 Aralık).
+- Ölçüm kararı (Eren): ±90° IoU'ya saç girsin mi? Plan hedefi saç mesh'iyle ≥ 0,97 (§2.2). Şu an fotoğrafın saç pikselleri dışarıda ve ölçüm yalnız `head` düğümünü okuyor; saç katmanı 22 Aralık'ta geri geldi.
 - Faz 2'ye taşınanlar (A5 ≥ 3 artık Faz 2 kapısında):
   - Kulak: FLAME kulağı gerçek kulağa oturmuyor; iki açı kulağı farklı yere yapıştırıyor (1.7). Kalıcı çözüm taramadan geometri (2.7; 15 Aralık'ta geri alındı).
-  - Saç hacmi: saç mesh'i (2.8; 15 Aralık'ta geri alındı). Boyun ve tepedeki çizgi; kafa arkası, ense ve boyun gözle kontrol edilecek.
+  - Saç hacmi: saç katmanı (2.8; 22 Aralık'ta geri geldi, Eren onayladı). Boyun ve tepedeki çizgi; kafa arkası, ense ve boyun gözle kontrol edilecek.
 - Faz 3'e taşınanlar:
   - Burun deliği (1.6): delik önden ve alttan büyük (alan oranı 1,60 / 1,35) ve fotoğraftan ~1,7 mm kayık. Sebep FLAME çukurunun şekli; tek eşik bütün açıları dengeliyor. Kalıcı çözüm deliğin şeklini ve yerini geometride fotoğrafa oturtmak.
   - Göz (1.8): kalan ~1,9 mm dış kayma (bir kısmı görünüm başına kaymalarda) ve 45°'den bakış yönü (iris ön fotoğraftan). Video karelerine göz açıklığı maskesi Set B'de nötrdü (göreli ΔE 5,38, keskinlik 0,89–0,90); gözle bakılırsa yeniden değerlendirilir.
@@ -1015,12 +1042,13 @@ Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
     - Akış 55 → 63 sn.
   - Doku kayması 2.9'da: kameralar kayıtlı yüzeye göre yeniden kurulunca (deneme) göreli ΔE 5,421 → 4,902, dudak 5,90 → 5,42.
 - [ ] 2.7c Ağız köşesi: yandan (45°, 90°) fazla geride ve çökük (Eren, 15 Aralık; kilde de, Yol 1'de hafif). Köşenin çevresine göre derinliğini FLAME'in köşe biçimi veriyor, taramadaki çukur bunu büyütüyor; elimizdeki veri köşeyi yandan ağız hizasında görmüyor (Durum, 15 Aralık: ağız). Önerilen veri: yeniden çekimde (B) iki yanda ağız hizasında 45° → 90° yay. Zamanlaması Eren'in kararı.
-- [ ] 2.8 Saç: taramanın saç bölgesi ayrı bir mesh olarak kesilir, sadeleştirilir ve `hair` düğümü olur. Saç bölgesi, saç maskelerinin karelere izdüşümüyle oylanarak bulunur.
+- [x] 2.8 Saç: taramanın saç bölgesi ayrı bir mesh olarak kesilir, sadeleştirilir ve `hair` düğümü olur. Saç bölgesi, saç maskelerinin karelere izdüşümüyle oylanarak bulunur.
   - ✖ 15 Aralık: 2.7 ile birlikte geri alındı; `hair` düğümü ve ön yüzdeki `head` adıyla arama da gitti (Durum, 15 Aralık: geri alma).
   - ✔ 12 Aralık (`pipeline/scan/hair.py`; GLB'de `hair` düğümü, `export.zip`'te `hair.ply`; çıkmazsa `HAIR_NOT_USED`). Kurgu, bulgular ve Set B: Durum, 12 Aralık. Eren'in kararları: kayıt kafa derisini saçın altına çeker; görülmeyen kafa arkası FLAME'den ofset kabukla örtülür; renk taramanın nokta renklerinden. Set B'de ±90° IoU 0,916 → 0,949, 0 kusur; profil 0,635 → 0,659 mm, yüz noktası 1,670 → 1,687 mm, göreli ΔE 5,421 → 5,493.
   - Eren'in gözle kontrolü (12 Aralık): "genel olarak iyi. saçta ufak tefek bozulmalar var. kafanın tam ortasında arkadan öne doğru bi sivrileşme görüyorum. bir de bazı yerlerde deri gözüküyor gibi. arka tarafı da net değil" Tanı: Durum, 12 Aralık (saçın gözle kontrolü). Karar (Eren): A.
   - ✔ 12 Aralık, A: saç artık FLAME kafa derisinin üstünde, güvenle ağırlıklı düzgün bir kalınlık katmanı. Sırt, oluk, buruşukluk ve açık lekeler gitti, kafa arkası örtülü (Durum, 12 Aralık: saç katmanı). Eren'in gözle kontrolü (15 Aralık): "baktım, iyi olmuş".
   - Ön yüz (4.1 öne alındı): kafa `head` adıyla bulunur; saç deforme edilmeden çizilir.
+  - ✔ 22 Aralık: A, yüz kaydı olmadan v1.1'in kafasının üstünde geri geldi. Eren: "saç çok fazla dışarı çıkmış gibi görünüyor"; başın saç altındaki arka köşeleri içeri alındı (en çok 7,8 mm; yüz ve doku aynı). Ayrıntı: Durum, 22 Aralık. Eren son hâli onayladı.
 - [ ] 2.9 Doku: COLMAP kameraları, tam çözünürlüklü kareler ve fotoğraflar kullanılır. Pişirme Faz 1'deki gibidir; atlas 4096.
   - 15 Aralık: denendi (Set B ΔE 5,871 → 4,851), commit edilmeden geri alındı (Durum, 15 Aralık: geri alma).
 - [ ] 2.10 Orkestratöre `scan` aşaması eklenir:
@@ -1052,10 +1080,10 @@ Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
 - [x] 4.1 Görüntüleyici:
   - `findHeadMesh` (`frontend/src/three/headModel.ts`) en çok vertex'i olan mesh'i kafa sayıyor. Saç mesh'i eklenince yanlış mesh seçilir.
   - Kafa adıyla (`head`) seçilsin; diğer düğümler deforme olmadan çizilsin.
-  - ✔ 12 Aralık, 2.8 ile öne alındı (saç 12,8 bin vertex, kafa 6,6 bin): `findHeadMesh` ve düzenlenmiş GLB'nin `headPrimitive`'i adla seçiyor, adlı düğüm yoksa en büyük mesh. Saç görüntüleyicide ve paftada deforme edilmeden çiziliyor (doku modunda vertex rengi, kil ve fark haritasında kil).
+  - ✔ 12 Aralık, 2.8 ile öne alındı (saç 12,8 bin vertex, kafa 6,6 bin): `findHeadMesh` ve düzenlenmiş GLB'nin `headPrimitive`'i adla seçiyor, adlı düğüm yoksa en büyük mesh. Saç görüntüleyicide ve paftada deforme edilmeden çiziliyor (doku modunda vertex rengi, kil ve fark haritasında kil). 15 Aralık'ta geri alındı, 22 Aralık'ta saç katmanıyla geri geldi.
 - [ ] 4.2 Malzeme: doku ve kil modunda normal haritası desteklensin.
 - [ ] 4.3 Düzenlenmiş GLB (`buildEditedGlb`) saç düğümünü ve normal haritasını korusun.
-  - Saç düğümü ✔ (12 Aralık): yerinde yazma yalnız kafanın tamponlarına dokunuyor, saçın baytları korunuyor (test). Normal haritası Faz 3'ten sonra.
+  - Saç düğümü ✔ (12 Aralık; 22 Aralık'ta geri geldi): yerinde yazma yalnız kafanın tamponlarına dokunuyor, saçın baytları korunuyor (test). Normal haritası Faz 3'ten sonra.
 - [ ] 4.4 Yükleme ekranı: video ya da ±90° fotoğraflar zorunlu olsun; kısa bir çekim kılavuzu eklensin (`tr.ts`).
 - [ ] 4.5 İlerleme göstergesi dakikalar süren tarama aşamalarını doğru göstersin; arayüz zaman aşımı buna göre ayarlansın.
 - [ ] 4.6 Testler: Yol 2 için uçtan uca bir test yazılsın. Girdi, sentetik bir kafanın render'ından üretilen video olur; yüz verisi kullanılmaz.

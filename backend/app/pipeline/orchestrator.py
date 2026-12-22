@@ -10,7 +10,8 @@ Yedek zinciri (her yedek yol işe bir uyarı ekler: hiçbiri sessiz kalmaz, core
     fitting      başarısızsa, sonucu akla yatkın değilse, kapalıysa (BURUN_ENABLE_FITTING=false) ya da
                  modül veya FLAME dosyası yoksa → yer tutucu kafa (PLACEHOLDER_HEAD). Hiçbir görünümde yüz
                  oturtulamazsa ortalama FLAME (AVERAGE_FACE). Yüzü bulunamayan çapraz ya da profil görünümü
-                 dokudan ve bindirmeden çıkar (OBLIQUE_DROPPED, PROFILE_DROPPED)
+                 dokudan ve bindirmeden çıkar (OBLIQUE_DROPPED, PROFILE_DROPPED). Tarama verildiyse
+                 (BURUN_SCAN_DIR) saç katmanı da burada kurulur; çıkmazsa model saçsız (HAIR_NOT_USED)
     nose_refine  başarısızsa, emniyet denetiminden geçemezse ya da profil kontur hatasını büyütürse →
                  oturtmanın burnu kalır (NOSE_REFINE_REJECTED); silüeti kullanılamayan profil
                  (PROFILE_MISALIGNED)
@@ -31,7 +32,7 @@ import io
 import logging
 import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -112,6 +113,7 @@ class Context:
     cameras: list[dict[str, Any]] = field(default_factory=list)
     pivot: dict[str, list[float]] = field(default_factory=dict)
     warnings: list[Issue] = field(default_factory=list)
+    hair: Any = None  # scan/hair.HairMesh (Faz 2.8): GLB'nin `hair` düğümü; yoksa None
 
 
 # ---------------------------------------------------------------- aşamalar
@@ -203,6 +205,7 @@ def _run_fitting(ctx: Context) -> None:
         fit.video_views_used,
         fit.reproj_error_px,
     )
+    ctx.hair = _scan_hair(ctx, fit)
 
 
 def _with_eyelids(ctx: Context, fit: Any) -> Any:
@@ -237,6 +240,47 @@ def _with_eyelids(ctx: Context, fit: Any) -> Any:
     updated = copy.copy(fit)
     updated.vertices, updated.pivot = result.vertices, pivot
     return updated
+
+
+def _scan_hair(ctx: Context, fit: Any) -> Any:
+    """Tarama verildiyse (BURUN_SCAN_DIR, Faz 2.8) taramanın saçı, oturtmanın kafa derisinin üstünde düzgün bir katman
+    olarak (scan/hair.py). ctx.vertices değişmez: kafanın arka köşelerinin kayması (hair.head_offset) yalnız dışa
+    aktarımda uygulanır (_head_under_hair). Çıkarılamazsa model saçsız, kafa aynen kalır (HAIR_NOT_USED)."""
+    scan_dir = get_settings().scan_dir
+    if scan_dir is None:
+        return None
+    try:
+        if getattr(fit, "used_template", False):
+            raise ValueError("oturtma ortalama yüz: tarama kişiye hizalanamaz")
+        from app.pipeline.scan.hair import scan_hair
+
+        hair = scan_hair(Path(scan_dir), fit.vertices, fit.faces)
+        if len(hair.faces) == 0 or not np.isfinite(hair.vertices).all():
+            raise ValueError("saç mesh'i boş ya da sayısal değil")
+        offset = hair.head_offset
+        if offset is not None and (offset.shape != np.shape(fit.vertices) or not np.isfinite(offset).all()):
+            raise ValueError("kafanın kayması oturtmayla uyuşmuyor ya da sayısal değil")
+    except Exception:
+        log.exception("taramadan saç çıkarılamadı; model saçsız")
+        _warn(ctx, "HAIR_NOT_USED")
+        return None
+    info = hair.info
+    log.info(
+        "saç katmanı: %d vertex · hiza artığı %s mm · veri payı %s (güvenli %s), gözlenen saçın kafa derisi içindeki "
+        "payı %s · kalınlık p10/p50/p90 %s mm · kafa derisine en yakın %s mm · arka köşeler en çok %s mm, kulaklar "
+        "(sol, sağ) %s mm içeri · %s sn",
+        len(hair.vertices),
+        info.get("align_residual_mm"),
+        info.get("data_share"),
+        info.get("confident_share"),
+        info.get("observed_inside_share"),
+        info.get("thickness_mm"),
+        info.get("min_clearance_mm"),
+        info.get("tuck_max_mm"),
+        info.get("ear_shift_mm"),
+        info.get("seconds_total"),
+    )
+    return hair
 
 
 def _warn_dropped_views(ctx: Context, fit: Any) -> None:
@@ -433,6 +477,14 @@ def _bake(ctx: Context) -> None:
         side_only=side_views,
     )
     degraded += getattr(result, "degraded", [])
+    if ctx.hair is not None:  # saç rengi video karelerinden: dokunun ton eğrisiyle fotoğraf tonuna
+        try:
+            from app.pipeline.scan.hair import tone_colors
+
+            ctx.hair.colors = tone_colors(ctx.hair.colors, getattr(result, "video_tone", None))
+        except Exception:
+            log.exception("saç rengi fotoğraf tonuna getirilemedi; video tonu kalıyor")
+            degraded.append("hair_tone")
     if degraded:
         log.warning("doku bazı iç adımları atladı: %s", sorted(set(degraded)))
         _warn(ctx, "TEXTURE_DEGRADED")
@@ -566,11 +618,33 @@ def _front_projection_texture(ctx: Context) -> None:
     ctx.texture_jpeg = buf.getvalue()
 
 
+def _head_under_hair(ctx: Context) -> export.MeshData:
+    """Saçlı GLB'nin kafası: arka köşeler saçın altına alınmış, kulaklar onlarla kaymış (scan/hair.tuck_scalp). Dokudan
+    sonra uygulanır: kameralar, doku ve yüzün vertex'leri aynen kalır."""
+    assert ctx.mesh is not None and ctx.vertices is not None and ctx.faces is not None
+    vertices = ctx.vertices + ctx.hair.head_offset
+    normals = export.vertex_normals(vertices, ctx.faces)
+    at = ctx.mesh.vertex_map
+    return replace(ctx.mesh, vertices=vertices[at], normals=normals[at])
+
+
 def _stage_export(ctx: Context, out_dir: Path) -> None:
     assert ctx.mesh is not None and ctx.texture_jpeg is not None
-    glb = export.write_glb(out_dir / "model.glb", ctx.mesh, ctx.texture_jpeg)
+    mesh, hair, glb = ctx.mesh, None, None
+    if ctx.hair is not None:
+        try:
+            hair = export.HairData(ctx.hair.vertices, ctx.hair.faces, ctx.hair.colors)
+            if ctx.hair.head_offset is not None:
+                mesh = _head_under_hair(ctx)
+            glb = export.write_glb(out_dir / "model.glb", mesh, ctx.texture_jpeg, hair)
+        except Exception:
+            log.exception("saçlı GLB yazılamadı; saçsız yazılıyor")
+            _warn(ctx, "HAIR_NOT_USED")
+            mesh, hair = ctx.mesh, None
+    if glb is None:
+        glb = export.write_glb(out_dir / "model.glb", mesh, ctx.texture_jpeg)
     try:
-        export.write_zip(out_dir / "export.zip", ctx.mesh, ctx.texture_jpeg, glb)
+        export.write_zip(out_dir / "export.zip", mesh, ctx.texture_jpeg, glb, hair)
     except Exception:  # zip atlanabilir; GLB ve metadata her zaman yazılır
         log.exception("export.zip yazılamadı")
 

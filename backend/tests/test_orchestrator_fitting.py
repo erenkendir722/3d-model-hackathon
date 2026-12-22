@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.pipeline import orchestrator
 from app.pipeline.io import LoadedImage
 from app.pipeline.orchestrator import Context, JobInputs
@@ -24,8 +24,10 @@ PIVOT = {"nasion": [0.0, 0.03, 0.09], "pronasale": [0.0, 0.0, 0.11], "subnasale"
 
 @pytest.fixture(autouse=True)
 def _settings(monkeypatch) -> Iterator[None]:
+    monkeypatch.setitem(Settings.model_config, "env_file", None)  # geliştiricinin .env'i testlere karışmasın
     monkeypatch.delenv("BURUN_ENABLE_FITTING", raising=False)
     monkeypatch.delenv("BURUN_ENABLE_EYELID_FIT", raising=False)
+    monkeypatch.delenv("BURUN_SCAN_DIR", raising=False)
     monkeypatch.setenv("BURUN_ENABLE_NOSE_REFINE", "true")  # varsayılan kapalı; buradaki testler ince ayar yolunu sınar
     get_settings.cache_clear()
     yield
@@ -268,6 +270,141 @@ def test_kapak_oturtmasi_kapaliysa_calismaz(monkeypatch):
     ctx = _context("front")
     orchestrator._run_fitting(ctx)
     assert called == [] and np.allclose(ctx.vertices, _fit().vertices)
+
+
+# ------------------------------------------------------------------ taramanın saçı (Faz 2.8)
+
+
+def _hair(
+    vertices: np.ndarray | None = None,
+    faces: np.ndarray | None = None,
+    head_offset: np.ndarray | None = None,
+) -> SimpleNamespace:
+    """scan_hair'in HairMesh'i gibi: kafanın biraz dışında bir mesh."""
+    v, f = _head(1.05)
+    return SimpleNamespace(
+        vertices=(v if vertices is None else vertices).astype(np.float32),
+        faces=f if faces is None else faces,
+        colors=np.full((len(v), 3), 40, np.uint8),
+        info={},
+        head_offset=head_offset,
+    )
+
+
+def _install_hair(monkeypatch, tmp_path, scan_hair: Callable[..., Any]) -> None:
+    module = types.ModuleType("app.pipeline.scan.hair")
+    module.scan_hair = scan_hair  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "app.pipeline.scan.hair", module)
+    monkeypatch.setenv("BURUN_SCAN_DIR", str(tmp_path))
+    get_settings.cache_clear()
+
+
+def test_tarama_verilince_sac_eklenir_kafa_degismez(monkeypatch, tmp_path):
+    seen: list[Any] = []
+    _install_hair(monkeypatch, tmp_path, lambda *args: seen.append(args) or _hair())
+    _install(monkeypatch, fit=lambda *a: _fit(), pivot=lambda v: {})
+    ctx = _context("front")
+    orchestrator._run_fitting(ctx)
+    ((work, vertices, faces),) = seen
+    assert work == tmp_path and vertices is ctx.fit.vertices and faces is ctx.fit.faces
+    assert ctx.hair is not None and ctx.warnings == []
+    assert np.array_equal(ctx.vertices, _fit().vertices) and ctx.pivot == PIVOT
+
+
+@pytest.mark.parametrize(
+    "scan_hair",
+    [
+        _boom,
+        lambda *a: _hair(faces=np.zeros((0, 3), np.int64)),
+        lambda *a: _hair(vertices=np.full_like(_head()[0], np.nan)),
+        lambda *a: _hair(head_offset=np.full_like(_head()[0], np.nan)),
+        lambda *a: _hair(head_offset=np.zeros((3, 3))),  # başka topoloji
+    ],
+)
+def test_sac_cikmazsa_model_sacsiz_ve_uyarir(monkeypatch, tmp_path, scan_hair):
+    _install_hair(monkeypatch, tmp_path, scan_hair)
+    _install(monkeypatch, fit=lambda *a: _fit(), pivot=lambda v: {})
+    ctx = _context("front")
+    orchestrator._run_fitting(ctx)
+    assert ctx.hair is None and _codes(ctx) == ["HAIR_NOT_USED"]
+    assert np.array_equal(ctx.vertices, _fit().vertices) and ctx.topology == "FLAME2023"
+
+
+def test_ortalama_yuze_sac_eklenmez(monkeypatch, tmp_path):
+    seen: list[Any] = []
+    _install_hair(monkeypatch, tmp_path, lambda *args: seen.append(args) or _hair())
+    _install(monkeypatch, fit=lambda *a: _fit(used_template=True), pivot=lambda v: {})
+    ctx = _context("front")
+    orchestrator._run_fitting(ctx)
+    assert seen == [] and ctx.hair is None and _codes(ctx) == ["AVERAGE_FACE", "HAIR_NOT_USED"]
+
+
+def test_tarama_verilmezse_sac_denenmez(monkeypatch, tmp_path):
+    _install_hair(monkeypatch, tmp_path, _boom)
+    monkeypatch.delenv("BURUN_SCAN_DIR")
+    get_settings.cache_clear()
+    _install(monkeypatch, fit=lambda *a: _fit(), pivot=lambda v: {})
+    ctx = _context("front")
+    orchestrator._run_fitting(ctx)
+    assert ctx.hair is None and ctx.warnings == []
+
+
+def test_sacli_glb_yazilamazsa_sacsiz_yazilir(monkeypatch, tmp_path):
+    written: list[Any] = []
+
+    def write_glb(path, mesh, jpeg, hair=None):
+        if hair is not None:
+            raise ValueError("sahte hata")
+        written.append(path.name)
+        return b"glb"
+
+    monkeypatch.setattr(orchestrator.export, "write_glb", write_glb)
+    monkeypatch.setattr(orchestrator.export, "write_zip", lambda *args: written.append(args[4]))
+    ctx = _context("front")
+    ctx.mesh, ctx.texture_jpeg, ctx.hair = SimpleNamespace(), b"jpeg", _hair()
+    orchestrator._stage_export(ctx, tmp_path)
+    assert written == ["model.glb", None] and _codes(ctx) == ["HAIR_NOT_USED"]
+
+
+@pytest.mark.parametrize("hair_fails", [False, True])
+def test_arka_koseler_yalniz_sacli_glbde_iceri_alinir(monkeypatch, tmp_path, hair_fails):
+    """Kayma dışa aktarımda uygulanır: kaynak geometri (doku, kameralar) değişmez. Saçlı GLB yazılamazsa kafa da eski
+    hâlindedir. UV dikişinde çoğalan vertex'ler kaynağıyla kayar."""
+    written: list[Any] = []
+
+    def write_glb(path, mesh, jpeg, hair=None):
+        if hair is not None and hair_fails:
+            raise ValueError("sahte hata")
+        written.append((mesh, hair))
+        return b"glb"
+
+    monkeypatch.setattr(orchestrator.export, "write_glb", write_glb)
+    monkeypatch.setattr(
+        orchestrator.export, "write_zip", lambda path, mesh, jpeg, glb, hair: written.append((mesh, hair))
+    )
+    ctx = _context("front")
+    ctx.vertices, ctx.faces = _head()
+    before = ctx.vertices.copy()
+    at = np.r_[np.arange(len(before)), 5]  # son vertex 5'in kopyası
+    ctx.mesh = orchestrator.export.MeshData(
+        before[at], ctx.faces, np.zeros((len(at), 2)), at, np.zeros((len(at), 3))
+    )
+    offset = np.zeros_like(before)
+    offset[5] = [0.0, 0.0, 0.004]
+    ctx.texture_jpeg, ctx.hair = b"jpeg", _hair(head_offset=offset)
+
+    orchestrator._stage_export(ctx, tmp_path)
+
+    assert np.array_equal(ctx.vertices, before) and np.array_equal(ctx.mesh.vertices, before[at])
+    assert len(written) == 2  # GLB ve zip aynı kafayla
+    for mesh, hair in written:
+        if hair_fails:
+            assert mesh is ctx.mesh and hair is None
+        else:
+            assert np.array_equal(mesh.vertices, (before + offset)[at]) and hair is not None
+            normals = orchestrator.export.vertex_normals(before + offset, ctx.faces)
+            assert np.array_equal(mesh.normals, normals[at])
+    assert _codes(ctx) == (["HAIR_NOT_USED"] if hair_fails else [])
 
 
 # ------------------------------------------------------------------ burun ince ayarı

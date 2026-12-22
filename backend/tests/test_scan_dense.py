@@ -93,3 +93,17 @@ def test_gorus_alani_disi_kadraja_katlanmaz(tmp_path) -> None:
     assert in_mask.tolist() == [1, 0, 0, 0, 0]
     x0, x1, y0, y1 = dense.fov_bounds(cam, margin=0.0)
     assert -3.0 < x0 < -1.0 and 1.0 < x1 < 3.0 and y0 < -0.5 and y1 > 0.5  # kenarın ötesi, katlanmanın berisi
+
+
+def test_gorunurluk_dosyasi_okunur(tmp_path) -> None:
+    lists = [[3, 1], [], [0, 2, 5]]
+    body = [np.array([len(x), *x], "<u4") for x in lists]
+    path = tmp_path / "fused.ply.vis"
+    path.write_bytes(np.array([len(lists)], "<u8").tobytes() + b"".join(b.tobytes() for b in body))
+
+    offsets, indices = dense.read_visibility(path)
+
+    assert offsets.tolist() == [0, 2, 2, 5] and indices.tolist() == [3, 1, 0, 2, 5]
+    path.write_bytes(path.read_bytes()[:-4])
+    with pytest.raises(ValueError):
+        dense.read_visibility(path)

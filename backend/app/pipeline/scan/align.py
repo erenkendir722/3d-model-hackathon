@@ -30,6 +30,7 @@ SCAN_LM_OUTLIER_PX = 6.0
 HUMAN_IRIS_DIAMETER_M = 0.0117
 IRIS_RIGHT_H = (469, 471)  # kişinin sağ irisi: yatay halka uçları (MediaPipe 468–472)
 IRIS_LEFT_H = (474, 476)
+LANDMARKS_FILE = "landmarks3d.npz"  # iş klasöründe üçgenlenmiş yüz noktaları önbelleği
 
 
 @dataclass
@@ -166,6 +167,16 @@ def scan_landmarks(images: Path, cams: list[ScanCamera]) -> ScanLandmarks:
     obs = frame_landmarks(images, cams)
     X, err, views = triangulate(cams, obs)
     return ScanLandmarks(X, err, views, len(obs))
+
+
+def scan_landmarks_cached(work: Path, cams: list[ScanCamera]) -> ScanLandmarks:
+    """Üçgenlenmiş yüz noktaları; yoksa work/images'tan çıkarılıp LANDMARKS_FILE'a yazılır."""
+    path = Path(work) / LANDMARKS_FILE
+    if path.exists():
+        return ScanLandmarks.load(path)
+    lm = scan_landmarks(Path(work) / "images", cams)
+    lm.save(path)
+    return lm
 
 
 def align_scan(
