@@ -183,7 +183,7 @@ Kodlar `backend/app/core/errors.py` içindedir. Arayüz önce `frontend/src/i18n
 | `NOSE_REFINE_REJECTED` | nose_refine | Burun ince ayarı çöktü, emniyet denetiminden geçemedi ya da profil kontur hatasını 0,5 mm'den fazla büyüttü; oturtmanın burnu kaldı |
 | `SEGMENTATION_MISSING` | texture | Kişi maskesi çıkarılamadı; doku maskesiz pişti |
 | `TEXTURE_FALLBACK` | texture | Doku pişirme çöktü; yalnız ön fotoğraf izdüşümü |
-| `TEXTURE_DEGRADED` | texture | Dokunun bir iç adımı atlandı: çok bantlı harmanlama, bölge kuralları, video ton eşleme, yüksek çözünürlüklü kaynak, göz maskesi… Liste günlükte |
+| `TEXTURE_DEGRADED` | texture | Dokunun bir iç adımı atlandı: çok bantlı harmanlama, burunda dikiş düzleme, bölge kuralları, video ton eşleme, yüksek çözünürlüklü kaynak, göz maskesi… Liste günlükte |
 | `VIDEO_NOT_USED` | io, texture | Video verildi ama okunamadı ya da hiçbir karesi modele katılmadı |
 | `HAIR_NOT_USED` | fitting, export | Tarama verildi (`BURUN_SCAN_DIR`, Faz 2.8) ama saç eklenemedi: tarama okunamadı, yüz noktası hizası tutmadı, saç bulunamadı, başın arka köşelerinin kayması akla yatkın çıkmadı, oturtma ortalama yüze düştü ya da saçlı GLB yazılamadı. GLB'de `hair` düğümü yok; kafa saçsız modeldeki gibi |
 

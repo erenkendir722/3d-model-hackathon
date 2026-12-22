@@ -8,6 +8,7 @@
     hair_fill.py   görülmeyen kafa arkası, ense, tepe, boyun: gerçek saç ve deri texel'lerinden; hata → sentetik
     nostril.py     burun deliğinin açıklığı ve rengi o kişinin fotoğraflarından; kanıt yoksa sabit eşik
     detail.py      ayrıntı dengeleme: yumuşak fotoğrafın en ince bantları ön fotoğrafa göre yükseltilir
+    seam_level.py  burunda dikiş düzleme: kaba ton UV adası sınırında basamak yapmaz; hata → çok bantlı sonuç
     gpu.py, projection_gpu.py, multiband_gpu.py
                    CUDA varsa görünüm ağırlığı, çok bantlı harmanlama ve atlas dolgusu torch ile GPU'da
                    (BURUN_TEXTURE_GPU); GPU hata verirse aynı adım CPU'da
@@ -56,6 +57,7 @@ from app.pipeline.texture.projection import (
     texture_foreground,
     view_weights,
 )
+from app.pipeline.texture.seam_level import level_nose
 from app.pipeline.texture.uv_raster import UVAtlas
 
 log = logging.getLogger(__name__)
@@ -172,6 +174,7 @@ def bake_texture(
     sources: dict[str, np.ndarray] | None = None,
     side_only: Collection[str] | None = None,
     detail: bool | None = None,
+    seam_level: bool | None = None,
 ) -> BakeResult:
     """equalize: görünümler önden yana sırayla işlenir; her biri, önceki görünümlerle örtüşen texel'lerde
     birikmiş renge L*a*b* ile uydurulur (ön görünüm referanstır). None → ayar (BURUN_TEXTURE_EQUALIZE).
@@ -188,8 +191,11 @@ def bake_texture(
     side_only: yalnız yanak arkasını (side_zone) dokuyan görünümler: kontura hizalanmış YOLO-pose profilleri.
     Kulak ve kulak arkası 45° fotoğraflardan yalnız çok eğik açıyla görülür; bu görünümler orayı dik görür.
     detail: çok bantlı harmanlamada ayrıntı dengeleme (detail.py): yumuşak fotoğrafın en ince bantları ön
-    fotoğrafa göre ölçülen netlik farkı kadar yükseltilir. None → ayar (BURUN_TEXTURE_DETAIL_EQUALIZE)."""
-    if equalize is None or multiband is None or video_tone is None or detail is None:
+    fotoğrafa göre ölçülen netlik farkı kadar yükseltilir. None → ayar (BURUN_TEXTURE_DETAIL_EQUALIZE).
+    seam_level: çok bantlı harmanlamadan sonra burnun kaba tonu fotoğrafların ağırlıklı ortalamasından alınır; UV
+    adası sınırında ton basamağı, videodan gelen açık-mavi leke kalmaz (seam_level.py). Yalnız FLAME'de.
+    None → ayar (BURUN_TEXTURE_SEAM_LEVEL)."""
+    if None in (equalize, multiband, video_tone, detail, seam_level):
         from app.config import get_settings
 
         settings = get_settings()
@@ -197,6 +203,7 @@ def bake_texture(
         multiband = settings.texture_multiband if multiband is None else multiband
         video_tone = settings.texture_video_tone if video_tone is None else video_tone
         detail = settings.texture_detail_equalize if detail is None else detail
+        seam_level = settings.texture_seam_level if seam_level is None else seam_level
     tone: ToneCurve | None = None
     degraded: list[str] = []
     if video_tone and masks:
@@ -345,6 +352,30 @@ def bake_texture(
             detail_weights=per_view_w if detail else None,
         )
         del mb_weights
+        if blended is not None and seam_level and is_flame:
+
+            def color_of(i: int, texels: np.ndarray) -> np.ndarray:
+                colors = sample(views[i][1], per_view_px[i][texels])
+                correction = corrections.get(views[i][0].view)
+                return apply_correction(colors, correction) if correction is not None else colors
+
+            try:
+                blended = level_nose(
+                    vertices,
+                    faces,
+                    atlas,
+                    raster,
+                    points,
+                    blended,
+                    covered,
+                    None if regions is None else regions.cavity,
+                    [cam.view for cam, _ in views],
+                    per_view_w,
+                    color_of,
+                )
+            except Exception:  # isteğe bağlı: çok bantlı sonuç olduğu gibi kalır
+                log.exception("burunda dikiş düzlenemedi, atlanıyor")
+                degraded.append("seam_level")
         if blended is not None:
             if texel_color is None:
                 texel_color = np.zeros((len(points), 3), np.float32)

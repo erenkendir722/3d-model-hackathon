@@ -42,6 +42,11 @@ class Settings(BaseSettings):
     # tende ölçülen netlik farkı kadar (en çok 1,5 kat) yükseltilir; dokunun iki yanı aynı netlikte kalır. Yalnız
     # çok bantlı harmanlamada.
     texture_detail_equalize: bool = True
+    # Burunda dikiş düzleme (texture/seam_level.py): çok bantlı harmanlamanın kaba bantları UV'de bulanıklaşınca burnun
+    # UV adaları arasında keskin ton basamağı kalıyordu (sol yan duvardaki açık yama). Kaba ton, her adanın içinde,
+    # fotoğrafların ağırlıklı ortalamasından alınır (video yalnız fotoğrafların görmediği yerde, tonu onlara
+    # uydurularak); ince ayrıntı ve yüzün kalanı değişmez. Yalnız çok bantlı harmanlamada.
+    texture_seam_level: bool = True
     # Doku pişirmesinin ağır adımları CUDA varsa GPU'da: görünüm ağırlığı (texture/projection_gpu.py), çok bantlı
     # harmanlama (texture/multiband_gpu.py) ve atlas dolgusu. Sonuç CPU ile yuvarlama farkı içinde aynı; GPU hata
     # verirse adım CPU'da yeniden yapılır. 4096² atlas, 12 görünüm (10 Aralık, RTX 3090 Ti): doku 47,6 → 14,8 sn.
