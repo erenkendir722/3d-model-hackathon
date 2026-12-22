@@ -34,6 +34,8 @@
 
 **22 Aralık: burun dokusunda dikiş düzleme (`texture/seam_level.py`): burnun UV parçaları arasındaki keskin ton basamakları kalktı. Videodan gelen açık-mavi ton da düzeldi. Geometri aynı; Set B'nin genel renk ölçüsü değişmedi (ΔE 5,533 → 5,543, göreli 5,380 → 5,401), burnun ΔE'si yedi görünümün altısında azaldı. Eren onayladı. Ayrıntı: Durum, 22 Aralık: burun dokusu.**
 
+**22 Aralık: dikiş düzleme burundan bütün yüze genişledi: alın, yanak, dudak ve şakakta keskin ton basamağı kalmadı, göz çevresinde yalnız kirpik dibindeki kaldı. Kulak, yan saç ve boyun dışarıda; geometri ve saç aynı. Set B: ΔE 5,543 → 5,611, göreli 5,401 → 5,332. Akış 23,5 → 26,2 sn. Eren onayladı. Ayrıntı: Durum, 22 Aralık: yüz dokusu.**
+
 **Son ölçüm (10 Aralık, 1.4 sonu + burun deliği açıklığı fotoğraflardan + doku GPU'da + ayrıntı dengeleme: 300 şekil bileşeni, gömme v4, göz bölgesi kaydırma, yeni ölçüm tanımı; gerçek Set B, açı başına 3 kare, burun ince ayarı kapalı, video ağırlığı 0,15; `make eval`, 3090; akış ~23 sn):**
 - Sayılar: profil burun konturu 1,23 mm, ±90° IoU 0,917, burun genişliği 1,11 mm, kanat konumu 1,12 mm, ΔE2000 5,53 (göreli 5,38), keskinlik 0,954 (sol 45° 0,932, sağ 45° 0,954), yüz noktası hatası 1,63 mm, göz açıklığı IoU 0,727 (göz ekseninde +1,89 mm), kapak açıklığı farkı 0,43 mm, burun deliği IoU 0,568 (alan oranı 1,48, merkez farkı 1,71 mm), sırt sapması 1,16 mm, 0 kusur.
 - Faz 0 modeli (`ab3b186`) aynı tanımla: profil 2,99 mm, ±90° IoU 0,894, burun genişliği 2,41 mm, kanat 2,10 mm, ΔE 6,61 (göreli 8,13), keskinlik 0,826, yüz noktası 2,85 mm, göz açıklığı IoU 0,652, burun deliği IoU 0,523, sırt 1,46 mm, 24 sivri (burun 10, dudak 6, göz çevresi 4).
@@ -702,8 +704,36 @@
 - **Kalan:** sol kanatta çevresinden 2 L*'dan çok ayrılan, hiçbir görüntüde olmayan leke 51 → 36 mm². Sol yan duvardaki açık leke (> 3 L*) 4,9 → 1,9 mm².
 - **Eren'in onayı (22 Aralık):** "evet, commit edip main'e push et".
 
+**22 Aralık, 3090: yüz dokusu, dikiş düzleme bütün yüzde (`texture/seam_level.py`, `level_face`).** Eren: "evet, yüzün kalanında da dene". Yöntem burundakiyle aynı; geometri, saç, kulak ve yan saç dokusu değişmedi.
+- **Burundakine eklenen kurallar** (her biri tek tek kapatılarak ölçüldü):
+  - **Yer (`face_weight`):** yüzde 1; yanak arkasında (`side_zone`: kulak, yan saç) ve çenenin altında yumuşakça 0. Kulak da düzlenince Set B kulak ΔE'si 9,72 → 9,97, leke 1230 → 1592 mm²: iki açı FLAME kulağına farklı oturuyor, ağırlıklı ortalama orada çift görüntü yapıyor.
+  - **Video eşiği:** fotoğrafların toplam ağırlığı 0,005–0,02 arasında video 1 → 0 (burun sürümünde 0,02–0,1). Saç çizgisinde fotoğraflar eğik görüyor; eski eşikle video oraya karışıyordu (alında bütün fotoğraflardan açık alan 641 mm², yeni eşikle 107).
+  - **Göz kuralı:** ön kilit bölgesinde (göz, kaş, dudak) fark yalnız ön fotoğrafın gördüğü texel'den ölçülür. Kirpik dibini yalnız 45° görüyor; kural olmadan onun tonu kapağa yayılıyordu. Kapağın ön fotoğraftan farkı (göz küresine 1,5–3 mm): düzlemesiz 1,10, kuralsız 1,13, kuralla 0,26 L*.
+- **Set A, son JPEG (onaylanan burun sürümü `20261222-122837` → yeni):**
+
+| | Dikiş | Yapay basamak > 2 L* | En büyüğü (L*) | Bütün fotoğraflardan açık (mm²) | Koyu (mm²) | Hiçbir görüntüde olmayan leke > 3 L* (mm²) |
+|---|---|---|---|---|---|---|
+| Alın | 249 mm | 90 → 0 mm | 8,7 → 1,2 | 282 → 71 | 398 → 232 | 58 → 42 |
+| Yanak | 217 mm | 23 → 0 mm | 4,5 → 0,6 | 55 → 1 | 37 → 11 | 0 → 0 |
+| Burun | 141 mm | 4 → 4 mm | 2,1 → 2,0 | 39 → 37 | 92 → 74 | 28 → 24 |
+| Dudak | 167 mm | 48 → 0 mm | 8,5 → 1,2 | 142 → 0 | 12 → 0 | 13 → 0 |
+| Göz çevresi | 130 mm | 53 → 42 mm | 40 → 40 | 128 → 16 | 61 → 84 | 95 → 70 |
+| Çene | 122 mm | 45 → 5 mm | 8,0 → 3,3 | 122 → 113 | 2 → 12 | 24 → 36 |
+| Şakak | 43 mm | 4 → 0 mm | 3,0 → 0,4 | 1 → 3 | 98 → 16 | 22 → 3 |
+| **Toplam** | 1069 mm | 267 → 51 mm | | 769 → 241 | 700 → 429 | 240 → 175 |
+
+- **En belirgin eski dikişler:** alnın sağında kaştan saç çizgisine dikey çizgi (x −25 mm, y 57–105 mm, 7,8 L*'a kadar), dudakların sol yarısında ağız çizgisi (6,8 L*), sol elmacık kemiği (4,5 L*).
+- **Set B, taramasız (`20261222-122945` → `20261222-135518`):** ΔE 5,543 → 5,611, göreli 5,401 → 5,332, keskinlik 0,955 → 0,951; geometri ölçüleri aynı, 0 kusur. Yedi görünümün ortalaması: alın 3,93 → 3,79, yanak 4,87 → 4,73, burun 6,66 → 6,67, dudak 7,81 → 7,86, göz çevresi 6,18 → 6,27. Saçlı model (`20261222-135620`): göreli 5,396 → 5,322, ±90° IoU 0,919; GLB'de yalnız doku farklı.
+- **Bedel:**
+  - Göz çevresi kendi ön fotoğrafına yaklaştı (Set A ΔE 0,45 → 0,35), Set B'de ise yedi görünümün beşinde biraz arttı, ikisinde azaldı. Büyük olasılıkla iki çekimin ışık farkı; gözle bakılmalı.
+  - Keskinlikteki düşüş dikiş çizgilerinden: dikişlerin 0,8 mm yakını çıkarılınca 0,9578 → 0,9572.
+  - Akış 23,5 → 26,2 sn. Adalar dört iş parçacığında düzleniyor (akışta OpenCV tek iş parçacığına ayarlı; tek tek işlenince 28,2 sn).
+- **Kalan:** kirpik dibinde ~40 mm basamak: ön fotoğrafın görmediği kapak kenarı 45°'den geliyor. Kulaktaki basamaklar da duruyor (1103 mm dikişin 588'i); orada önce geometri oturmalı.
+- `BURUN_TEXTURE_SEAM_LEVEL=false` ile doku yine v1.1'le bayt bayt aynı.
+- **Eren'in onayı (22 Aralık, `20261222-135620`):** "evet beğendim, commit edip main'e push et".
+
 **Sırada:**
-- Doku, burun: dikiş düzleme eklendi, Eren onayladı (Durum, 22 Aralık: burun dokusu). Aynı basamaklar yüzün kalanında da var (> 2 L*: alın 102, göz çevresi 52, dudaklar 48, yanaklar 27 mm). Bütün yüzde bir deneme alın, dudak ve yanakta 0'a, göz çevresinde 38 mm'ye indirdi; o deneme videonun tonunu da taşıyan ilk sürümle yapıldı, yeni başvuruyla yeniden ölçülmeli. Genişletmek Eren'in kararı.
+- Doku, yüz: dikiş düzleme burundan bütün yüze genişledi, Eren onayladı (Durum, 22 Aralık: yüz dokusu). Kulakta aynı yöntem kötüleştirdi, önce kulağın geometrisi gerek (aşağıda).
 - Faz 2'nin nasıl süreceği Eren'in kararı: tarama kaydı geri alındı (yukarıda). Burun profili ve çene taramadan güvenilir gelmedi; Yol 2'nin kalan parçaları (2.1–2.6 ve saç katmanı, 2.8) duruyor.
 - Yeniden çekim (B): şimdilik bırakıldı (Eren, 15 Aralık). Hem saç (arka tur, üstten yay) hem ağız köşesi (iki yanda ağız hizasında 45° → 90° yay) için gerekli; zamanlaması Eren'in kararı. Başın sol arka köşesi de bunu bekliyor: fotoğraflara göre ~5 mm dışarıda (Durum, 22 Aralık: saç katmanı).
 - Ölçüm kararı (Eren): ±90° IoU'ya saç girsin mi? Plan hedefi saç mesh'iyle ≥ 0,97 (§2.2). Şu an fotoğrafın saç pikselleri dışarıda ve ölçüm yalnız `head` düğümünü okuyor; saç katmanı 22 Aralık'ta geri geldi.

@@ -8,7 +8,7 @@
     hair_fill.py   görülmeyen kafa arkası, ense, tepe, boyun: gerçek saç ve deri texel'lerinden; hata → sentetik
     nostril.py     burun deliğinin açıklığı ve rengi o kişinin fotoğraflarından; kanıt yoksa sabit eşik
     detail.py      ayrıntı dengeleme: yumuşak fotoğrafın en ince bantları ön fotoğrafa göre yükseltilir
-    seam_level.py  burunda dikiş düzleme: kaba ton UV adası sınırında basamak yapmaz; hata → çok bantlı sonuç
+    seam_level.py  yüzde dikiş düzleme: kaba ton UV adası sınırında basamak yapmaz; hata → çok bantlı sonuç
     gpu.py, projection_gpu.py, multiband_gpu.py
                    CUDA varsa görünüm ağırlığı, çok bantlı harmanlama ve atlas dolgusu torch ile GPU'da
                    (BURUN_TEXTURE_GPU); GPU hata verirse aynı adım CPU'da
@@ -53,11 +53,12 @@ from app.pipeline.texture.projection import (
     flame_front_lock,
     flame_nostril_cavity,
     foreground_mask_weight,
+    side_zone,
     texel_surface,
     texture_foreground,
     view_weights,
 )
-from app.pipeline.texture.seam_level import level_nose
+from app.pipeline.texture.seam_level import level_face
 from app.pipeline.texture.uv_raster import UVAtlas
 
 log = logging.getLogger(__name__)
@@ -89,22 +90,10 @@ VIDEO_VIEW_WEIGHT = 0.15
 # Ölçüm (ön fotoğraf, yanak/çene): eşit ağırlıkta 1-2 mm kayık görünümler ortalanınca keskinlik yarıya düşüyordu.
 VIEW_DOMINANCE_POWER = 6.0
 EAR_DOMINANCE_POWER = 4.0  # kulak kıvrımları: 45° ile 90° üst üste binip çift kulak yapmasın (v1 dahil)
-# Yan görünüm (kontura hizalanmış profil, profile_align.py) yalnız yanakların arkasında dokur: kulak, kulak arkası,
-# yan saç. Yüzde 45° fotoğraflar MediaPipe ile hizalıdır; profil kamerası yalnız kontura oturur, yüze girmez.
-SIDE_ZONE_X = (0.035, 0.020)  # |x| eşiği ve geçişi (m): yüz orta bölgesi dışarıda
-SIDE_ZONE_Z = (0.035, 0.025)  # z bu değerin altına indikçe (yanak arkası) 0 → 1
 # Yan görünüm ağırlık çarpanı: 45° fotoğrafın iyi gördüğü kulak/yan saçta 45° baskın kalır, profil yalnız 45°'nin
 # eğik ya da hiç görmediği yeri (kulak arkası, ense) verir. FLAME kulağı gerçek kulakla tam örtüşmediği için iki açı
 # aynı anda tutmaz; ölçüm (kepçe ΔE 45°/90°): 1.0 → 16/5, 0.1 → 10/9, 0.05 → 7/12; kulak arkası hepsinde 4-5 (eski 18).
 SIDE_VIEW_WEIGHT = 0.1
-
-
-def side_zone(points: np.ndarray) -> np.ndarray:
-    """(M,) [0, 1]: kanonik FLAME çerçevesinde yanak arkası (kulak, kulak arkası, yan saç, ense)."""
-    ax = np.abs(points[:, 0])
-    zx = np.clip((ax - SIDE_ZONE_X[0]) / SIDE_ZONE_X[1], 0.0, 1.0)
-    zz = np.clip((SIDE_ZONE_Z[0] - points[:, 2]) / SIDE_ZONE_Z[1], 0.0, 1.0)
-    return (zx * zz).astype(np.float32)
 
 
 def dominate(weights: list[np.ndarray], power: np.ndarray | float) -> list[np.ndarray]:
@@ -192,7 +181,7 @@ def bake_texture(
     Kulak ve kulak arkası 45° fotoğraflardan yalnız çok eğik açıyla görülür; bu görünümler orayı dik görür.
     detail: çok bantlı harmanlamada ayrıntı dengeleme (detail.py): yumuşak fotoğrafın en ince bantları ön
     fotoğrafa göre ölçülen netlik farkı kadar yükseltilir. None → ayar (BURUN_TEXTURE_DETAIL_EQUALIZE).
-    seam_level: çok bantlı harmanlamadan sonra burnun kaba tonu fotoğrafların ağırlıklı ortalamasından alınır; UV
+    seam_level: çok bantlı harmanlamadan sonra yüzün kaba tonu fotoğrafların ağırlıklı ortalamasından alınır; UV
     adası sınırında ton basamağı, videodan gelen açık-mavi leke kalmaz (seam_level.py). Yalnız FLAME'de.
     None → ayar (BURUN_TEXTURE_SEAM_LEVEL)."""
     if None in (equalize, multiband, video_tone, detail, seam_level):
@@ -360,7 +349,7 @@ def bake_texture(
                 return apply_correction(colors, correction) if correction is not None else colors
 
             try:
-                blended = level_nose(
+                blended = level_face(
                     vertices,
                     faces,
                     atlas,
@@ -369,12 +358,13 @@ def bake_texture(
                     blended,
                     covered,
                     None if regions is None else regions.cavity,
+                    front_lock,
                     [cam.view for cam, _ in views],
                     per_view_w,
                     color_of,
                 )
             except Exception:  # isteğe bağlı: çok bantlı sonuç olduğu gibi kalır
-                log.exception("burunda dikiş düzlenemedi, atlanıyor")
+                log.exception("yüzde dikiş düzlenemedi, atlanıyor")
                 degraded.append("seam_level")
         if blended is not None:
             if texel_color is None:

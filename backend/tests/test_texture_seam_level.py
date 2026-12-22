@@ -1,4 +1,4 @@
-"""Burunda dikiş düzleme (texture/seam_level.py): sentetik atlas ve düz renkli fotoğraflar. Yüz verisi yok."""
+"""Yüzde dikiş düzleme (texture/seam_level.py): sentetik atlas ve düz renkli fotoğraflar. Yüz verisi yok."""
 
 import io
 import logging
@@ -12,9 +12,9 @@ pytest.importorskip("scipy")
 from app.config import REPO_ROOT
 from app.pipeline.texture.multiband import multiband_blend
 from app.pipeline.texture.seam_level import (
-    level_nose,
+    face_weight,
+    level_face,
     level_tone,
-    nose_vertices,
     smooth_in_mask,
     tone_reference,
     uv_islands,
@@ -110,6 +110,10 @@ def test_duzlestirme_maske_kenarinda_dogrusal_alani_bozmaz() -> None:
     inside = mask > 0
     assert np.abs(out - field)[inside].max() < 0.15  # düz ortalamada kenarda ~1,4 kayardı
     assert support[inside].min() > 0.2 and support[0, 79] == 0.0
+    # Yalnız istenen pikseller: aynı değerler
+    rows, cols = np.array([8, 20, 39]), np.array([5, 30, 49])
+    some, some_support = smooth_in_mask(field, mask, 6.0, at=(rows, cols))
+    assert np.array_equal(some, out[rows, cols]) and np.array_equal(some_support, support[rows, cols])
 
 
 def test_ada_etiketi_ve_flame_disi_topoloji() -> None:
@@ -124,11 +128,12 @@ def test_ada_etiketi_ve_flame_disi_topoloji() -> None:
         blended,
         np.ones(3, bool),
         None,
+        None,
         [],
         [],
         lambda i, k: pytest.fail("çağrılmamalı"),
     )
-    assert level_nose(np.zeros((10, 3)), faces, *args) is blended
+    assert level_face(np.zeros((10, 3)), faces, *args) is blended
 
 
 PHOTO = np.array([180.0, 140.0, 120.0], np.float32)
@@ -170,12 +175,31 @@ def test_basvuru_fotografsiz_butun_goruntulerin_ortalamasi() -> None:
     assert np.allclose(out, 0.75 * PHOTO + 0.25 * CAST, atol=1e-3)
 
 
-def test_burun_bolgesi_ortak_dosyadan() -> None:
-    idx = nose_vertices()
-    assert len(idx) == 398 and idx.max() < 3931  # göz küresi yok
+def _regions() -> dict[str, np.ndarray]:
+    """Değerlendirmedeki yüz bölgeleri: ad → (V,) maske."""
+    from app.eval.likeness import REGIONS, flame_region_labels
+
+    labels = np.asarray(flame_region_labels())
+    return {name: labels == i for i, name in enumerate(REGIONS)}
+
+
+@needs_flame
+def test_yuz_agirligi_yuzde_bir_kulakta_boyunda_gozde_sifir() -> None:
+    from app.pipeline.flame.model import load_flame_data
+
+    v = load_flame_data().v_template.astype(np.float32)
+    w, reg = face_weight(v), _regions()
+    assert w[reg["burun"]].min() == 1.0 and w[reg["dudak"]].min() == 1.0
+    assert min(w[reg[name]].mean() for name in ("alin", "yanak", "goz_cevresi")) > 0.8
+    assert w[reg["kulak"]].max() == 0.0
+    assert w[v[:, 1] < -0.1].max() == 0.0  # boyun
+    assert w[3931:].max() == 0.0  # göz küreleri
 
 
 # ---------------------------------------------------------------- bake_texture (FLAME + xatlas)
+
+
+FRONT = np.array([180, 140, 120])  # ön fotoğrafın düz rengi
 
 
 def _camera(view: str, az_deg: float):
@@ -192,7 +216,7 @@ def _camera(view: str, az_deg: float):
     return Camera(view, k, r, -r @ center, w, h)
 
 
-def _flame_bake(video: tuple[int, int, int] | None = None, **kwargs):
+def _flame_bake(video: tuple[int, int, int] | None = None, front: bool = True, **kwargs):
     """Düz renkli üç fotoğraf, 45°'ler ön fotoğraftan 25 açık ve 15 koyu; video: istenirse üç karenin tonu.
     Döner: sonuç, doku, yüzler, atlas, vertex."""
     from PIL import Image
@@ -205,81 +229,132 @@ def _flame_bake(video: tuple[int, int, int] | None = None, **kwargs):
     v, f = data.v_template.astype(np.float32), data.faces.astype(np.int64)
     atlas = _atlas_for(v, f)
     views = []
-    shots = [("front", 0.0, 0), ("right45", 45.0, -15), ("left45", -45.0, 25)]
+    shots = [("front", 0.0, 0)] if front else []
+    shots += [("right45", 45.0, -15), ("left45", -45.0, 25)]
     if video is not None:
         shots += [(f"video_{i}", az, np.array(video)) for i, az in enumerate((-50.0, -25.0, 25.0))]
     for name, az, tone in shots:
         img = np.empty((800, 600, 3), np.uint8)
-        img[:] = np.array([180, 140, 120]) + tone
+        img[:] = FRONT + tone
         views.append((_camera(name, az), img))
     res = bake_texture(v, f, atlas, views, 1024, multiband=True, detail=False, **kwargs)
     return res, np.asarray(Image.open(io.BytesIO(res.jpeg)).convert("RGB")).astype(float), f, atlas, v
 
 
-def _nose_seam_steps(texture: np.ndarray, f: np.ndarray, atlas, v: np.ndarray) -> np.ndarray:
-    """Burundaki UV dikişlerinde, kenarın iki yanından ~0,8 mm içerideki noktaların renk farkı (yeşil kanal)."""
+def _seam_steps(texture: np.ndarray, f: np.ndarray, atlas, v: np.ndarray) -> dict[str, np.ndarray]:
+    """Bölge → UV dikişlerinde, kenarın iki yanından ~0,8 mm içerideki noktaların renk farkı (yeşil kanal)."""
     from app.eval.render import sample_texture
     from app.pipeline.export import vertex_normals
     from app.pipeline.texture.projection import Visibility, flame_nostril_cavity
 
     cavity, _ = flame_nostril_cavity(v, vertex_normals(v, f), Visibility(v, f))
-    nose = np.zeros(len(v), bool)
-    nose[nose_vertices()] = True
-    nose &= cavity <= 0
-    edges: dict[tuple[int, int], list[int]] = {}
-    for t in np.flatnonzero(nose[f].all(axis=1)):
-        for i in range(3):
-            a, b = sorted((int(f[t, i]), int(f[t, (i + 1) % 3])))
-            edges.setdefault((a, b), []).append(int(t))
     isl = uv_islands(atlas.faces, len(atlas.uvs))
-    steps = []
-    for (a, b), tris in edges.items():
-        if len(tris) != 2 or isl[tris[0]] == isl[tris[1]]:
-            continue
-        side = []
-        for t in tris:
-            apex = next(int(i) for i in f[t] if i not in (a, b))
-            height = np.linalg.norm(np.cross(v[b] - v[a], v[apex] - v[a])) / np.linalg.norm(v[b] - v[a])
-            q = min(0.0008 / max(height, 1e-9), 0.6)
-            bary = np.array([q if i == apex else (1 - q) / 2 for i in f[t]])
-            side.append(sample_texture(texture, (bary @ atlas.uvs[atlas.faces[t]])[None])[0, 1] * 255)
-        steps.append(abs(side[0] - side[1]))
-    return np.array(steps)
+    out = {}
+    for name in ("alin", "yanak", "burun"):
+        edges: dict[tuple[int, int], list[int]] = {}
+        for t in np.flatnonzero((_regions()[name] & (cavity <= 0))[f].all(axis=1)):
+            for i in range(3):
+                a, b = sorted((int(f[t, i]), int(f[t, (i + 1) % 3])))
+                edges.setdefault((a, b), []).append(int(t))
+        uv = []  # dikiş kenarı başına art arda iki nokta
+        for (a, b), tris in edges.items():
+            if len(tris) != 2 or isl[tris[0]] == isl[tris[1]]:
+                continue
+            for t in tris:
+                apex = next(int(i) for i in f[t] if i not in (a, b))
+                height = np.linalg.norm(np.cross(v[b] - v[a], v[apex] - v[a])) / np.linalg.norm(v[b] - v[a])
+                q = min(0.0008 / max(height, 1e-9), 0.6)
+                bary = np.array([q if i == apex else (1 - q) / 2 for i in f[t]])
+                uv.append(bary @ atlas.uvs[atlas.faces[t]])
+        green = sample_texture(texture, np.array(uv))[:, 1] * 255
+        out[name] = np.abs(green[::2] - green[1::2])
+    return out
 
 
 @needs_flame
-def test_flame_bake_burunda_dikis_basamagi_kalmaz_yuz_degismez() -> None:
+def test_flame_bake_yuzde_dikis_basamagi_kalmaz_kulak_boyun_degismez() -> None:
     pytest.importorskip("open3d")
     off, t_off, f, atlas, v = _flame_bake(seam_level=False)
     on, t_on, *_ = _flame_bake(seam_level=True)
     assert on.degraded == [] and on.coverage == off.coverage
-    before, after = _nose_seam_steps(t_off, f, atlas, v), _nose_seam_steps(t_on, f, atlas, v)
-    assert len(before) > 50
-    assert np.percentile(before, 90) > 5.0  # fotoğraflar dümdüz: basamağın tamamı harmanlamadan
-    assert np.percentile(after, 90) < 0.5 * np.percentile(before, 90)
-    # Burundan uzak yüz: yalnız JPEG blok farkı
+    before, after = _seam_steps(t_off, f, atlas, v), _seam_steps(t_on, f, atlas, v)
+    # Fotoğraflar dümdüz: basamağın tamamı harmanlamadan. Yanakta 45°'lerin gerçek ton farkı da ölçüye girer.
+    for name, keep in (("alin", 0.4), ("yanak", 0.75), ("burun", 0.5)):
+        assert len(before[name]) > 20
+        worst = np.percentile(before[name], 90)
+        assert worst > 4.0 and np.percentile(after[name], 90) < keep * worst, name
     raster = atlas.raster(1024)
-    nose = np.zeros(len(v), bool)
-    nose[nose_vertices()] = True
-    far = np.linalg.norm(v[:, None] - v[nose][None], axis=2).min(axis=1) > 0.02
-    sel = raster.texel_index[far[f[raster.tri_id]].all(axis=1)]
-    diff = np.abs(t_on - t_off).max(axis=2).reshape(-1)[sel]
-    assert np.percentile(diff, 99) <= 1.0
+    diff = np.abs(t_on - t_off).max(axis=2).reshape(-1)
+    tri = f[raster.tri_id]
+    for outside in (_regions()["kulak"], v[:, 1] < -0.11):  # yalnız JPEG blok farkı
+        assert np.percentile(diff[raster.texel_index[outside[tri].all(axis=1)]], 99) <= 1.0
 
 
 @needs_flame
-def test_flame_bake_videonun_tonu_buruna_gecmez() -> None:
-    """Video kareleri fotoğraflardan açık ve mavi: burnun tonu, videosuz dokununkiyle aynı kalmalı."""
+def test_goz_kapaginda_yalniz_on_fotografin_gordugu_yer_olculur() -> None:
+    """Göz hizasındaki 2 mm'lik kuşağı yalnız 45° görüyor ve tonu 60 açık: ön fotoğrafın gördüğü kapağa yayılmaz.
+    Kilit dışında (burun kökü) böyle bir kural yok, orada komşusunun tonunu değiştirir."""
+    from app.pipeline.flame.model import load_flame_data
+    from app.pipeline.orchestrator import _atlas_for
+    from app.pipeline.texture.projection import flame_front_lock
+
+    data = load_flame_data()
+    v, f = data.v_template.astype(np.float32), data.faces.astype(np.int64)
+    atlas = _atlas_for(v, f)
+    raster = atlas.raster(1024)
+    points = np.einsum("mk,mkd->md", raster.bary, v[f[raster.tri_id]]).astype(np.float32)
+    lock = flame_front_lock(points)
+    off_band = np.abs(points[:, 1] - 0.028)
+    hidden = (off_band < 0.001) & (points[:, 2] > 0.02)
+    weights = [np.where(hidden, 0.0, 1.0).astype(np.float32), np.full(len(points), 0.04, np.float32)]
+    colors = [FRONT.astype(np.float32), FRONT.astype(np.float32) + 60.0]
+    out = level_face(
+        v,
+        f,
+        atlas,
+        raster,
+        points,
+        np.tile(colors[0], (len(points), 1)),
+        np.ones(len(points), bool),
+        None,
+        lock,
+        ["front", "left45"],
+        weights,
+        lambda i, k: np.tile(colors[i], (len(k), 1)),
+    )
+    shift = np.abs(out - FRONT).max(axis=1)
+    near = ~hidden & (off_band < 0.002) & (points[:, 2] > 0.02) & (f[raster.tri_id] < 3931).all(axis=1)
+    lid, bridge = near & (lock > 0.9), near & (np.abs(points[:, 0]) < 0.003)
+    assert lid.sum() > 100 and bridge.sum() > 20
+    assert shift[lid].max() < 4.0  # iki fotoğrafın ağırlıklı ortalaması: 60 · 0,04 / 1,04 = 2,3
+    assert np.median(shift[bridge]) > 8.0
+
+
+@needs_flame
+def test_flame_bake_on_fotograf_yoksa_da_duzlenir() -> None:
+    pytest.importorskip("open3d")
+    _, t_off, f, atlas, v = _flame_bake(front=False, seam_level=False)
+    on, t_on, *_ = _flame_bake(front=False, seam_level=True)
+    assert on.degraded == []
+    before, after = _seam_steps(t_off, f, atlas, v), _seam_steps(t_on, f, atlas, v)
+    for name in ("alin", "yanak"):
+        assert np.percentile(after[name], 90) < 0.7 * np.percentile(before[name], 90), name
+
+
+@needs_flame
+def test_flame_bake_videonun_tonu_yuze_gecmez() -> None:
+    """Video kareleri fotoğraflardan açık ve mavi: yüzün tonu, videosuz dokununkiyle aynı kalmalı."""
     pytest.importorskip("open3d")
     _, plain, f, atlas, v = _flame_bake(seam_level=True)
     _, tinted, *_ = _flame_bake(video=(10, 40, 60), seam_level=True)
     raster = atlas.raster(1024)
-    nose = np.zeros(len(v), bool)
-    nose[nose_vertices()] = True
-    sel = raster.texel_index[nose[f[raster.tri_id]].all(axis=1)]
-    shift = (tinted - plain).reshape(-1, 3)[sel]
-    assert np.abs(np.median(shift, axis=0)).max() < 1.0
-    assert np.percentile(np.abs(shift).max(axis=1), 90) < 6.0
+    full = face_weight(v) == 1.0
+    for name in ("alin", "yanak", "burun"):
+        inside = _regions()[name] & full
+        sel = raster.texel_index[inside[f[raster.tri_id]].all(axis=1)]
+        shift = (tinted - plain).reshape(-1, 3)[sel]
+        assert np.abs(np.median(shift, axis=0)).max() < 1.0, name
+        assert np.percentile(np.abs(shift).max(axis=1), 90) < 6.0, name
 
 
 @needs_flame
@@ -292,7 +367,7 @@ def test_flame_bake_hata_cok_bantli_sonuca_duser(monkeypatch, caplog) -> None:
     def boom(*args, **kwargs):
         raise RuntimeError("düzleme (sahte)")
 
-    monkeypatch.setattr(tex, "level_nose", boom)
+    monkeypatch.setattr(tex, "level_face", boom)
     with caplog.at_level(logging.ERROR, logger="app.pipeline.texture"):
         on = _flame_bake(seam_level=True)[0]
     assert on.jpeg == off.jpeg  # akış durmaz, doku eskisi gibi

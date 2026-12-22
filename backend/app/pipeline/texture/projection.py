@@ -30,6 +30,10 @@ MP_EYE_CONTOURS = (
     (33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246),
     (263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466),
 )
+# Yan görünüm (kontura hizalanmış profil, profile_align.py) yalnız yanakların arkasında dokur: kulak, kulak arkası,
+# yan saç. Yüzde 45° fotoğraflar MediaPipe ile hizalıdır; profil kamerası yalnız kontura oturur, yüze girmez.
+SIDE_ZONE_X = (0.035, 0.020)  # |x| eşiği ve geçişi (m): yüz orta bölgesi dışarıda
+SIDE_ZONE_Z = (0.035, 0.025)  # z bu değerin altına indikçe (yanak arkası) 0 → 1
 EYE_MASK_MARGIN_PX = 1  # küre açıklığın 1 px içinden, kapak 1 px dışından örnekler (kirpik çizgisi iki yana da düşmesin)
 
 
@@ -54,6 +58,14 @@ def flame_eye_region(points: np.ndarray) -> np.ndarray:
     ax = np.abs(points[:, 0])
     y, z = points[:, 1], points[:, 2]
     return (_smooth_box(ax, 0.012, 0.048, 0.004) * _smooth_box(y, 0.010, 0.036, 0.004) * (z > 0.005)).astype(np.float32)
+
+
+def side_zone(points: np.ndarray) -> np.ndarray:
+    """(M,) [0, 1]: kanonik FLAME çerçevesinde yanak arkası (kulak, kulak arkası, yan saç, ense)."""
+    ax = np.abs(points[:, 0])
+    zx = np.clip((ax - SIDE_ZONE_X[0]) / SIDE_ZONE_X[1], 0.0, 1.0)
+    zz = np.clip((SIDE_ZONE_Z[0] - points[:, 2]) / SIDE_ZONE_Z[1], 0.0, 1.0)
+    return (zx * zz).astype(np.float32)
 
 
 def _sphere_dirs(n: int) -> np.ndarray:
