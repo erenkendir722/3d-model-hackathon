@@ -244,8 +244,9 @@ def _with_eyelids(ctx: Context, fit: Any) -> Any:
 
 def _scan_hair(ctx: Context, fit: Any) -> Any:
     """Tarama verildiyse (BURUN_SCAN_DIR, Faz 2.8) taramanın saçı, oturtmanın kafa derisinin üstünde düzgün bir katman
-    olarak (scan/hair.py). ctx.vertices değişmez: kafanın arka köşelerinin kayması (hair.head_offset) yalnız dışa
-    aktarımda uygulanır (_head_under_hair). Çıkarılamazsa model saçsız, kafa aynen kalır (HAIR_NOT_USED)."""
+    olarak (scan/hair.py). ctx.vertices değişmez: başın arkasının ve kulakların kayması (hair.head_offset) doku
+    pişerken ve dışa aktarımda uygulanır (_bake, _head_under_hair). Çıkarılamazsa model saçsız, kafa aynen kalır
+    (HAIR_NOT_USED)."""
     scan_dir = get_settings().scan_dir
     if scan_dir is None:
         return None
@@ -267,8 +268,8 @@ def _scan_hair(ctx: Context, fit: Any) -> Any:
     info = hair.info
     log.info(
         "saç katmanı: %d vertex · hiza artığı %s mm · veri payı %s (güvenli %s), gözlenen saçın kafa derisi içindeki "
-        "payı %s · kalınlık p10/p50/p90 %s mm · kafa derisine en yakın %s mm · arka köşeler en çok %s mm, kulaklar "
-        "(sol, sağ) %s mm içeri · %s sn",
+        "payı %s · kalınlık p10/p50/p90 %s mm · kafa derisine en yakın %s mm · başın arkası en çok %s mm içeri, "
+        "kulaklar (sol, sağ) %s mm kaydı (yeri taramadan: %s) · %s sn",
         len(hair.vertices),
         info.get("align_residual_mm"),
         info.get("data_share"),
@@ -278,6 +279,7 @@ def _scan_hair(ctx: Context, fit: Any) -> Any:
         info.get("min_clearance_mm"),
         info.get("tuck_max_mm"),
         info.get("ear_shift_mm"),
+        info.get("ear_from_scan"),
         info.get("seconds_total"),
     )
     return hair
@@ -465,8 +467,11 @@ def _bake(ctx: Context) -> None:
     except Exception:
         log.exception("göz açıklığı maskesi çıkarılamadı, göz bölge kuralı atlanıyor")
         degraded.append("eye_masks")
+    # Saçlı modelde başın arkası ve kulaklar kayar (_head_under_hair): doku kaymış yere pişer, yoksa kulağın rengi
+    # fotoğrafta modelin eski kulağının düştüğü yerden gelirdi. Yüz kaymaz, dokusu aynı kalır.
+    shift = getattr(ctx.hair, "head_offset", None)
     result = bake_texture(
-        ctx.vertices,
+        ctx.vertices if shift is None else ctx.vertices + shift,
         ctx.faces,
         atlas,
         views,
@@ -518,7 +523,7 @@ def _register_profiles(
         if cam.view not in profiles:
             kept.append((cam, img))
             continue
-        person = getattr((masks or {}).get(cam.view), "person", None)
+        person = _profile_silhouette(img, getattr((masks or {}).get(cam.view), "person", None))
         reg = None
         if anchors is not None and person is not None:
             try:
@@ -534,6 +539,18 @@ def _register_profiles(
             if c["view"] == cam.view:
                 c.update(K=reg.camera.K.tolist(), R=reg.camera.R.tolist(), t=reg.camera.t.tolist())
     return kept, side
+
+
+def _profile_silhouette(img: np.ndarray, coarse: np.ndarray | None) -> np.ndarray | None:
+    """Profil konturu için kişi maskesi (segmentation.person_silhouette); çıkarılamazsa kaba maske."""
+    try:
+        from app.pipeline.segmentation import person_silhouette
+
+        fine = person_silhouette(img)
+    except Exception:
+        log.exception("profil silüeti kırpmalarla çıkarılamadı, kaba maske kullanılıyor")
+        return coarse
+    return coarse if fine is None else fine
 
 
 def _texture_sources(
@@ -619,8 +636,8 @@ def _front_projection_texture(ctx: Context) -> None:
 
 
 def _head_under_hair(ctx: Context) -> export.MeshData:
-    """Saçlı GLB'nin kafası: arka köşeler saçın altına alınmış, kulaklar onlarla kaymış (scan/hair.tuck_scalp). Dokudan
-    sonra uygulanır: kameralar, doku ve yüzün vertex'leri aynen kalır."""
+    """Saçlı GLB'nin kafası: arkası saçın altına alınmış, kulaklar kaymış (scan/hair.tuck_scalp). ctx.vertices
+    değişmez: kameralar ve yüzün vertex'leri aynen kalır. Doku da bu kafaya pişirildi (_bake)."""
     assert ctx.mesh is not None and ctx.vertices is not None and ctx.faces is not None
     vertices = ctx.vertices + ctx.hair.head_offset
     normals = export.vertex_normals(vertices, ctx.faces)

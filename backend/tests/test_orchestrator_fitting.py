@@ -368,7 +368,7 @@ def test_sacli_glb_yazilamazsa_sacsiz_yazilir(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("hair_fails", [False, True])
 def test_arka_koseler_yalniz_sacli_glbde_iceri_alinir(monkeypatch, tmp_path, hair_fails):
-    """Kayma dışa aktarımda uygulanır: kaynak geometri (doku, kameralar) değişmez. Saçlı GLB yazılamazsa kafa da eski
+    """Kayma dışa aktarımda uygulanır: kaynak geometri (kameralar) değişmez. Saçlı GLB yazılamazsa kafa da eski
     hâlindedir. UV dikişinde çoğalan vertex'ler kaynağıyla kayar."""
     written: list[Any] = []
 
@@ -625,6 +625,31 @@ def test_maske_ve_doku_ic_adim_uyarisi(monkeypatch, segment_fails, degraded, exp
     ctx.warnings.clear()
     orchestrator._bake(ctx)
     assert _codes(ctx) == expected
+
+
+@pytest.mark.parametrize("with_hair", [False, True])
+def test_sacli_modelde_doku_kaymis_kafaya_piser(monkeypatch, with_hair):
+    """Kulaklar taramadaki yerine kayınca fotoğraf oradan okunur; kaynak geometri yine kaymamıştır."""
+    pytest.importorskip("xatlas")
+    monkeypatch.setenv("BURUN_TEXTURE_SIZE", "1024")
+    get_settings.cache_clear()
+    monkeypatch.setattr("app.pipeline.segmentation.segment", lambda *a, **k: SimpleNamespace(person=None))
+    baked: list[np.ndarray] = []
+    monkeypatch.setattr(
+        orchestrator,
+        "bake_texture",
+        lambda v, *a, **k: baked.append(v) or SimpleNamespace(jpeg=b"j", degraded=[]),
+    )
+    ctx = _context("front")
+    orchestrator._placeholder_geometry(ctx)
+    before = ctx.vertices.copy()
+    offset = np.zeros_like(before)
+    offset[5] = [0.0, 0.006, 0.003]
+    ctx.hair = _hair(head_offset=offset) if with_hair else None
+    orchestrator._bake(ctx)
+    assert np.array_equal(baked[0], before + offset if with_hair else before)
+    assert np.array_equal(ctx.vertices, before)
+    assert np.array_equal(ctx.mesh.vertices, before[ctx.mesh.vertex_map])
 
 
 def test_orkestratorun_uyarilari_sozlesmede_var():

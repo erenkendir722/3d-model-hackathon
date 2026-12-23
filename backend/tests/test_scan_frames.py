@@ -102,3 +102,38 @@ def test_maskeler_colmap_adiyla_kafa_yoksa_yazilmaz(tmp_path, monkeypatch: pytes
     masks.write_scan_masks(tmp_path, names=["frame_00001.jpg"], hair_only=True)
     assert not (tmp_path / "masks" / "frame_00001.jpg.png").exists()
     assert (tmp_path / masks.HAIR_MASK_DIR / "frame_00001.jpg.png").exists()
+
+
+def test_bas_kadraji_doldurunca_maske_dolgulu_kareden_gelir(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Olduğu gibi bölütlenen karede kişi bulunamıyor (başın arkası), çevresine pay eklenmişinde bulunuyor."""
+    from app.pipeline import segmentation
+    from app.pipeline.texture import projection
+
+    head = (slice(30, 90), slice(15, 65))  # karedeki yeri
+    sizes: list[tuple[int, int]] = []
+
+    def fake_segment(rgb: np.ndarray) -> segmentation.Masks:
+        h, w = rgb.shape[:2]
+        sizes.append((h, w))
+        person, hair = np.zeros((h, w), bool), np.zeros((h, w), bool)
+        if fake_segment.finds(h):
+            pad = (h - 120) // 2
+            person[head[0].start + pad : head[0].stop + pad, head[1].start + pad : head[1].stop + pad] = True
+            hair[: 40 + pad] = True  # saç maskesi başın dışına da taşıyor: kafa maskesiyle kesilir
+        return segmentation.Masks(person=person, hair=hair, face_skin=person)
+
+    monkeypatch.setattr(segmentation, "segment", fake_segment)
+    monkeypatch.setattr(projection, "texture_foreground", lambda seg: seg.person)
+    rgb = np.full((120, 80, 3), 90, np.uint8)
+
+    fake_segment.finds = lambda h: h > 120
+    mask, hair = masks.frame_masks(rgb)
+    assert sizes == [(120, 80), (240, 200)]
+    want = np.zeros((120, 80), bool)
+    want[head] = True
+    np.testing.assert_array_equal(mask, want)
+    want[40:] = False
+    np.testing.assert_array_equal(hair, want)
+
+    fake_segment.finds = lambda h: False
+    assert masks.frame_masks(rgb) == (None, None)

@@ -54,3 +54,20 @@ def test_ucgenleme_noktalari_ve_aykiri_goruntuyu_ayiklar() -> None:
     assert np.median(np.linalg.norm(X2 - X, axis=1)) < 0.01
     assert np.linalg.norm(X2[7] - X[7]) < 0.02 and views[7] == len(cams) - 1  # aykırı görüş atıldı
     assert np.nanmedian(err) < 1.5
+
+
+def test_basin_arkasindaki_sahte_yuz_atilir() -> None:
+    cams = _cams()
+    obs = {c.name: (np.zeros((478, 2)), -yaw) for c, yaw in zip(cams, np.linspace(-35, 35, len(cams)), strict=True)}
+    K, dist = cams[0].K, cams[0].dist
+
+    def extra(name: str, R: np.ndarray, yaw: float) -> None:
+        cams.append(ScanCamera(name, R, np.array([0.0, 0.0, 5.0]), K, dist, 1080, 1920))
+        obs[name] = (np.zeros((478, 2)), yaw)
+
+    extra("yukaridan.jpg", _rot([1, 0, 0], 45.0), 0.0)  # aynı yüz, 45° yukarıdan
+    extra("arkadan.jpg", _rot([0, 1, 0], 170.0), 5.0)  # kamera arkada: saçta bulunan "yüz" kameraya bakıyor
+    extra("arka_capraz.jpg", _rot([0, 1, 0], -120.0), 10.0)
+    kept = align.true_faces(cams, obs)
+    assert set(obs) - set(kept) == {"arkadan.jpg", "arka_capraz.jpg"}
+    assert align.true_faces(cams[:2], obs) is obs  # iki kareyle ortak yön aranmaz

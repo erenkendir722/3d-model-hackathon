@@ -24,6 +24,9 @@ from app.config import get_settings
 
 log = logging.getLogger(__name__)
 
+# person_silhouette kırpmaları: kişi kutusunun uzun kenarına oranla pay
+SILHOUETTE_CROP_PADS = (0.05, 0.15, 0.25, 0.35, 0.50)
+
 _MP_LOCK = threading.Lock()
 _YOLO_LOCK = threading.Lock()
 
@@ -62,6 +65,74 @@ def _get_mp_segmenter() -> Any:
         output_confidence_masks=False,
     )
     return mp_vision.ImageSegmenter.create_from_options(opts)
+
+
+@lru_cache(maxsize=1)
+def _get_mp_probabilities() -> Any:
+    """Aynı ağ, sınıf olasılıklarıyla (person_silhouette)."""
+    from mediapipe.tasks import python as mp_python
+    from mediapipe.tasks.python import vision as mp_vision
+
+    model_path = get_settings().assets_dir / "mediapipe" / "selfie_multiclass_256x256.tflite"
+    opts = mp_vision.ImageSegmenterOptions(
+        base_options=mp_python.BaseOptions(model_asset_path=str(model_path)),
+        output_category_mask=False,
+        output_confidence_masks=True,
+    )
+    return mp_vision.ImageSegmenter.create_from_options(opts)
+
+
+def _person_probability(image_rgb: np.ndarray) -> np.ndarray:
+    """(H, W) float32: pikselin kişiye ait olma olasılığı (1 − arka plan)."""
+    import cv2
+    import mediapipe as mp
+
+    h, w = image_rgb.shape[:2]
+    data = np.ascontiguousarray(image_rgb, dtype=np.uint8)
+    with _MP_LOCK:
+        res = _get_mp_probabilities().segment(mp.Image(image_format=mp.ImageFormat.SRGB, data=data))
+        background = np.array(res.confidence_masks[0].numpy_view(), np.float32)
+    background = background.reshape(background.shape[:2])
+    if background.shape != (h, w):
+        background = cv2.resize(background, (w, h), interpolation=cv2.INTER_LINEAR)
+    return 1.0 - background
+
+
+def person_silhouette(image_rgb: np.ndarray) -> np.ndarray | None:
+    """(H, W) bool kişi maskesi, profil konturu için: kişinin çevresinden farklı paylarla kırpılmış kareler ve ayna
+    görüntüleri ayrı ayrı bölütlenir, olasılıkları ortalanır.
+
+    segment() bütün kareyi 256×256'ya küçültür. Açık renk duvar önündeki profilde kontur bu yüzden kopabiliyordu:
+    Eren'in 10 profil fotoğrafının üçünde burun ya da çene 9–32 mm eksik ya da fazlaydı; ortalamayla 2–3 mm
+    (22 Aralık). Kişi bulunamazsa None."""
+    import cv2
+
+    h, w = image_rgb.shape[:2]
+    whole = _person_probability(image_rgb) > 0.5
+    n, _, stats, _ = cv2.connectedComponentsWithStats(whole.astype(np.uint8))
+    if n < 2:
+        return None
+    x, y, bw, bh, _ = stats[1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))]
+    total = np.zeros((h, w), np.float32)
+    count = np.zeros((h, w), np.float32)
+    for pad in SILHOUETTE_CROP_PADS:
+        side = max(2, round(max(bw, bh) * (1.0 + 2.0 * pad)))
+        x0, y0 = round(x + bw / 2 - side / 2), round(y + bh / 2 - side / 2)
+        cols, rows = slice(max(0, x0), min(w, x0 + side)), slice(max(0, y0), min(h, y0 + side))
+        left, top = cols.start - x0, rows.start - y0
+        crop = cv2.copyMakeBorder(
+            image_rgb[rows, cols],
+            top,
+            side - top - (rows.stop - rows.start),
+            left,
+            side - left - (cols.stop - cols.start),
+            cv2.BORDER_REPLICATE,
+        )
+        for prob in (_person_probability(crop), _person_probability(crop[:, ::-1])[:, ::-1]):
+            total[rows, cols] += prob[top : top + rows.stop - rows.start, left : left + cols.stop - cols.start]
+            count[rows, cols] += 1.0
+    out = total > 0.5 * np.maximum(count, 1.0)
+    return out if out.any() else None
 
 
 @lru_cache(maxsize=1)

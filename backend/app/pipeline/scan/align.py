@@ -1,6 +1,7 @@
 """Taramayı FLAME çerçevesine hizalama (Faz 2.6). Sahip: Eren.
 
-1. Kayıtlı tarama karelerinde MediaPipe noktaları (SCAN_LM_EDGE'e küçültülmüş kopyada) bulunur.
+1. Kayıtlı tarama karelerinde MediaPipe noktaları (SCAN_LM_EDGE'e küçültülmüş kopyada) bulunur; başın arkasında
+   bulunan sahte yüzler atılır (true_faces).
 2. Her nokta COLMAP kameralarıyla üçgenlenir: yalnız yaw'ı SCAN_LM_MAX_YAW içindeki kareler (profilde uzak
    taraftaki noktalar uydurulur), bozulması giderilmiş DLT. Yeniden izdüşüm hatası medyanın 3 katını ve
    SCAN_LM_OUTLIER_PX'i aşan görüşler atılıp yeniden çözülür.
@@ -27,6 +28,10 @@ SCAN_LM_EDGE = 1280
 SCAN_LM_MAX_YAW = 40.0
 SCAN_LM_MIN_VIEWS = 4
 SCAN_LM_OUTLIER_PX = 6.0
+# Karedeki yüzün dünyadaki yönü ortak yönden bundan çok sapıyorsa yüz sahtedir. İki taramada (Eren, Aralık 2026)
+# gerçek yüzler en çok 27° saptı, kamera başın arkasındayken bulunan 6 sahte yüz 109–133°. Yukarıdan çekilen turda
+# kameranın yüksekliği (en çok ~45°) da sapmaya girer: eğim hesaba katılmaz.
+SCAN_FACE_MAX_OFFSET_DEG = 75.0
 HUMAN_IRIS_DIAMETER_M = 0.0117
 IRIS_RIGHT_H = (469, 471)  # kişinin sağ irisi: yatay halka uçları (MediaPipe 468–472)
 IRIS_LEFT_H = (474, 476)
@@ -72,6 +77,25 @@ def frame_landmarks(images: Path, cams: list[ScanCamera]) -> dict[str, tuple[np.
         scale = bgr.shape[1] / small.shape[1]
         out[cam.name] = (obs.landmarks_px.astype(np.float64) * scale, float(obs.yaw))
     return out
+
+
+def true_faces(
+    cams: list[ScanCamera], obs: dict[str, tuple[np.ndarray, float]]
+) -> dict[str, tuple[np.ndarray, float]]:
+    """frame_landmarks çıktısından sahte yüzleri ayıklar. Baş taramada sabittir: karedeki yüzün dünyadaki yönü her
+    karede aynı olmalı. Kamera başın arkasındayken MediaPipe saçta yüz bulabiliyor; o yüz kameraya, yani ters yöne
+    bakar. Ortak yön: öbür karelerin yönüne ortanca uzaklığı en küçük olan karenin yönü."""
+    seen = [cam for cam in cams if cam.name in obs]
+    if len(seen) < 3:
+        return obs
+    yaw = np.radians([obs[cam.name][1] for cam in seen])
+    in_camera = np.stack([np.sin(yaw), np.zeros(len(yaw)), -np.cos(yaw)], axis=1)
+    ahead = np.einsum("nji,nj->ni", np.stack([cam.R for cam in seen]), in_camera)
+    angle = np.degrees(np.arccos(np.clip(ahead @ ahead.T, -1.0, 1.0)))
+    keep = angle[int(np.argmin(np.median(angle, axis=1)))] <= SCAN_FACE_MAX_OFFSET_DEG
+    if not keep.all():
+        log.info("tarama: %d karede yüz sahte, atıldı", int((~keep).sum()))
+    return {cam.name: obs[cam.name] for cam, ok in zip(seen, keep, strict=True) if ok}
 
 
 def _dlt(norm: np.ndarray, cams: list[ScanCamera]) -> np.ndarray:
@@ -164,7 +188,7 @@ class ScanLandmarks:
 
 
 def scan_landmarks(images: Path, cams: list[ScanCamera]) -> ScanLandmarks:
-    obs = frame_landmarks(images, cams)
+    obs = true_faces(cams, frame_landmarks(images, cams))
     X, err, views = triangulate(cams, obs)
     return ScanLandmarks(X, err, views, len(obs))
 

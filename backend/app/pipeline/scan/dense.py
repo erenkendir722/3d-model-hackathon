@@ -29,6 +29,11 @@ log = logging.getLogger(__name__)
 # Set A (10 Aralık): 134 kare, 2000 px ve kare başına 20 kaynakla PatchMatch 96 dk sürdü. 1600 px ve 10 kaynak.
 SCAN_DENSE_MAX_IMAGE = 1600
 SCAN_MVS_SOURCES = 10  # PatchMatch'te referans kare başına kaynak kare (COLMAP varsayılanı 20)
+# Birleştirme (COLMAP varsayılanı 5 kare, 10°). Saç pürüzlüdür: derinlik haritalarının normali kareden kareye 10°'den çok
+# oynuyor, nokta atılıyordu. Eren'in ikinci taramasında 3 kare ve 25° ile saç yüzeyi 912 → 1187 cm², saç katmanının
+# fotoğraf silüetine ortalama uzaklığı 2,7 → 2,3 mm; nokta gürültüsü 0,4 → 0,7 mm'ye çıkıyor, katman onu düzleştiriyor.
+SCAN_FUSION_MIN_PIXELS = 3
+SCAN_FUSION_MAX_NORMAL_DEG = 25
 SCAN_MASK_VOTE = 0.6
 SCAN_MASK_MIN_VIEWS = 3
 SCAN_POISSON_DEPTH = 10
@@ -272,6 +277,10 @@ def dense_surface(work: Path, model_dir: Path, timeout_s: float = 7200.0) -> Den
             "geometric",
             "--output_path",
             "dense/fused.ply",
+            "--StereoFusion.min_num_pixels",
+            str(SCAN_FUSION_MIN_PIXELS),
+            "--StereoFusion.max_normal_error",
+            str(SCAN_FUSION_MAX_NORMAL_DEG),
         ],
     )
     (work / "sparse_txt").mkdir(exist_ok=True)

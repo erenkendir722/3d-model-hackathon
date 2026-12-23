@@ -145,15 +145,36 @@ def test_acik_aykiri_ve_deri_kaniti() -> None:
 
 
 def test_sutun_iki_katmanda_renk_nan_olmaz() -> None:
-    """Noktaların yarısı 1 mm'de, yarısı 9 mm'de: medyan (5 mm) çevresindeki renk bandı boş. Renk medyana en yakın
+    """Noktaların üçü 1 mm'de, biri 13 mm'de: %75'lik yükseklik (4 mm) aradaki boşlukta, renk bandı boş. Renk en yakın
     noktalardan gelir; NaN olsaydı harmonik dolguyla görülmeyen saçın hepsine yayılırdı."""
     normal = np.array([[0.0, 0.0, 1.0]])
-    z = np.array([0.001, 0.001, 0.009, 0.009])
+    z = np.array([0.001, 0.001, 0.001, 0.013])
     pts = np.stack([np.array([0.0, 5e-4, 0.0, 5e-4]), np.zeros(4), z], axis=1)
     colors = np.array([[40, 30, 20]] * 4, np.uint8)
     height, col, ok = H.column_data(np.zeros((1, 3)), normal, np.zeros((1, 3)), pts, colors)
-    assert ok.all() and height[0] == pytest.approx(0.005)
+    assert ok.all() and height[0] == pytest.approx(0.004)
     assert np.allclose(col, [[40, 30, 20]])
+
+
+def test_kulagin_yeri_taramadan_net_degilse_yok() -> None:
+    """Kulak yarım küre: tarama onu 6 mm yukarıda ve 4 mm önde görüyor, yanında yanak düzlemi var. Az nokta ya da başka
+    biçimde bir yüzey (düzlem) kulağın yeri sayılmaz."""
+    rng = np.random.default_rng(0)
+
+    def dome(n: int) -> np.ndarray:
+        d = rng.normal(size=(n, 3))
+        d[:, 0] = np.abs(d[:, 0])
+        return d / np.linalg.norm(d, axis=1, keepdims=True) * [0.013, 0.03, 0.02]
+
+    ear = dome(400)
+    moved = np.array([0.001, 0.006, 0.004])
+    seen = dome(8000) + moved + rng.normal(0.0, 3e-4, (8000, 3))
+    cheek = np.stack([np.zeros(3000), *rng.uniform(-0.05, 0.05, (2, 3000))], axis=1)
+    shift = H.ear_shift(ear, np.concatenate([seen, cheek]))
+    assert shift is not None and np.linalg.norm(shift - moved) < 0.001
+    assert H.ear_shift(ear, seen[:100]) is None
+    assert H.ear_shift(ear, cheek) is None
+    assert H.ear_shift(ear, seen + [0.0, 0.012, 0.0]) is None  # 18 mm yukarıda: akla yatkın değil
 
 
 def test_kalinlik_zari_guvensiz_sirti_duzler_guvenliyi_izler() -> None:
@@ -294,7 +315,7 @@ def test_sac_katmani_flamein_disinda_sirti_duzler_arkayi_orter() -> None:
 @needs_flame
 def test_arka_koseler_sacin_altina_iner_yuz_kimildamaz() -> None:
     """Gerçek kafanın arka köşeleri (yön ~135°) şablondan 8 mm içeride, saç onun 2 mm dışında; arkanın ortası ve kulaklar
-    taranmadı. Köşeler saçın altına iner, kulaklar tek parça kayar, yüz ve ön yarı tam yerinde kalır."""
+    taranmadı. Köşeler saçın altına iner, orta onları izler, kulaklar tek parça kayar, yüz ve ön yarı tam yerinde kalır."""
     from app.eval.likeness import REGIONS, flame_region_labels
     from app.pipeline.flame.model import load_flame_data
 
@@ -332,7 +353,9 @@ def test_arka_koseler_sacin_altina_iner_yuz_kimildamaz() -> None:
     assert corner.sum() > 5 and np.median(inward) > 0.6 * np.median(wanted)  # yumuşatma bir kısmını bırakır
     assert (inward < wanted + 5e-4).all()  # gereğinden fazla içeri almaz
     middle = (az > 170) & (el > 0) & (np.arange(len(v)) < 3931)
-    assert size[middle].max() < 0.5 * np.median(inward)  # arkanın ortası büyük ölçüde yerinde
+    # taranmamış orta köşelerin kaymasını sürdürür, aşmaz
+    follow = np.median(size[middle]) / np.median(inward)
+    assert 0.4 < follow < 1.3 and size[middle].max() < 1.3 * inward.max()
     for side in (v[:, 0] > 0, v[:, 0] <= 0):  # kulak tek parça: her vertex'i aynı kadar
         ear = offset[ears & side]
         assert np.ptp(ear, axis=0).max() < 1e-12 and 0 < np.linalg.norm(ear[0]) < np.median(wanted)

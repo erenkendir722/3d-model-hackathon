@@ -2,7 +2,8 @@
 
 Maske, doku pişirmesindeki ön planla aynı tanımdır (texture/projection.texture_foreground): saç ve yüz/vücut
 derisi, içi doldurulmuş; kıyafet, aksesuar ve arka plan dışarıda. Kare SCAN_MASK_EDGE uzun kenarına küçültülüp
-bölütlenir (segmentation.segment), maske tam çözünürlüğe büyütülür.
+bölütlenir (segmentation.segment), maske tam çözünürlüğe büyütülür. Bölütleme iki kez yapılır: baş kadrajı
+doldurunca (kamera başın arkasında) kişi bulunamayabiliyor, çevresine pay eklenmiş kopyada bulunuyor.
 
 Maskeler yalnız yoğun yüzeyde kullanılır (plan 2.4): kişi sabitken arka plan kamera pozunu bulmaya yardım eder.
 COLMAP adlandırması: `images/frame_00012.jpg` için `masks/frame_00012.jpg.png`; 0 = dışarıda.
@@ -22,6 +23,10 @@ log = logging.getLogger(__name__)
 
 SCAN_MASK_EDGE = 1280  # bölütleme bu uzun kenarda (akışın fotoğraf çözünürlüğüne yakın)
 SCAN_MASK_MIN_FRAC = 0.01  # maske karenin bundan azını kaplıyorsa kafa bulunamadı sayılır
+# İkinci bölütlemede karenin her yanına eklenen pay (uzun kenara oranı). Eren'in ikinci taramasında başın arkasından
+# bakan 49 örnek karenin 3'ünde ilk maske çöküyordu (ön plan %1–19 yerine %55–64), tarama orada kopuyordu. Yüzlü 20
+# karede dolgulu maske %5'ten fazla fark getirmedi.
+SCAN_MASK_PAD = 0.5
 HAIR_MASK_DIR = "masks_hair"
 
 
@@ -33,25 +38,45 @@ def _full_size(mask: np.ndarray, h: int, w: int) -> np.ndarray:
     return cv2.resize(mask.astype(np.uint8) * 255, (w, h), interpolation=cv2.INTER_LINEAR) >= 128
 
 
-def frame_masks(rgb: np.ndarray) -> tuple[np.ndarray | None, np.ndarray | None]:
-    """Tam çözünürlükte (kafa ve boyun, saç) bool maskeleri; tek bölütleme. Kişi bulunamazsa ikisi de None.
-    Saç maskesi kafa maskesinin içindedir: segmentation.segment'in saç sınıfı (MediaPipe ∪ YOLO) ve kaşlar (YOLO).
-    Kaş kılı taramada derinin 1–3 mm önünde yüzey verir; FLAME'in modellediği deri altındadır."""
-    from app.pipeline.io import _resize_long
+def _head_and_hair(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    """Tek bölütlemeden (kafa ve boyun, saç) bool maskeleri; kişi yoksa None."""
     from app.pipeline.segmentation import segment
     from app.pipeline.texture.projection import texture_foreground
 
-    small = _resize_long(rgb, SCAN_MASK_EDGE)
-    seg = segment(small)
+    seg = segment(rgb)
     fg = texture_foreground(seg)
-    if fg is None or fg.mean() < SCAN_MASK_MIN_FRAC:
-        return None, None
-    h, w = rgb.shape[:2]
+    if fg is None:
+        return None
     hair = np.asarray(seg.hair, bool)
     if seg.eyebrow is not None and seg.eyebrow.shape == hair.shape:
         hair = hair | seg.eyebrow
-    hair &= fg
-    return _full_size(fg, h, w), _full_size(hair, h, w)
+    return fg, hair & fg
+
+
+def frame_masks(rgb: np.ndarray) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """Tam çözünürlükte (kafa ve boyun, saç) bool maskeleri: kare olduğu gibi ve çevresine pay eklenerek
+    (SCAN_MASK_PAD) bölütlenir, iki sonucun birleşimi alınır. Kişi ikisinde de bulunamazsa ikisi de None.
+    Saç maskesi kafa maskesinin içindedir: segmentation.segment'in saç sınıfı (MediaPipe ∪ YOLO) ve kaşlar (YOLO).
+    Kaş kılı taramada derinin 1–3 mm önünde yüzey verir; FLAME'in modellediği deri altındadır."""
+    import cv2
+
+    from app.pipeline.io import _resize_long
+
+    small = _resize_long(rgb, SCAN_MASK_EDGE)
+    h, w = small.shape[:2]
+    pad = round(SCAN_MASK_PAD * max(h, w))
+    fill = [int(c) for c in np.median(small.reshape(-1, 3), axis=0)]
+    padded = cv2.copyMakeBorder(small, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=fill)
+    fg, hair = np.zeros((h, w), bool), np.zeros((h, w), bool)
+    for image, at in ((small, 0), (padded, pad)):
+        found = _head_and_hair(image)
+        if found is not None:
+            fg |= found[0][at : at + h, at : at + w]
+            hair |= found[1][at : at + h, at : at + w]
+    if fg.mean() < SCAN_MASK_MIN_FRAC:
+        return None, None
+    full_h, full_w = rgb.shape[:2]
+    return _full_size(fg, full_h, full_w), _full_size(hair, full_h, full_w)
 
 
 def head_mask(rgb: np.ndarray) -> np.ndarray | None:

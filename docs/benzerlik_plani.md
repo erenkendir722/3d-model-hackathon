@@ -36,6 +36,8 @@
 
 **22 Aralık: dikiş düzleme burundan bütün yüze genişledi: alın, yanak, dudak ve şakakta keskin ton basamağı kalmadı, göz çevresinde yalnız kirpik dibindeki kaldı. Kulak, yan saç ve boyun dışarıda; geometri ve saç aynı. Set B: ΔE 5,543 → 5,611, göreli 5,401 → 5,332. Akış 23,5 → 26,2 sn. Eren onayladı. Ayrıntı: Durum, 22 Aralık: yüz dokusu.**
 
+**22 Aralık: ikinci çekim (`eren_2`, saç uzadı): hiçbir ayar değişmeden biçim ölçüleri tuttu (burun profili 1,229 → 1,185 mm). ±90° kameraların yanlışı bulundu ve ortak çekim halkasıyla azaltıldı; başın arkası ve kulaklar taramadaki yerine gidiyor. Yeni saçlı model `eren_2/20261222-164627_yeni-sac`: burun profili 0,725 mm (gerçek kamera; aracın kamerasıyla 1,126), ±90° IoU 0,954. Eren onayladı (23 Aralık). Ayrıntı: Durum, 22 Aralık: ikinci çekim.**
+
 **Son ölçüm (10 Aralık, 1.4 sonu + burun deliği açıklığı fotoğraflardan + doku GPU'da + ayrıntı dengeleme: 300 şekil bileşeni, gömme v4, göz bölgesi kaydırma, yeni ölçüm tanımı; gerçek Set B, açı başına 3 kare, burun ince ayarı kapalı, video ağırlığı 0,15; `make eval`, 3090; akış ~23 sn):**
 - Sayılar: profil burun konturu 1,23 mm, ±90° IoU 0,917, burun genişliği 1,11 mm, kanat konumu 1,12 mm, ΔE2000 5,53 (göreli 5,38), keskinlik 0,954 (sol 45° 0,932, sağ 45° 0,954), yüz noktası hatası 1,63 mm, göz açıklığı IoU 0,727 (göz ekseninde +1,89 mm), kapak açıklığı farkı 0,43 mm, burun deliği IoU 0,568 (alan oranı 1,48, merkez farkı 1,71 mm), sırt sapması 1,16 mm, 0 kusur.
 - Faz 0 modeli (`ab3b186`) aynı tanımla: profil 2,99 mm, ±90° IoU 0,894, burun genişliği 2,41 mm, kanat 2,10 mm, ΔE 6,61 (göreli 8,13), keskinlik 0,826, yüz noktası 2,85 mm, göz açıklığı IoU 0,652, burun deliği IoU 0,523, sırt 1,46 mm, 24 sivri (burun 10, dudak 6, göz çevresi 4).
@@ -667,7 +669,9 @@
 | Arka köşe, sağ 45° fotoğrafları | +6 | +7 | +0,5 | +2,5 |
 | Arka orta | −0,5 | +0,4 | −0,3 | −3,8 |
 
-- **Arka köşeler saçın altına alındı (Eren'in kararı, 22 Aralık; `tuck_scalp`):** kafa derisi yalnız arkada, gözlenen saçın 1,5 mm altına inecek şekilde yumuşak bir alanla kayar (en çok 7,8 mm). Arkanın taranmamış ortası yerinde tutulur. Kulak kepçesi tek parça öteler: sol 2,9, sağ 4,8 mm. Kayma dokudan sonra, dışa aktarımda uygulanır (`HairMesh.head_offset`); saç yazılamazsa kafa da eski hâlinde kalır.
+Düzeltme (aynı gün): "arka orta" satırı yanlış. Bu ölçüde ±90° kameralar ~12° yanlıştı; gerçek kameralarla arka orta 11–15 mm dışarıda (aşağıda, ikinci çekim).
+
+- **Arka köşeler saçın altına alındı (Eren'in kararı, 22 Aralık; `tuck_scalp`):** kafa derisi yalnız arkada, gözlenen saçın 1,5 mm altına inecek şekilde yumuşak bir alanla kayar (en çok 7,8 mm). Arkanın taranmamış ortası yerinde tutulur (sonra kaldırıldı: ikinci çekim notu). Kulak kepçesi tek parça öteler: sol 2,9, sağ 4,8 mm. Kayma dokudan sonra, dışa aktarımda uygulanır (`HairMesh.head_offset`); saç yazılamazsa kafa da eski hâlinde kalır.
   - Alın, yanak, burun, dudak ve göz çevresi 0,0000 mm; boyun en çok 1,8 mm; doku bayt bayt aynı.
   - Kulak sabit tutulunca (ilk deneme) köşe ancak 4,8 mm'ye indi ve 7 sivri çıktı: en kalın yer kulağın hemen arkası. Bükülme ağırlığı 5'te 2 sivri var ve sağ köşe fotoğrafların ~3 mm içine giriyor; 40'ta 0 sivri. Ağırlık seçilirken Set B silüetlerine de bakıldı (yüz ölçüleri bundan etkilenmiyor).
   - Kalan: sol köşe sol 45° fotoğraflarında hâlâ ~5 mm dışarıda. Video başın sol arkasını az görüyor (135–155°'de 25 kafa derisi vertex'inin 13'ü taranmış, güven 0,18). Kalıcı çözüm arka tur (yeniden çekim, B).
@@ -732,19 +736,71 @@
 - `BURUN_TEXTURE_SEAM_LEVEL=false` ile doku yine v1.1'le bayt bayt aynı.
 - **Eren'in onayı (22 Aralık, `20261222-135620`):** "evet beğendim, commit edip main'e push et".
 
+**22 Aralık, 3090: ikinci çekim (`eren_2`): genelleme, ±90° kameraları, başın arkası ve kulaklar.** Eren: "biz sadece benim yüzüme göre ezberletme yapmıyoruz dimi? yani başkasını çektiğimizde tüm sistem sorunsuz çalışcak". Aynı kişi, yeni çekim: saç daha uzun, ışık farklı; 5 fotoğraf ve 83 sn'lik tek parça video (4K 30, SDR; göz hizasında tam tur, yukarıdan tam tur, ağız hizasında yarım tur). Kontrol fotoğrafı yok: biçim eski Set B'yle ölçüldü (yüz aynı), saç ve renk sayıyla ölçülemiyor.
+- **Hiçbir ayar değiştirilmeden (`20261222-145019`, `f3c737f`):** burun profili 1,229 → 1,185 mm, yüz noktası 1,632 → 1,699 mm, 0 kusur (eski çekim → yeni çekim). Biçim ayarları ilk çekime ezberlenmemiş; bu, ikinci bir kişiyle denemenin yerini tutmaz.
+- **Fotoğrafların gerçek kameraları.** İki çekimin fotoğrafları kendi taramalarının içine yerleştirildi (COLMAP `image_registrator`; `eren/_tarama/kayit/txt_gm`, `eren_2/_tarama/tur/txt_foto`). Oturtmanın kameraları ön ve 45°'ye göre: ±90° 7–21°, ön 5–6° yanlış. Ölçüm aracının Set B ±90° kameraları da ~12° yanlış.
+- **Burun profilinin iki sayısı var.** Aracın kendi kamerasıyla (bugüne kadarki tanım) v1.1 1,229 mm, gerçek kamerayla 0,85 mm. Araç değiştirilmedi: halka fikri orada işe yaramadı. Faz 2 kapısının (≤ 1 mm) hangi sayıya bakacağı Eren'in kararı; ikisi de yazılır.
+- **Çekim halkası (`fitting/multiview_fit.py`, `capture_ring`):** beş fotoğraf aynı yükseklikten, telefon yatırılmadan çekilir (kural §3); kameralar bu ortak halkaya yumuşakça çekilir, profil ±90°'de başlar. ±90° hatası 7–21° → 6–8°, ön 5–6° → ~4°. Kurala uymayan çekimde (halkadan 15°'den çok sapma) kullanılmaz.
+  - Genişlik Eren'in yüzüyle değil, 16 rastgele FLAME yüzüyle seçildi (yükseklik fotoğraf başına ±4° oynuyor): ±90° hatası medyan 20,1° → 7,1°, ön ve 45° 1,4° → 1,7°, yüz 1,17 → 1,20 mm.
+- **Profil silüeti (`segmentation.person_silhouette`):** tek bölütleme açık duvar önünde konturu koparıyordu. Kişi beş ayrı payla kırpılır, aynasıyla bölütlenir, olasılıklar ortalanır: 10 profil fotoğrafının üçündeki 9–32 mm'lik hata 2–3 mm'ye indi.
+- **Başın arkası (düzeltme).** Sabahki notta "arka orta silüete uyuyor" yazıyordu; o ölçüde kameralar yanlıştı. Gerçek kameralarla v1.1'in arka ortası fotoğrafların 11–15 mm dışında. Kafa oranı FLAME nüfusu için olağan (boy 200–202 mm, ortalama 203 ± 7,5): fotoğraflar kafanın derinliğini görmüyor, ancak tarama verebilir. `tuck_scalp` artık arka ortayı yerinde tutmuyor; bükülme ağırlığı, kaymanın pürüzü 0,7 mm'nin altına inene dek kendiliğinden artıyor.
+- **Kulaklar taramadaki yerine gider (`ear_shift`).** Kulak komşu derinin çekmesine bırakılınca yeni çekimde sağ kulak gerçek yerinden uzaklaşıyordu (6,5 → 14 mm). Kepçe artık taramanın deri noktalarına ötelemeyle oturuyor (artık 0,8–0,9 mm); kulak taramada net değilse (ilk taramanın sol kulağı) eski kural geçerli. Doku kaymış kafaya pişiyor: kulağın Set B ΔE'si 8,31 → 7,38 (yalnız kayma 7,88), göreli 7,56 → 6,66. Yüzün vertex'leri 0,0000 mm, dokusu p99 en çok 9/255.
+- **Saç katmanının yüksekliği (`COLUMN_PERCENTILE`):** sütundaki noktaların medyanı yerine %75'i. Tarama yüzeyi fotoğraf silüetine oturuyor (tepe ve ön üst ±1 mm), medyanla katman 2–5 mm altında kalıyordu.
+- **Model silüetinin (kafa + saç) fotoğraf silüetine uzaklığı** (mm, + = model dışarıda; gerçek kameralar, kırpma ortalamalı silüet):
+
+| Yön | Eski çekim: onaylanan `20261222-135620` | Eski çekim: şimdi | Yeni çekim: saçsız | Yeni çekim: şimdi |
+|---|---|---|---|---|
+| Saç çizgisi | −5,1 | −4,6 | −8,3 | −5,3 |
+| Ön üst | −4,0 | −3,1 | −17,6 | −3,7 |
+| Tepe | −2,2 | −1,9 | −11,2 | −1,0 |
+| Arka üst / alt | +11,9 / +13,7 | +8,0 / +6,5 | +5,9 / +9,6 | −1,1 / −0,6 |
+| Yan üst, sağ / sol | −1,0 / +0,7 | −1,4 / +1,1 | −8,6 / −2,2 | −2,2 / −2,1 |
+| Arka köşe, sağ / sol | +1,4 / −0,2 | +2,8 / +1,1 | −0,4 / +3,6 | −0,8 / +2,8 |
+| 13 yönün ortalaması (mutlak) | 3,66 | 2,66 | 6,49 | 2,29 |
+
+- **Set B (eski kontrol fotoğrafları), saçlı modeller.** "Önce": eski çekimde onaylanan model, yenide değişmemiş sistem (saçsız).
+
+| Ölçü | Eski çekim, önce → şimdi | Yeni çekim, önce → şimdi |
+|---|---|---|
+| Burun profili, gerçek kamera (mm) | 0,849 → 0,812 | 0,847 → 0,725 |
+| Burun profili, aracın kamerası (mm) | 1,229 → 1,211 | 1,185 → 1,126 |
+| ±90° IoU, gerçek / aracın | 0,898 → 0,933 / 0,919 → 0,940 | 0,902 → 0,954 / 0,920 → 0,956 |
+| Çene önde (mm, gerçek kamera) | 5,0 → 3,8 | 7,7 → 4,6 |
+| Yüz noktası (mm) | 1,632 → 1,612 | 1,699 → 1,615 |
+| Burun genişliği / kanat (mm) | 1,112 / 1,122 → 1,152 / 1,081 | 0,854 / 1,366 → 0,570 / 1,122 |
+| Burun sırtı, yanal (mm) | 1,157 → 0,974 | 1,987 → 1,666 |
+| ΔE / göreli (aracın kamerası) | 5,611 / 5,322 → 5,455 / 5,361 | ışık farklı, karşılaştırılamaz |
+| Kusur | 0 → 0 | 0 → 0 |
+
+- **Yeni tarama (`eren_2/_tarama/yuzey`), tarif.** Betikler şimdilik depoda değil (`yuzey/betikler`; sıra: `tarama3`, `tarama4`, `yuzey_sec`, `yuzey_ana`, `yuzey_ikinci`). Başın arkasının göründüğü saniyeler ve turların sınırı betiklere bu video için elle yazıldı: başka videoda olduğu gibi çalışmazlar. Depoya alınması "tarama tek komutta" işi (Sırada).
+  - Eski kare seçimiyle tarama, kamera başın tam arkasından geçerken kopuyordu. İki sebep: koyu saçta az ve benzer öznitelik, bir de maskenin çökmesi (baş kadrajı doldurunca kişi bulunamıyor).
+  - Maske: kare hem olduğu gibi hem çevresine pay eklenerek bölütlenir (`scan/masks.py`, `SCAN_MASK_PAD`). Yüzü görünmeyen 183 karenin 16'sı düzeldi.
+  - Kareler: her ~0,185 sn'de en net kare, başın arkasında ~0,085 sn'de bir; 350 kare.
+  - Öznitelik: kontrastı artırılmış gri kopyada SIFT (gama 0,6 + CLAHE), 3200 px, eşik 0,002, 10 bin nokta, afin biçim ve alan havuzlama. Eşleme: 1,6 sn içindeki komşular ve turlar arası çiftler (4 sn'den uzak, kabaca ≤ 18° yakın); 4849 çift.
+  - SfM: 347/350 kare, 1,27 px; öznitelik ve eşlemeyle ~13,5 dk. Yüzey: 8° aralıkla 128 kare, 1280 px, 50 dk. Birleştirme 3 kare ve 25° (`scan/dense.py`): 1,8 milyon baş noktası.
+  - Kaplama (eski → yeni): arka orta %56 → 100, tepe %74 → 100, ense %67 → 78. Yüz noktası hizası 2,50 mm (sınır 3).
+  - MediaPipe başın arkasında 6 karede sahte yüz buldu; dünyadaki yönü ters olduğu için atılıyor (`scan/align.py`, `true_faces`).
+- **Saç rengi (yeni çekim, kendi fotoğraflarıyla):** L* modelde 17–20, fotoğrafta 14–25; siyah nokta yok.
+- **Süre (tek başına, birer ölçüm):** saçsız akış 26,2 → 28,2 sn; saçlı akış eski taramayla 39,6 sn, yeni taramayla 50,4 sn (nokta sayısı 4,5 kat).
+- **Kalan:** çene hâlâ 4–5 mm önde. Saç çizgisinde katman fotoğrafın ~5 mm altında (önde kabaran saç kenarda kafa derisine iniyor). Tek kişi, iki çekim: başka yüz ve saçta ölçülmedi.
+- **Eren'in onayı (23 Aralık, `eren_2/20261222-164627_yeni-sac`):** "evet, commit edip main'e push et".
+
 **Sırada:**
+- Tarama tek komutta (öneri): yeni tarifin (sık kare, kontrastlı SIFT, turlar arası çiftler) `scan/frames.py` ve `scan/sfm.py`'ye alınması; başın arkasını ve turları videodan kendisi bulmalı. Şimdi elle çalıştırılıyor, ~1 saat 10 dk; bu olmadan başka kişinin modeli saçsız kalır.
+- İkinci kişi (yazılı onayla): sistemin hiçbir ayarı değiştirilmeden ölçülmesi. Genelleme ancak böyle görülür.
 - Doku, yüz: dikiş düzleme burundan bütün yüze genişledi, Eren onayladı (Durum, 22 Aralık: yüz dokusu). Kulakta aynı yöntem kötüleştirdi, önce kulağın geometrisi gerek (aşağıda).
-- Faz 2'nin nasıl süreceği Eren'in kararı: tarama kaydı geri alındı (yukarıda). Burun profili ve çene taramadan güvenilir gelmedi; Yol 2'nin kalan parçaları (2.1–2.6 ve saç katmanı, 2.8) duruyor.
-- Yeniden çekim (B): şimdilik bırakıldı (Eren, 15 Aralık). Hem saç (arka tur, üstten yay) hem ağız köşesi (iki yanda ağız hizasında 45° → 90° yay) için gerekli; zamanlaması Eren'in kararı. Başın sol arka köşesi de bunu bekliyor: fotoğraflara göre ~5 mm dışarıda (Durum, 22 Aralık: saç katmanı).
+- Faz 2 kapısı Eren'in kararı: burun profili gerçek kamerayla 0,73–0,81 mm (≤ 1 tutuyor), aracın kamerasıyla 1,13–1,21 mm (tutmuyor). Tarama kaydı geri alındı (yukarıda). Burun profili ve çene taramadan güvenilir gelmedi; Yol 2'nin kalan parçaları (2.1–2.6 ve saç katmanı, 2.8) duruyor.
+- Yeniden çekim (B): ✔ 22 Aralık (`data/capture/eren_2/A`: 5 fotoğraf ve 1 video; Durum, 22 Aralık: ikinci çekim). Kontrol fotoğrafı (Set B) yok: bu çekimde saç ve renk sayıyla ölçülemiyor. Ağız köşesi (2.7c) için veri artık var, henüz kullanılmadı.
 - Ölçüm kararı (Eren): ±90° IoU'ya saç girsin mi? Plan hedefi saç mesh'iyle ≥ 0,97 (§2.2). Şu an fotoğrafın saç pikselleri dışarıda ve ölçüm yalnız `head` düğümünü okuyor; saç katmanı 22 Aralık'ta geri geldi.
 - Faz 2'ye taşınanlar (A5 ≥ 3 artık Faz 2 kapısında):
-  - Kulak: FLAME kulağı gerçek kulağa oturmuyor; iki açı kulağı farklı yere yapıştırıyor (1.7). Kalıcı çözüm taramadan geometri (2.7; 15 Aralık'ta geri alındı).
+  - Kulak: FLAME kulağı gerçek kulağa oturmuyor; iki açı kulağı farklı yere yapıştırıyor (1.7). Tarama verilince kulağın yeri artık taramadan geliyor (22 Aralık, `ear_shift`; ΔE 8,31 → 7,38); biçimi hâlâ FLAME'in. Kulakta dikiş düzleme bu yerle yeniden denenebilir.
   - Saç hacmi: saç katmanı (2.8; 22 Aralık'ta geri geldi, Eren onayladı). Boyun ve tepedeki çizgi; kafa arkası, ense ve boyun gözle kontrol edilecek.
 - Faz 3'e taşınanlar:
   - Burun deliği (1.6): delik önden ve alttan büyük (alan oranı 1,60 / 1,35) ve fotoğraftan ~1,7 mm kayık. Sebep FLAME çukurunun şekli; tek eşik bütün açıları dengeliyor. Kalıcı çözüm deliğin şeklini ve yerini geometride fotoğrafa oturtmak.
   - Göz (1.8): kalan ~1,9 mm dış kayma (bir kısmı görünüm başına kaymalarda) ve 45°'den bakış yönü (iris ön fotoğraftan). Video karelerine göz açıklığı maskesi Set B'de nötrdü (göreli ΔE 5,38, keskinlik 0,89–0,90); gözle bakılırsa yeniden değerlendirilir.
   - Renk: son hedef ≤ 3. Kalan fark iki çekimin ışık farkı ve bölgesel (ışığın yönü); dokudan ışığı ayırmak gerekir.
 - Ölçüm notları:
+  - Set B'nin ±90° kameraları ~12° yanlış (22 Aralık): silüete dayanan ölçüler (burun profili, çene, arka orta) gerçek kamerayla da verilir. Gerçek kamera, kontrol fotoğrafı taramanın içine yerleştirilerek bulunur; yalnız aynı çekimin taraması varsa olur.
   - Set B kamerası gömmeye bağlı (1.8). Burun genişliği kamera ölçeğine çok duyarlı; aynı model iki tanımda 0,70 ve 2,16 mm ölçüldü. PnP'yi sağlam (Huber) kurmak ya da ölçeği göz dışı noktalarla sabitlemek denenebilir.
   - Profil kontur hizası göz bölgesine duyarlı (1.1'de `right90` 1. kare). Hizadan göz bölgesi çıkarılabilir.
   - Çene ölçüsü burna bağlı (çene–burun açısı). Çeneyi tek başına ölçmek için çeneyi kullanmayan bir hiza gerekir (alın, göz, kulak).
@@ -845,8 +901,11 @@ Video ve ±90° fotoğraflar artık zorunlu girdi. En yüksek benzerlik için ik
    - Kamera göz hizasında ve ~1 m uzakta; yüz kadrajın ~%40'ını kaplar.
 2. **Video (asıl girdi):**
    - Kişi sandalyede **hareketsiz** oturur ve bakışını sabit bir noktaya diker.
-   - Çekimi başka biri yapar: telefonu yüze dönük tutarak sol kulaktan sağ kulağa ~180°'lik bir yayı ~20 sn'de yavaşça gezer.
-   - Aynı yay bir kez de ~20° yukarıdan gezilir. Toplam ~40–50 sn.
+   - Çekimi başka biri yapar, çok yavaş dolaşır; başın tamamı hep kadrajdadır. Tek parça, ~2 dakika (22 Aralık'ta değişti; önceki tanım yalnız ön yarım turdu ve başın arkası taranmıyordu):
+     1. göz hizasında tam tur,
+     2. ~45° yukarıdan tam tur (tepe),
+     3. ağız hizasında, kulaktan kulağa yarım tur (ağız köşesi, çene altı).
+   - Başın arkasından geçerken en yavaş: orada yalnız saç var, art arda kareler en zor orada eşleşiyor.
    - **Yardımcı yoksa:** kişi döner sandalyede yavaşça döner, telefon sehpada sabit durur. Işık tutarlılığı daha kötüdür; yalnız yedek olarak kullanılır.
 
 **Set B: değerlendirme (hiçbir zaman girdi olmaz)**

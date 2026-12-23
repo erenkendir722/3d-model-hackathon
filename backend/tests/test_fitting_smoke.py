@@ -424,3 +424,116 @@ def test_ters_ucgen_onarimi_katlanmayi_acar_kenari_korur():
     # Katlanma yoksa dokunmaz
     same, _, it0 = nr._unfold_flipped(v, v + 0.0001, faces, env, max_iter=60)
     assert it0 == 0 and np.allclose(same, v + 0.0001)
+
+# ------------------------------------------------------------------ çekim halkası
+
+
+def _look_at(yaw_deg: float, elevation_deg: float, up: np.ndarray, roll_deg: float = 0.0) -> np.ndarray:
+    """Başın çevresindeki kameranın dünya → kamera dönmesi (OpenCV). Yaw + = kamera kişinin sağında (−X)."""
+    up = up / np.linalg.norm(up)
+    ahead = np.array([0.0, 0.0, 1.0]) - up[2] * up
+    ahead /= np.linalg.norm(ahead)
+    left = np.cross(up, ahead)
+    a, e, r = np.radians([yaw_deg, elevation_deg, roll_deg])
+    toward = np.cos(e) * (np.cos(a) * ahead - np.sin(a) * left) + np.sin(e) * up
+    right = np.cross(-toward, up)
+    right /= np.linalg.norm(right)
+    rot = np.stack([right, np.cross(-toward, right), -toward])
+    return np.array([[np.cos(r), -np.sin(r), 0], [np.sin(r), np.cos(r), 0], [0, 0, 1]]) @ rot
+
+
+def _angle_deg(a: np.ndarray, b: np.ndarray) -> float:
+    return float(np.degrees(np.arccos(np.clip((np.trace(a @ b.T) - 1) / 2, -1, 1))))
+
+
+def test_cekim_halkasi_dikey_yonu_ve_yuksekligi_bulur():
+    from app.pipeline.fitting.multiview_fit import capture_ring
+
+    up = np.array([0.05, 1.0, 0.3])  # baş 17° öne eğik, biraz yana yatık
+    ring = capture_ring([_look_at(y, 6.0, up) for y in (0.0, 45.0, -45.0)])
+    assert ring is not None
+    assert np.linalg.norm(ring.up - up / np.linalg.norm(up)) < 2e-3
+    assert np.degrees(np.arcsin(ring.sin_elevation)) == pytest.approx(6.0, abs=0.1)
+    for sign in (1.0, -1.0):  # +1: kamera kişinin sağında
+        assert _angle_deg(ring.profile_rotation(sign), _look_at(sign * 90.0, 6.0, up)) < 0.2
+
+
+def test_cekim_halkasi_kurula_uymayan_cekimde_kurulmaz():
+    from app.pipeline.fitting.multiview_fit import capture_ring
+
+    up = np.array([0.0, 1.0, 0.0])
+    assert capture_ring([_look_at(0.0, 0.0, up)]) is None  # tek kamera
+    assert capture_ring([_look_at(0.0, 0.0, up), _look_at(1.0, 0.0, up)]) is None  # aynı yönden iki kare
+    tilted = [_look_at(0.0, 0.0, up), _look_at(45.0, 0.0, up), _look_at(-45.0, 35.0, up)]
+    assert capture_ring(tilted) is not None  # sınır verilmezse kurulur
+    assert capture_ring(tilted, max_residual_deg=15.0) is None  # biri çok yukarıdan
+    rolled = [_look_at(y, 0.0, up, roll_deg=90.0) for y in (0.0, 45.0, -45.0)]
+    assert capture_ring(rolled) is None  # görüntüler yan yatık
+
+
+@needs_flame
+def test_profil_kamerasi_halkayla_yerine_oturur(monkeypatch):
+    """Profilde yalnız burun çevresindeki noktalar var ve bunlar ~4 mm şaşıyor: kamera noktalarla tek başına
+    ±90°'den uzağa kaçar. Halka onu geri getirir; ön ve 45° kameralar yerinde kalır."""
+    pytest.importorskip("torch")
+    pytest.importorskip("cv2")
+    from app.pipeline.fitting import multiview_fit as mf
+    from app.pipeline.flame.embedding import load_mp_flame_embedding
+    from app.pipeline.flame.model import load_flame_data
+    from app.pipeline.io import LoadedImage
+    from app.pipeline.landmarks import (
+        POSE_MP_INDICES,
+        POSE_PERSON_LEFT_MP,
+        POSE_PERSON_RIGHT_MP,
+        FaceObservation,
+    )
+
+    data, emb = load_flame_data(), load_mp_flame_embedding()
+    points = emb.evaluate_numpy(data.v_template, data.faces).astype(np.float64)
+    center, focal, size = points.mean(axis=0), 2300.0, (900, 1600)
+    up = np.array([0.0, 1.0, 0.25])
+    yaws = {"front": 0.0, "right45": 45.0, "left45": -45.0, "right90": 90.0, "left90": -90.0}
+    truth = {slot: _look_at(yaw, 4.0, up) for slot, yaw in yaws.items()}
+    images, observations = {}, {}
+    noise = np.random.default_rng(0)
+    for slot, rot in truth.items():
+        cam_pts = (points - center) @ rot.T + np.array([0.0, 0.0, 0.8])
+        px = cam_pts[:, :2] / cam_pts[:, 2:] * focal + np.array(size) / 2
+        lm = np.full((478, 2), np.nan, np.float32)
+        lm[emb.mp_indices] = px
+        valid = None
+        profile = slot.endswith("90")
+        if profile:
+            hidden = POSE_PERSON_LEFT_MP if slot == "right90" else POSE_PERSON_RIGHT_MP
+            valid = np.zeros(478, bool)
+            valid[[i for i in POSE_MP_INDICES if i not in hidden]] = True
+            lm[~valid] = np.nan
+            lm[valid] += noise.normal(0.0, 12.0, (int(valid.sum()), 2)).astype(np.float32)  # 12 px ≈ 4 mm
+        else:
+            lm = np.nan_to_num(lm)
+        images[slot] = LoadedImage(
+            rgb=np.zeros((size[1], size[0], 3), np.uint8), focal_35mm=focal * 36 / size[1], original_size=size
+        )
+        observations[slot] = FaceObservation(
+            landmarks_px=lm,
+            landmarks_3d=np.zeros((478, 3), np.float32),
+            yaw=np.sign(yaws[slot]) * 80.0 if profile else yaws[slot],
+            face_bbox=(px[:, 0].min(), px[:, 1].min(), px[:, 0].max(), px[:, 1].max()),
+            source="yolo_pose" if profile else "mediapipe",
+            valid=valid,
+        )
+
+    def errors() -> dict[str, float]:
+        fit = mf.fit_multiview(images, observations)
+        cams = {s: np.asarray(fit.all_cameras[s]["R"]) for s in truth}
+        # Kanonik çerçeve ile şablonun çerçevesi arasındaki ortak dönme çıkarılır
+        u, _, vt = np.linalg.svd(sum(cams[s].T @ truth[s] for s in ("front", "right45", "left45")))
+        common = u @ np.diag([1.0, 1.0, np.linalg.det(u @ vt)]) @ vt
+        return {s: _angle_deg(cams[s] @ common, truth[s]) for s in truth}
+
+    with_ring = errors()
+    monkeypatch.setattr(mf, "capture_ring", lambda *a, **k: None)
+    without = errors()
+    assert max(with_ring[s] for s in ("right90", "left90")) < 6.0, with_ring
+    assert min(without[s] for s in ("right90", "left90")) > 12.0, without
+    assert max(with_ring[s] for s in ("front", "right45", "left45")) < 3.0, with_ring

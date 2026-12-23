@@ -56,6 +56,19 @@ HUMAN_IRIS_DIAMETER_M = 0.0117
 FIT_SHAPE_COMPONENTS = 300
 SHAPE_PRIOR_PER_COMPONENT = 1.4e-6
 
+# Çekim halkası ön bilgisi. Çekim kuralı beş fotoğrafı aynı yükseklikten, telefonu yatırmadan ister. Yüz noktaları
+# kameranın yüksekliğini zayıf belirler (yüzün derinliğiyle karışır); ±90°'de MediaPipe yüz bulmaz, YOLO-pose'un
+# noktaları da burnun çevresine toplanır. Fotoğrafların gerçek kameraları, taramanın içine yerleştirilerek bulundu
+# (22 Aralık, Eren'in iki ayrı çekimi; ön ve 45° kameralara göre): oturtmanın ±90° kameraları 7–21°, ön kamerası
+# 5–6° şaşıyordu; halkayla 6–8° ve ~4°. Gerçek kameralar varsayıma 2–4° içinde uyuyor.
+# Ön ve 45°'nin genişliği yapay yüzlerle seçildi (16 rastgele FLAME yüzü; yükseklik fotoğraf başına ±4° oynuyor): 3°,
+# 2,5° iken bu kameralar 1,4° yerine 2,7° şaşıyordu, geniş hâliyle 1,7°; ±90° ikisinde de aynı (20° → 7°).
+RING_WEIGHT = 5.0e-5
+RING_SIGMA_DEG = (6.0, 5.0)  # yükseklik, yatıklık: MediaPipe gözlemli fotoğraf
+RING_PROFILE_SIGMA_DEG = (4.0, 3.0, 6.0)  # yükseklik, yatıklık, ±90°'den sapma: YOLO-pose gözlemli profil
+RING_REFERENCE_MAX_YAW = 60.0  # halka önce bu açıya kadarki MediaPipe gözlemlerinden kurulur
+RING_MAX_RESIDUAL_DEG = 15.0  # bu kameralar halkadan daha çok sapıyorsa kurala uyulmamıştır: ön bilgi kullanılmaz
+
 # Video karelerinden seçilecek hedef yaw açı kutuları (derece)
 _VIDEO_YAW_BINS: tuple[tuple[str, float, float], ...] = (
     ("vid_r25", 16.0, 34.0),
@@ -123,6 +136,103 @@ def _camera_matrix(focal: float, width: int, height: int) -> np.ndarray:
     )
 
 
+@dataclass(frozen=True)
+class CaptureRing:
+    """Fotoğraf kameralarının ortak halkası, oturtmanın çerçevesinde."""
+
+    up: np.ndarray  # (3,) çekimdeki dikey yön (baş öne ya da arkaya eğikse +Y'den sapar)
+    sin_elevation: float  # ortak kamera yüksekliğinin sinüsü
+
+    def profile_rotation(self, sign: float) -> np.ndarray:
+        """±90° kameranın beklenen dünya → kamera dönmesi. sign: +1 kamera kişinin sağında (−X), −1 solunda."""
+        left = np.cross(self.up, self.ahead)
+        toward = math.sqrt(max(1.0 - self.sin_elevation**2, 0.0)) * -sign * left + self.sin_elevation * self.up
+        right = np.cross(-toward, self.up)
+        right /= np.linalg.norm(right)
+        return np.stack([right, np.cross(-toward, right), -toward])
+
+    @property
+    def ahead(self) -> np.ndarray:
+        """Yüzün baktığı yönün (+Z) yatay bileşeni: ±90° kameranın yönü buna diktir."""
+        flat = np.array([0.0, 0.0, 1.0]) - self.up[2] * self.up
+        return flat / np.linalg.norm(flat)
+
+
+def capture_ring(rotations: list[np.ndarray], max_residual_deg: float | None = None) -> CaptureRing | None:
+    """Kamera dönmelerinden (dünya → kamera, OpenCV) çekim halkası. Dikey yön, kameraların sağ eksenine dik ve
+    bakış yönlerinin aynı yükseklikte kaldığı yöndür (en küçük kareler). İki kameradan azında, kameralar aynı
+    yönden bakıyorsa, görüntü yan yatıksa ya da bir kamera halkadan max_residual_deg'den çok sapıyorsa None."""
+    if len(rotations) < 2:
+        return None
+    right = np.stack([r[0] for r in rotations])
+    down = np.stack([r[1] for r in rotations])
+    toward = -np.stack([r[2] for r in rotations])
+    spread = toward - toward.mean(axis=0)
+    values, vectors = np.linalg.eigh(right.T @ right + spread.T @ spread)
+    up = vectors[:, 0]
+    if float((down @ up).mean()) > 0.0:
+        up = -up
+    if values[1] < 0.05 or float((-down @ up).min()) < 0.7 or abs(up[2]) > 0.9:
+        return None
+    elevation = np.degrees(np.arcsin(np.clip(toward @ up, -1.0, 1.0)))
+    roll = np.degrees(np.arcsin(np.clip(right @ up, -1.0, 1.0)))
+    residual = max(float(np.abs(elevation - elevation.mean()).max()), float(np.abs(roll).max()))
+    if max_residual_deg is not None and residual > max_residual_deg:
+        return None
+    return CaptureRing(up, float((toward @ up).mean()))
+
+
+def _ring_loss(rvecs: list[Any], photos: list[int], profiles: list[int]) -> Any:
+    """Halka ön bilgisi. Halka her adımda bütün fotoğrafların o anki kamerasından kurulur (türevi alınmaz);
+    kameralar ona çekilir: ortak yükseklik, sıfır yatıklık, profilde ayrıca ±90°."""
+    import cv2
+    import torch
+
+    from app.pipeline.flame.model import _batch_rodrigues
+
+    total = rvecs[0].new_zeros(())
+    views = [*photos, *profiles]
+    ring = capture_ring([cv2.Rodrigues(rvecs[i].detach().cpu().numpy().astype(np.float64))[0] for i in views])
+    if ring is None:
+        return total
+    up = torch.as_tensor(ring.up, dtype=total.dtype, device=total.device)
+    ahead = torch.as_tensor(ring.ahead, dtype=total.dtype, device=total.device)
+    for i in views:
+        rot = _batch_rodrigues(rvecs[i].view(1, 3))[0]
+        sigma = [math.radians(s) for s in (RING_PROFILE_SIGMA_DEG if i in profiles else RING_SIGMA_DEG)]
+        total = total + ((-rot[2] @ up - ring.sin_elevation) / sigma[0]) ** 2 + ((rot[0] @ up) / sigma[1]) ** 2
+        if i in profiles:
+            total = total + ((rot[2] @ ahead) / sigma[2]) ** 2
+    return RING_WEIGHT * total
+
+
+def _translation_for(rot: np.ndarray, points: np.ndarray, px: np.ndarray, k_mat: np.ndarray) -> np.ndarray | None:
+    """Dönmesi bilinen kameranın ötelemesi: noktaları piksellere izdüşüren t (doğrusal en küçük kareler)."""
+    cam_pts = points @ rot.T
+    q = (px - k_mat[:2, 2]) / k_mat[0, 0]
+    a = np.zeros((2 * len(q), 3))
+    a[0::2, 0] = a[1::2, 1] = 1.0
+    a[0::2, 2], a[1::2, 2] = -q[:, 0], -q[:, 1]
+    b = (q * cam_pts[:, 2:] - cam_pts[:, :2]).ravel()
+    t = np.linalg.lstsq(a, b, rcond=None)[0]
+    return t if 0.2 < float(t[2]) < 5.0 else None
+
+
+def _visible_weights(
+    emb: LandmarkEmbedding, points: np.ndarray, normals: np.ndarray, cam_center: np.ndarray, valid: np.ndarray
+) -> np.ndarray:
+    """Nokta ağırlıkları: kameraya arkası dönük (PLAN.md §3) ve ölçülmemiş noktalar sıfır."""
+    view_dirs = cam_center[None, :] - points
+    view_dirs /= np.maximum(np.linalg.norm(view_dirs, axis=1, keepdims=True), 1e-9)
+    ndotv = np.einsum("ij,ij->i", normals, view_dirs)
+    vis_w = emb.weights.copy()
+    for i, mp_idx in enumerate(emb.mp_indices):
+        if (int(mp_idx) in CONTOUR_MP_SET and ndotv[i] < 0.10) or ndotv[i] < -0.15:
+            vis_w[i] = 0.0
+    vis_w[~valid] = 0.0
+    return vis_w
+
+
 def _solve_view_pnp(
     template_pts_3d: np.ndarray,
     template_normals: np.ndarray,
@@ -167,17 +277,7 @@ def _solve_view_pnp(
         return None
 
     rot, _ = cv2.Rodrigues(rvec)
-    cam_center = -rot.T @ tvec.reshape(3)
-    view_dirs = cam_center[None, :] - pts_3d
-    view_dirs /= np.maximum(np.linalg.norm(view_dirs, axis=1, keepdims=True), 1e-9)
-    ndotv = np.einsum("ij,ij->i", template_normals, view_dirs)
-
-    # PLAN.md §3: Kameraya arkası dönük kontur noktaları maskelenir (normal · görüş < 0)
-    vis_w = emb.weights.copy()
-    for i, mp_idx in enumerate(emb.mp_indices):
-        if (int(mp_idx) in CONTOUR_MP_SET and ndotv[i] < 0.10) or ndotv[i] < -0.15:
-            vis_w[i] = 0.0
-    vis_w[~valid] = 0.0
+    vis_w = _visible_weights(emb, pts_3d, template_normals, -rot.T @ tvec.reshape(3), valid)
 
     # Görünür noktalarla PnP'yi bir kez daha cilala
     active = vis_w > 0.0
@@ -417,6 +517,23 @@ def fit_multiview(
             used_template=True,
         )
 
+    # Çekim halkası: profil, güvenilir fotoğrafların halkasından ±90°'de başlar; oturtma boyunca bütün fotoğraf
+    # kameraları halkaya çekilir (_ring_loss). Halka kurulamazsa ön bilgi yoktur.
+    ring_photos = [i for i, vd in enumerate(views) if vd.is_photo_slot and vd.obs.source == "mediapipe"]
+    ring_profiles = [i for i, vd in enumerate(views) if vd.is_photo_slot and vd.obs.source == "yolo_pose"]
+    reference = [views[i] for i in ring_photos if abs(views[i].obs.yaw) <= RING_REFERENCE_MAX_YAW]
+    ring = capture_ring([cv2.Rodrigues(vd.rvec_init)[0] for vd in reference], RING_MAX_RESIDUAL_DEG)
+    if ring is None and ring_profiles:
+        log.warning("çekim halkası kurulamadı; profil kameraları yalnız yüz noktalarından")
+    for vd in (views[i] for i in ring_profiles if ring is not None):
+        rot = ring.profile_rotation(1.0 if vd.obs.yaw >= 0 else -1.0)
+        valid = vd.obs.valid[emb.mp_indices] if vd.obs.valid is not None else np.ones(len(emb.mp_indices), bool)
+        pts, px = emb_pts_init.astype(np.float64), vd.obs.landmarks_px[emb.mp_indices].astype(np.float64)
+        t_init = _translation_for(rot, pts[valid], px[valid], _camera_matrix(vd.focal_init, vd.width, vd.height))
+        if t_init is not None:
+            vd.rvec_init, vd.tvec_init = cv2.Rodrigues(rot)[0].reshape(3), t_init
+            vd.vis_weights = _visible_weights(emb, pts, emb_normals_init, -rot.T @ t_init, valid)
+
     device = torch.device(device_str)
     faces_t = torch.tensor(faces, dtype=torch.long, device=device)
 
@@ -465,6 +582,8 @@ def fit_multiview(
             loss = loss + vd.view_weight * weighted_huber_reprojection_loss(
                 pred_px, targets_2d[vi], weights_t[vi], vd.bbox_diag_px
             )
+        if ring is not None:
+            loss = loss + _ring_loss(rvecs, ring_photos, ring_profiles)
         loss.backward()
         opt1.step()
 
@@ -516,6 +635,8 @@ def fit_multiview(
                     iris_loss = iris_loss + ((pred_iris_px - float(meas)) / float(meas)) ** 2
                     iris_terms += 1
 
+        if ring is not None:
+            reproj_total = reproj_total + _ring_loss(rvecs, ring_photos, ring_profiles)
         reproj_mean = reproj_total / sum(vd.view_weight for vd in views)
         # Normalize Huber kaybı ~1e-4 mertebesindedir: eski 4e-4/aktif-β iken şekil mean face'e kilitleniyordu.
         # 1.4e-4 ile FLAME PCA şekli (burun kemeri, kafa/kulak derinliği, çene) bozulmadan kişiye oturur.
