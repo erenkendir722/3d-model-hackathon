@@ -33,6 +33,7 @@ make dev     # geliştirme: http://localhost:5173 (backend :8000)
 make demo    # tek port demo: http://localhost:8000
 make check   # testler + tip kontrolü
 make eval KISI=<kisi>   # benzerlik ölçümü, yalnız sayı (docs/sonuclar/README.md)
+make scan KISI=<kisi>   # videodan baş taraması, saç katmanı için (NVIDIA GPU + Docker; 1–1,5 saat)
 ```
 
 **Docker ile kurum içi (on-premise) kurulum**

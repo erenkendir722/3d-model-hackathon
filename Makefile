@@ -2,7 +2,7 @@
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
 .PHONY: help setup hooks dirs setup-backend setup-pipeline setup-ml setup-frontend models
-.PHONY: dev backend frontend check test-backend test-frontend build demo timing doctor eval sync purge
+.PHONY: dev backend frontend check test-backend test-frontend build demo timing doctor eval scan sync purge
 .PHONY: docker-build docker-up docker-logs docker-down docker-purge docker-save
 
 IMAGE ?= burun3d:latest
@@ -95,6 +95,10 @@ doctor: ## Kurulum denetimi: FLAME, MediaPipe, YOLO, paketler, cihaz, ayarlar; e
 eval: ## Benzerlik ölçümü, yalnız sayı: make eval KISI=<kisi> [MODEL=<iş çıktısı>] [KAYDET=1 → docs/sonuclar/]
 	@test -n "$(KISI)" || { echo "Kullanım: make eval KISI=<kisi> [MODEL=<iş çıktısı klasörü>] [KAYDET=1]"; exit 2; }
 	cd backend && uv run python ../scripts/eval_likeness.py "$(KISI)" $(if $(MODEL),--model "$(abspath $(MODEL))") $(if $(KAYDET),--docs)
+
+scan: ## Videodan baş taraması (saç için; GPU + Docker, 1–1,5 saat): make scan KISI=<kisi> [BASTAN=1]
+	@test -n "$(KISI)" || { echo "Kullanım: make scan KISI=<kisi> [BASTAN=1]"; exit 2; }
+	cd backend && uv run python ../scripts/scan_head.py "$(KISI)" $(if $(BASTAN),--bastan)
 
 sync: ## Güvenli senkron (main: pull --rebase · dal: origin/main üzerine rebase)
 	bash scripts/git_sync.sh

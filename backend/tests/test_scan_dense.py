@@ -1,6 +1,7 @@
 """Tarama yoğun yüzeyinin saf parçaları (pipeline/scan/dense.py): model okuma, dönme, maske oylaması."""
 
 import warnings
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -107,3 +108,43 @@ def test_gorunurluk_dosyasi_okunur(tmp_path) -> None:
     path.write_bytes(path.read_bytes()[:-4])
     with pytest.raises(ValueError):
         dense.read_visibility(path)
+
+
+def test_yuzey_kareleri_yolda_esit_aralikli_ve_net() -> None:
+    yaw = np.radians(np.concatenate([np.zeros(100), np.linspace(0, 720, 300)]))  # önce kamera duruyor
+    axes = np.stack([np.sin(yaw), np.zeros(400), np.cos(yaw)], axis=1)
+    sharp = np.ones(400)
+    sharp[200] = 5.0
+    picked = dense.surface_frames(axes, sharp)
+    assert picked == sorted(set(picked)) and 85 <= len(picked) <= 92 and 200 in picked
+    assert sum(i < 99 for i in picked) <= 1
+    assert dense.surface_frames(axes[:20], sharp[:20]) == list(range(20))  # az kare: hepsi
+
+
+@pytest.mark.parametrize("n", [30, 400])
+def test_yuzey_modeli_fazla_kareleri_siler_azsa_dokunmaz(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, n: int
+) -> None:
+    yaw = np.radians(np.linspace(0, 700, n))
+    cams = [
+        SimpleNamespace(
+            name=f"frame_{i:05d}.jpg", R=np.array([[1, 0, 0], [0, 1, 0], [np.sin(a), 0, np.cos(a)]])
+        )
+        for i, a in enumerate(yaw)
+    ]
+    calls: list[list[str]] = []
+    monkeypatch.setattr(dense, "run_colmap", lambda args, *_a, **_k: calls.append(args))
+    monkeypatch.setattr(dense, "read_text_model", lambda _p: cams)
+    model = tmp_path / "sparse" / "0"
+    model.mkdir(parents=True)
+    out = dense.surface_model(tmp_path, model)
+    if n == 30:
+        assert out == model and [c[0] for c in calls] == ["model_converter"]
+        return
+    dropped = (tmp_path / "surface_drop.txt").read_text(encoding="utf-8").split()
+    assert out == tmp_path / "sparse_surface" and [c[0] for c in calls] == [
+        "model_converter",
+        "image_deleter",
+    ]
+    assert calls[0][2] == calls[1][2] == "sparse/0"  # yollar iş klasörüne göre
+    assert dense.SURFACE_MIN_FRAMES <= n - len(dropped) <= dense.SURFACE_MAX_FRAMES

@@ -1,51 +1,70 @@
 """Tarama karesi seçimi ve maskeleri (pipeline/scan/frames.py, masks.py). Sentetik video ve sayılar; yüz verisi yok."""
 
-import json
-
 import numpy as np
 import pytest
 
 cv2 = pytest.importorskip("cv2")
 
 from app.pipeline.scan import frames, masks
-from app.pipeline.scan.frames import Candidate, select_frames
 
 
-def _sweep(n: int = 300, blur_at: int | None = None) -> list[Candidate]:
-    """Baş −80° → +80° döner; ortada hızlı, uçlarda yavaş (açı = 80·sin(...))."""
-    t = np.linspace(0.0, 10.0, n)
-    yaw = 80.0 * np.sin(np.pi * (t / 10.0 - 0.5))
-    sharp = np.full(n, 100.0)
-    if blur_at is not None:
-        sharp[blur_at] = 1.0
-    return [Candidate(i, float(t[i]), float(yaw[i]), 0.0, float(sharp[i])) for i in range(n)]
+def test_kisa_sahte_yuz_atilir() -> None:
+    t = np.concatenate([np.arange(0, 5, 0.2), [8.0, 8.2], np.arange(11, 16, 0.2)])
+    yaw = np.concatenate([np.linspace(0, 70, 25), [5.0, 8.0], np.linspace(-70, 0, 25)])
+    good = frames.reliable_faces(t, yaw)
+    assert not good[25:27].any() and good[:25].all() and good[27:].all()
+    # aralık kısa olsa da açının sıçraması diziyi böler
+    good = frames.reliable_faces(np.arange(20) * 0.2, np.r_[np.full(9, 60.0), 0.0, np.full(10, 65.0)])
+    assert good.sum() == 19 and not good[9]
+    assert frames.reliable_faces(np.zeros(0), np.zeros(0)).shape == (0,)
 
 
-def test_aci_boyunca_esit_dagilir_ve_sira_korunur() -> None:
-    cands = _sweep()
-    picked = select_frames(cands, target=20)
-    assert picked == sorted(picked) and 18 <= len(picked) <= 20
-    yaw = np.array([cands[i].yaw for i in picked])
-    step = np.diff(yaw)
-    assert (step > 0).all()
-    assert step.max() < 2.0 * np.median(step)  # açı adımları eşit (zamana göre seçimde ortada ~3 kat seyrek)
-    t = np.array([cands[i].t for i in picked])
-    assert np.diff(t).max() > 2.5 * np.diff(t).min()  # zaman adımları değil
+def test_kaba_yon_basin_arkasindan_gecer() -> None:
+    t = np.arange(0, 20, 0.1)
+    face_t = np.concatenate([np.arange(0, 5.01, 0.2), np.arange(15, 20, 0.2)])
+    out_side = np.linspace(0, 70, 26)
+    turn = frames.rough_yaw(t, face_t, np.concatenate([out_side, np.linspace(-70, 0, 25)]))
+    assert frames.yaw_gap(turn[t.searchsorted(10.0)], 180.0) < 5.0
+    back = frames.rough_yaw(t, face_t, np.concatenate([out_side, np.linspace(70, 0, 25)]))
+    middle = back[(t > 5) & (t < 15)]
+    assert middle.max() > 120.0 and middle.max() <= 180.0 and middle.min() >= 69.0
+    front = frames.rough_yaw(t, face_t, np.concatenate([np.zeros(26), np.zeros(25)]))
+    assert (front == 0).all()  # önden bakarken yüz kaybolursa arkaya geçilmiş sayılmaz
 
 
-def test_bulanik_kare_secilmez() -> None:
-    plain = select_frames(_sweep(), target=20)
-    blur = plain[len(plain) // 2]
-    again = select_frames(_sweep(blur_at=blur), target=20)
-    assert blur not in again and len(again) == len(plain)
+def test_kameranin_hizi_videodan_olculur() -> None:
+    t = np.arange(0, 20, 0.2)
+    assert frames.camera_speed(t, np.where(t < 10, 0.0, (t - 10) * 7.0)) == pytest.approx(7.0, abs=0.5)
+    assert frames.camera_speed(t, np.zeros(100)) == frames.CAMERA_DEG_PER_S  # kamera duruyor: ölçülemez
+    assert frames.camera_speed(t[:1], np.zeros(1)) == frames.CAMERA_DEG_PER_S
 
 
-def test_yuz_yoksa_zamana_gore() -> None:
-    cands = [Candidate(i, i * 0.1, None, None, 50.0 + (i % 3)) for i in range(90)]
-    picked = select_frames(cands, target=10)
-    assert len(picked) == 10
-    gaps = np.diff([cands[i].t for i in picked])
-    assert gaps.max() - gaps.min() <= 0.31
+def test_video_basin_arkasindan_baslayip_orada_bitebilir() -> None:
+    t = np.arange(0, 30, 0.1)
+    face_t = np.arange(10, 20, 0.2)
+    yaw = frames.rough_yaw(t, face_t, np.linspace(-70, 60, 50))  # ~13°/sn
+    assert frames.yaw_gap(yaw[0], 180.0) < 1.0 and frames.yaw_gap(yaw[-1], 180.0) < 5.0
+    assert (np.abs(yaw) <= 180.0).all()
+    assert abs(yaw[t.searchsorted(9.0)] + 83.3) < 2.0  # yandan arkaya doğru, videonun kendi hızıyla
+    still = frames.rough_yaw(t, face_t, np.zeros(50))
+    assert (still == 0).all()
+
+
+def test_arkada_sik_onde_seyrek_en_net_kare() -> None:
+    t = np.arange(0, 20, 1 / 30)
+    yaw = np.where(t < 10, 0.0, 180.0)
+    sharp = np.full(len(t), 100.0)
+    sharp[[3, 7]] = [500.0, 1.0]
+    picked = frames.select_frames(t, yaw, sharp)
+    assert picked == sorted(set(picked)) and 3 in picked
+    front, back = [i for i in picked if t[i] < 10], [i for i in picked if t[i] >= 10]
+    assert 38 <= len(front) <= 42 and 97 <= len(back) <= 103
+
+
+def test_uzun_videoda_kare_sayisi_sinirli() -> None:
+    t = np.arange(0, 600, 1 / 30)
+    picked = frames.select_frames(t, np.zeros(len(t)), np.ones(len(t)))
+    assert 0.95 * frames.SCAN_MAX_FRAMES <= len(picked) <= frames.SCAN_MAX_FRAMES
 
 
 def test_sentetik_videodan_tam_cozunurlukte_kare(tmp_path) -> None:
@@ -54,19 +73,16 @@ def test_sentetik_videodan_tam_cozunurlukte_kare(tmp_path) -> None:
     if not writer.isOpened():
         pytest.skip("mp4v yazıcısı yok")
     rng = np.random.default_rng(0)
-    for i in range(90):
-        frame = rng.integers(0, 255, (240, 320, 3), dtype=np.uint8)
-        cv2.putText(frame, str(i), (100, 130), cv2.FONT_HERSHEY_SIMPLEX, 2, (255, 255, 255), 3)
-        writer.write(frame)
+    for _ in range(90):
+        writer.write(rng.integers(0, 255, (240, 320, 3), dtype=np.uint8))
     writer.release()
     out = tmp_path / "tarama"
-    got = frames.extract_scan_frames(video, out, target=12)
-    assert 8 <= len(got) <= 12
+    got = frames.extract_scan_frames(video, out)
+    assert 11 <= len(got) <= 13 and not any(f.face for f in got)
     assert [f.index for f in got] == sorted(f.index for f in got)
-    img = cv2.imread(str(out / "images" / got[0].file))
-    assert img.shape == (240, 320, 3)  # küçültülmeden
-    summary = json.loads((out / "frames.json").read_text(encoding="utf-8"))
-    assert summary["selected"] == len(got) and summary["video_frames"] == 90
+    assert cv2.imread(str(out / "images" / got[0].file)).shape == (240, 320, 3)  # küçültülmeden
+    assert cv2.imread(str(out / frames.GRAY_DIR / got[0].file), cv2.IMREAD_UNCHANGED).shape == (240, 320)
+    assert frames.read_frames(out) == got
 
 
 def test_maskeler_colmap_adiyla_kafa_yoksa_yazilmaz(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:

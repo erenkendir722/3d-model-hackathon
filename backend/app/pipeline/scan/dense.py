@@ -1,6 +1,7 @@
 """Tarama karelerinden yoğun yüzey: COLMAP MVS + Poisson (Faz 2.5, ilk yol). Sahip: Eren.
 
 Akış (iş klasöründe):
+0. surface_model: poz karelerinin hepsi değil, kamera yolunda eşit açı aralıklı ve net olanları.
 1. image_undistorter: poz modelinin kareleri bozulmasız ve SCAN_DENSE_MAX_IMAGE uzun kenarda (dense/).
 2. patch_match_stereo (CUDA): kare başına derinlik ve normal haritası, geometrik tutarlılıkla.
 3. stereo_fusion: derinlik haritalarından nokta bulutu (dense/fused.ply).
@@ -16,6 +17,7 @@ Akış (iş klasöründe):
 from __future__ import annotations
 
 import logging
+import shutil
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,8 +28,13 @@ from app.pipeline.scan.colmap import run_colmap
 
 log = logging.getLogger(__name__)
 
-# Set A (10 Aralık): 134 kare, 2000 px ve kare başına 20 kaynakla PatchMatch 96 dk sürdü. 1600 px ve 10 kaynak.
-SCAN_DENSE_MAX_IMAGE = 1600
+# Set A (10 Aralık): 134 kare, 2000 px ve kare başına 20 kaynakla PatchMatch 96 dk sürdü. İkinci çekimde 128 kare,
+# 1280 px ve 10 kaynakla 50 dk.
+SCAN_DENSE_MAX_IMAGE = 1280
+# Yüzey kareleri (surface_model): kamera yolunda SURFACE_STEP_DEG'de bir; sayı bu sınırlara çekilir.
+SURFACE_STEP_DEG = 8.0
+SURFACE_MIN_FRAMES = 60
+SURFACE_MAX_FRAMES = 150
 SCAN_MVS_SOURCES = 10  # PatchMatch'te referans kare başına kaynak kare (COLMAP varsayılanı 20)
 # Birleştirme (COLMAP varsayılanı 5 kare, 10°). Saç pürüzlüdür: derinlik haritalarının normali kareden kareye 10°'den çok
 # oynuyor, nokta atılıyordu. Eren'in ikinci taramasında 3 kare ve 25° ile saç yüzeyi 912 → 1187 cm², saç katmanının
@@ -214,6 +221,82 @@ def mask_votes(points: np.ndarray, cams: list[ScanCamera], mask_dir: Path) -> tu
         in_frame[idx] += 1
         in_mask[idx] += mask[yi, xi] > 127
     return in_frame, in_mask
+
+
+def surface_frames(axes: np.ndarray, sharpness: np.ndarray) -> list[int]:
+    """Yüzey için kareler. axes: (N, 3) zaman sırasıyla kameraların bakış yönü. Yol boyunca eşit açı aralıkları; her
+    aralığın orta %70'inden en net kare."""
+    if len(axes) < 2:
+        return list(range(len(axes)))
+    turn = np.degrees(np.arccos(np.clip((axes[1:] * axes[:-1]).sum(axis=1), -1.0, 1.0)))
+    path = np.concatenate([[0.0], np.cumsum(turn)])
+    n = int(np.clip(round(path[-1] / SURFACE_STEP_DEG) + 1, SURFACE_MIN_FRAMES, SURFACE_MAX_FRAMES))
+    if n >= len(axes):
+        return list(range(len(axes)))
+    step = path[-1] / (n - 1)
+    picked = set()
+    for at in np.linspace(0.0, path[-1], n):
+        off = np.abs(path - at)
+        near = np.flatnonzero(off <= max(0.35 * step, float(off.min())))
+        picked.add(int(near[np.argmax(sharpness[near])]))
+    return sorted(picked)
+
+
+def head_sharpness(work: Path, name: str) -> float:
+    """Baş maskesinin içindeki ayrıntı, başın kontrastına oranla; maske ya da kare yoksa 0."""
+    import cv2
+
+    gray = cv2.imread(str(work / "images" / name), cv2.IMREAD_REDUCED_GRAYSCALE_2)
+    mask = cv2.imread(str(work / "masks" / f"{name}.png"), cv2.IMREAD_REDUCED_GRAYSCALE_2)
+    if gray is None or mask is None or gray.shape != mask.shape:
+        return 0.0
+    head = mask > 127
+    inner = cv2.erode(head.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+    if not inner.any():
+        return 0.0
+    detail = cv2.Laplacian(cv2.GaussianBlur(gray, (0, 0), 1.0), cv2.CV_32F)[inner]
+    return float(detail.std() / max(float(gray[head].std()), 1.0))
+
+
+def surface_model(work: Path, model_dir: Path) -> Path:
+    """Poz modelinden yalnız yüzey karelerini taşıyan alt model: work/sparse_surface. Kare azsa model aynen kalır."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    work = Path(work)
+    rel = str(Path(model_dir).resolve().relative_to(work.resolve()))
+    for name in ("sparse_all_txt", "sparse_surface"):
+        shutil.rmtree(work / name, ignore_errors=True)
+        (work / name).mkdir()
+    run_colmap(
+        ["model_converter", "--input_path", rel, "--output_path", "sparse_all_txt", "--output_type", "TXT"],
+        work,
+        gpu=False,
+    )
+    cams = sorted(
+        read_text_model(work / "sparse_all_txt"), key=lambda c: c.name
+    )  # ad = kare numarası: zaman sırası
+    with ThreadPoolExecutor(8) as pool:
+        sharp = np.array(list(pool.map(lambda c: head_sharpness(work, c.name), cams)))
+    picked = set(surface_frames(np.stack([c.R[2] for c in cams]), sharp))
+    log.info("yüzey kareleri: %d / %d", len(picked), len(cams))
+    drop = [c.name for i, c in enumerate(cams) if i not in picked]
+    if not drop:
+        return Path(model_dir)
+    (work / "surface_drop.txt").write_text("".join(f"{n}\n" for n in drop), encoding="utf-8")
+    run_colmap(
+        [
+            "image_deleter",
+            "--input_path",
+            rel,
+            "--output_path",
+            "sparse_surface",
+            "--image_names_path",
+            "surface_drop.txt",
+        ],
+        work,
+        gpu=False,
+    )
+    return work / "sparse_surface"
 
 
 def dense_surface(work: Path, model_dir: Path, timeout_s: float = 7200.0) -> DenseResult:
