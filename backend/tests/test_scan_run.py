@@ -92,6 +92,34 @@ def test_uyarilar_ve_hatalar_turkce(fake: SimpleNamespace) -> None:
         run.run_scan(fake.video.with_name("yok.mov"), fake.work)
 
 
+def test_tarama_videodan_taninir(fake: SimpleNamespace, tmp_path: Path) -> None:
+    assert run.find_scan(tmp_path / "yok.mov", tmp_path) is None  # tarama yoksa video okunmaz bile
+    root = tmp_path / "eval"
+    first, second = root / "a" / "_tarama" / "video", root / "b" / "_tarama" / "video"
+    for fake.work, content in ((first, b"a"), (second, b"b")):
+        fake.video.write_bytes(content)
+        run.run_scan(fake.video, fake.work)
+    upload = tmp_path / "yuklenen.mp4"  # uygulama videoyu başka adla saklar
+    for content, scan in ((b"a", first), (b"b", second), (b"a, yeniden kodlanmis", None)):
+        upload.write_bytes(content)
+        assert run.find_scan(upload, root) == scan
+
+
+def test_bitmemis_ya_da_bozuk_tarama_kullanilmaz(fake: SimpleNamespace, tmp_path: Path) -> None:
+    root = tmp_path / "eval"
+    old, new = root / "a" / "_tarama" / "video", root / "a" / "_tarama" / "ikinci"
+    for age, fake.work in ((2, old), (1, new)):
+        run.run_scan(fake.video, fake.work)
+        os.utime(fake.work / run.STATE_FILE, (1e9 - age, 1e9 - age))
+    assert run.find_scan(fake.video, root) == new  # aynı videonun iki taraması: son biten
+    fake.fail = "surface"
+    with pytest.raises(RuntimeError, match="bozuldu"):
+        run.run_scan(fake.video, new, restart=True)
+    assert run.find_scan(fake.video, root) == old
+    (old / run.STATE_FILE).write_text("{yarım", encoding="utf-8")
+    assert run.find_scan(fake.video, root) is None
+
+
 def test_kamerasiz_kalan_en_buyuk_aci() -> None:
     assert run.view_gap([-90.0, -45.0, 0.0, 45.0, 90.0]) == (180.0, -180.0)
     gap, _ = run.view_gap([170.0, -170.0, 0.0, 60.0, 120.0, -60.0, -120.0])

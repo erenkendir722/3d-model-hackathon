@@ -40,6 +40,8 @@
 
 **23 Aralık: tarama tek komutta: `make scan KISI=<kisi>` videodan hazır tarama klasörünü çıkarıyor. Başın arkasını ve turları videodan kendisi buluyor, yarıda kalırsa kaldığı adımdan sürüyor, eksik çekimde Türkçe uyarıyor. Elle yapılan taramaya göre yeni çekimde saç yüzeyi medyan 0,7 mm farklı, ilk çekimde başın dış hattı 2,66 → 2,12 mm; yüz aynı, Set B aynı, 0 kusur. Süre 51 ve 100 dk. Yalnız Eren'in iki videosunda denendi. Eren onayladı. Ayrıntı: Durum, 23 Aralık: tarama tek komutta.**
 
+**23 Aralık: uygulama taramayı yüklenen videodan tanıyor (`scan/run.py`, `find_scan`): videonun kendi taraması varsa saç kendiliğinden eklenir, `.env` ayarı gerekmez. Taraması olmayan videoda model saçsızdır; kimseye başkasının saçı takılmaz. `BURUN_SCAN_DIR` yalnız deneme için kaldı. Ayrıntı: Durum, 23 Aralık: tarama videodan tanınıyor.**
+
 **Son ölçüm (10 Aralık, 1.4 sonu + burun deliği açıklığı fotoğraflardan + doku GPU'da + ayrıntı dengeleme: 300 şekil bileşeni, gömme v4, göz bölgesi kaydırma, yeni ölçüm tanımı; gerçek Set B, açı başına 3 kare, burun ince ayarı kapalı, video ağırlığı 0,15; `make eval`, 3090; akış ~23 sn):**
 - Sayılar: profil burun konturu 1,23 mm, ±90° IoU 0,917, burun genişliği 1,11 mm, kanat konumu 1,12 mm, ΔE2000 5,53 (göreli 5,38), keskinlik 0,954 (sol 45° 0,932, sağ 45° 0,954), yüz noktası hatası 1,63 mm, göz açıklığı IoU 0,727 (göz ekseninde +1,89 mm), kapak açıklığı farkı 0,43 mm, burun deliği IoU 0,568 (alan oranı 1,48, merkez farkı 1,71 mm), sırt sapması 1,16 mm, 0 kusur.
 - Faz 0 modeli (`ab3b186`) aynı tanımla: profil 2,99 mm, ±90° IoU 0,894, burun genişliği 2,41 mm, kanat 2,10 mm, ΔE 6,61 (göreli 8,13), keskinlik 0,826, yüz noktası 2,85 mm, göz açıklığı IoU 0,652, burun deliği IoU 0,523, sırt 1,46 mm, 24 sivri (burun 10, dudak 6, göz çevresi 4).
@@ -787,7 +789,7 @@ Düzeltme (aynı gün): "arka orta" satırı yanlış. Bu ölçüde ±90° kamer
 - **Kalan:** çene hâlâ 4–5 mm önde. Saç çizgisinde katman fotoğrafın ~5 mm altında (önde kabaran saç kenarda kafa derisine iniyor). Tek kişi, iki çekim: başka yüz ve saçta ölçülmedi.
 - **Eren'in onayı (23 Aralık, `eren_2/20261222-164627_yeni-sac`):** "evet, commit edip main'e push et".
 
-**23 Aralık, 3090: tarama tek komutta (`make scan KISI=<kisi> [BASTAN=1]`).** Eren'in isteği: sistem yalnız onun yüzüne göre ezberlenmesin, başkasının videosunda da çalışsın. Girdi `data/capture/<kisi>/A/video.*`, çıktı `data/eval/<kisi>/_tarama/video` (`BURUN_SCAN_DIR`'e verilen klasör). Kod: `scan/run.py` (akış), `scripts/scan_head.py` (komut). Tek bir videoya göre yazılmış saniye kalmadı.
+**23 Aralık, 3090: tarama tek komutta (`make scan KISI=<kisi> [BASTAN=1]`).** Eren'in isteği: sistem yalnız onun yüzüne göre ezberlenmesin, başkasının videosunda da çalışsın. Girdi `data/capture/<kisi>/A/video.*`, çıktı `data/eval/<kisi>/_tarama/video`. Kod: `scan/run.py` (akış), `scripts/scan_head.py` (komut). Tek bir videoya göre yazılmış saniye kalmadı.
 - **Akış:** kareler → maskeler → kamera pozları → yüzey → denetim. Biten adım `scan.json`'a yazılır; yarıda kalan tarama aynı komutla kaldığı adımdan sürer. Videoyu içeriğinin özetiyle (SHA-256) tanır. Başka videonun ya da elle yapılmış bir taramanın üstüne yazmaz.
 - **Kareler (`scan/frames.py`, yeniden yazıldı):** 0,25 sn'de, başın arkasında 0,1 sn'de bir en net kare; en çok 450. Kamera başın arkasından geçerken MediaPipe yüzü bir yanda kaybedip öbür yanda bulur (`rough_yaw`). Kısa süren sahte yüzler atılır (`reliable_faces`), kameranın hızı videodan ölçülür (`camera_speed`); video başın arkasından başlayabilir ya da orada bitebilir.
   - Yeni çekimde gerçek kameralara göre: arkadan çekilen 110 karenin 102'si bulundu, yanlış alarm yok; kaba yön hatası medyan 4°, p90 16°. Komutun bulduğu bölümler 13,1–22,5 ve 46,5–53,8 sn; elle yazılanlar 16,3–21,6 ve 47,4–54,6. Video altı ayrı yerden kesilince de arkadaki karelerin en az %85'i bulunuyor.
@@ -810,11 +812,18 @@ Düzeltme (aynı gün): "arka orta" satırı yanlış. Bu ölçüde ±90° kamer
 | Süre (dk; yüzey adımında ekran kartını paylaştılar) | 51 | 100 |
 
 - **Yüz aynı (0,0000 mm).** Kulakların yeri taramadan geldiği için oynuyor: yeni çekimde 1,2–1,9 mm, ilk çekimde sağ kulak 4,6 mm (kulağın Set B ΔE'si aracın kamerasıyla 8,54 → 8,85, gerçek kamerayla 7,10 → 6,75).
-- **Sınırlar:** tek kişi, iki video. İkinci bir kişinin saçı, ışığı ve çekim hızıyla denenmedi. Uygulama taramayı kendisi başlatmıyor (2.10); `BURUN_SCAN_DIR` hâlâ bütün işlere uygulanıyor.
+- **Sınırlar:** tek kişi, iki video. İkinci bir kişinin saçı, ışığı ve çekim hızıyla denenmedi. Uygulama taramayı kendisi başlatmıyor (2.10). `BURUN_SCAN_DIR` bütün işlere uygulanıyordu; aynı gün düzeldi (aşağıda).
 - **Eren'in onayı (23 Aralık, `eren_2/20261223-115841_tek-komut`):** "evet, commit edip main'e push et".
 
+**23 Aralık, 3090: tarama videodan tanınıyor.** Eren: "evet, uygulama taramayı videodan kendisi tanısın". Önce `BURUN_SCAN_DIR` bütün işlere uygulanıyordu: satır değiştirilmezse başka birinin modeline Eren'in saçı gelebilirdi.
+- **Kural:** yüklenen videonun içerik özeti (SHA-256) `data/eval/<kisi>/_tarama/<ad>/scan.json`'dakiyle aynıysa ve tarama bitmişse o tarama kullanılır; birden çoksa en son biten (kök: `BURUN_SCAN_ROOT`). Benzerliğe bilerek bakılmaz: yanlış eşleşme başka birinin saçını takar. Bu yüzden kırpılmış ya da yeniden kodlanmış kopyada model saçsız kalır, uyarı çıkmaz.
+- **Çalışan uygulamada denendi (HTTP'den yükleme, ayarsız):** yeni çekim kendi videosuyla saçlı (48 sn; onaylanan `tek-komut` modelinden en çok 0,27 mm farklı), ilk çekim kendi videosuyla kendi saçıyla (36 sn); videosuz ve taraması olmayan videoyla saçsız, uyarısız. Özet çıkarmak 112 ve 243 MB'lık videolarda 0,2–0,5 sn.
+- `BURUN_SCAN_DIR` yalnız deneme için duruyor: verilirse videoya bakılmaz. Elle yapılan taramalar (`bas_maskeli`, `yuzey`) durum dosyaları olmadığı için tanınmaz.
+- **Kalan (2.10):** uygulama taramayı kendisi başlatmıyor; önce `make scan` çalışmalı.
+- **Eren'in onayı (23 Aralık):** "evet, commit edip push et, sonra saçı ve kulağı düzelt".
+
 **Sırada:**
-- Tarama tek komutta: ✔ 23 Aralık (`make scan KISI=<kisi>`; Durum, 23 Aralık), Eren onayladı. Sıradaki sınav ikinci kişinin videosu (aşağıda); uygulamanın taramayı kendisinin başlatması 2.10.
+- Tarama tek komutta: ✔ 23 Aralık (`make scan KISI=<kisi>`; Durum, 23 Aralık), Eren onayladı. Uygulama taramayı yüklenen videodan tanıyor: ✔ 23 Aralık. Sıradaki sınav ikinci kişinin videosu (aşağıda); uygulamanın taramayı kendisinin başlatması 2.10.
 - İkinci kişi (yazılı onayla): sistemin hiçbir ayarı değiştirilmeden ölçülmesi. Genelleme ancak böyle görülür.
 - Doku, yüz: dikiş düzleme burundan bütün yüze genişledi, Eren onayladı (Durum, 22 Aralık: yüz dokusu). Kulakta aynı yöntem kötüleştirdi, önce kulağın geometrisi gerek (aşağıda).
 - Faz 2 kapısı Eren'in kararı: burun profili gerçek kamerayla 0,73–0,81 mm (≤ 1 tutuyor), aracın kamerasıyla 1,13–1,21 mm (tutmuyor). Tarama kaydı geri alındı (yukarıda). Burun profili ve çene taramadan güvenilir gelmedi; Yol 2'nin kalan parçaları (2.1–2.6 ve saç katmanı, 2.8) duruyor.
@@ -1204,7 +1213,7 @@ Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
 - [ ] 2.9 Doku: COLMAP kameraları, tam çözünürlüklü kareler ve fotoğraflar kullanılır. Pişirme Faz 1'deki gibidir; atlas 4096.
   - 15 Aralık: denendi (Set B ΔE 5,871 → 4,851), commit edilmeden geri alındı (Durum, 15 Aralık: geri alma).
 - [ ] 2.10 Orkestratöre `scan` aşaması eklenir:
-  - 23 Aralık: tarama tek komutta (`make scan`), ama uygulamanın dışında: önce komut çalışır, çıkan klasör `BURUN_SCAN_DIR`'e yazılır. Açık kalan: işin kendi videosundan tarama başlatmak ve taramayı işe bağlamak (şimdi bütün işler aynı taramayı kullanır).
+  - 23 Aralık: tarama tek komutta (`make scan`), ama uygulamanın dışında: önce komut çalışır. Uygulama biten taramayı yüklenen videodan tanıyor (`find_scan`). Açık kalan: işin kendi videosundan tarama başlatmak.
   - Video varsa Yol 2 çalışır; başarısız olursa Yol 1'e düşer ve uyarı verir.
   - Süre yalnız bilgi için ölçülür.
 

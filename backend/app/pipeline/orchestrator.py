@@ -10,8 +10,8 @@ Yedek zinciri (her yedek yol işe bir uyarı ekler: hiçbiri sessiz kalmaz, core
     fitting      başarısızsa, sonucu akla yatkın değilse, kapalıysa (BURUN_ENABLE_FITTING=false) ya da
                  modül veya FLAME dosyası yoksa → yer tutucu kafa (PLACEHOLDER_HEAD). Hiçbir görünümde yüz
                  oturtulamazsa ortalama FLAME (AVERAGE_FACE). Yüzü bulunamayan çapraz ya da profil görünümü
-                 dokudan ve bindirmeden çıkar (OBLIQUE_DROPPED, PROFILE_DROPPED). Tarama verildiyse
-                 (BURUN_SCAN_DIR) saç katmanı da burada kurulur; çıkmazsa model saçsız (HAIR_NOT_USED)
+                 dokudan ve bindirmeden çıkar (OBLIQUE_DROPPED, PROFILE_DROPPED). Videonun hazır taraması
+                 varsa (`make scan`) saç katmanı da burada kurulur; çıkmazsa model saçsız (HAIR_NOT_USED)
     nose_refine  başarısızsa, emniyet denetiminden geçemezse ya da profil kontur hatasını büyütürse →
                  oturtmanın burnu kalır (NOSE_REFINE_REJECTED); silüeti kullanılamayan profil
                  (PROFILE_MISALIGNED)
@@ -242,20 +242,35 @@ def _with_eyelids(ctx: Context, fit: Any) -> Any:
     return updated
 
 
+def _job_scan(ctx: Context) -> Path | None:
+    """Bu işin hazır taraması: yüklenen videonun kendi taraması (`make scan`), yoksa None. BURUN_SCAN_DIR verildiyse
+    videoya bakılmadan o."""
+    settings = get_settings()
+    if settings.scan_dir is not None:
+        return Path(settings.scan_dir)
+    if ctx.inputs.video is None:
+        return None
+    from app.pipeline.scan.run import find_scan
+
+    work = find_scan(ctx.inputs.video, settings.scan_root)
+    log.info("bu videonun hazır taraması %s", "bulundu" if work else "yok; model saçsız (make scan)")
+    return work
+
+
 def _scan_hair(ctx: Context, fit: Any) -> Any:
-    """Tarama verildiyse (BURUN_SCAN_DIR, Faz 2.8) taramanın saçı, oturtmanın kafa derisinin üstünde düzgün bir katman
+    """İşin hazır taraması varsa (_job_scan, Faz 2.8) taramanın saçı, oturtmanın kafa derisinin üstünde düzgün bir katman
     olarak (scan/hair.py). ctx.vertices değişmez: başın arkasının ve kulakların kayması (hair.head_offset) doku
     pişerken ve dışa aktarımda uygulanır (_bake, _head_under_hair). Çıkarılamazsa model saçsız, kafa aynen kalır
     (HAIR_NOT_USED)."""
-    scan_dir = get_settings().scan_dir
-    if scan_dir is None:
-        return None
     try:
+        work = _job_scan(ctx)
+        if work is None:
+            return None
         if getattr(fit, "used_template", False):
             raise ValueError("oturtma ortalama yüz: tarama kişiye hizalanamaz")
         from app.pipeline.scan.hair import scan_hair
 
-        hair = scan_hair(Path(scan_dir), fit.vertices, fit.faces)
+        hair = scan_hair(work, fit.vertices, fit.faces)
         if len(hair.faces) == 0 or not np.isfinite(hair.vertices).all():
             raise ValueError("saç mesh'i boş ya da sayısal değil")
         offset = hair.head_offset

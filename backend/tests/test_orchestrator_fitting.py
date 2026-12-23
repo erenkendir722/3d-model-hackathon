@@ -4,6 +4,8 @@ Gerçek oturtma (FLAME dosyası, MediaPipe) burada çalışmaz; yalnız orkestra
 hangi sonuçta hangi geometri, kamera, pivot ve uyarı çıkar, hangi hatada hangi yedeğe düşülür.
 """
 
+import hashlib
+import json
 import sys
 import types
 from collections.abc import Callable, Iterator
@@ -28,6 +30,7 @@ def _settings(monkeypatch) -> Iterator[None]:
     monkeypatch.delenv("BURUN_ENABLE_FITTING", raising=False)
     monkeypatch.delenv("BURUN_ENABLE_EYELID_FIT", raising=False)
     monkeypatch.delenv("BURUN_SCAN_DIR", raising=False)
+    monkeypatch.setenv("BURUN_SCAN_ROOT", "/yok")  # makinedeki gerçek taramalar testlere karışmasın
     monkeypatch.setenv("BURUN_ENABLE_NOSE_REFINE", "true")  # varsayılan kapalı; buradaki testler ince ayar yolunu sınar
     get_settings.cache_clear()
     yield
@@ -337,6 +340,47 @@ def test_ortalama_yuze_sac_eklenmez(monkeypatch, tmp_path):
     ctx = _context("front")
     orchestrator._run_fitting(ctx)
     assert seen == [] and ctx.hair is None and _codes(ctx) == ["AVERAGE_FACE", "HAIR_NOT_USED"]
+
+
+def _finished_scan(work: Path, content: bytes) -> Path:
+    """`make scan`in bıraktığı durum dosyası (scan/run.py); taramanın kendisi yok."""
+    from app.pipeline.scan.run import STATE_FILE, STEPS
+
+    work.mkdir(parents=True)
+    state = {"video": hashlib.sha256(content).hexdigest(), "steps": {name: {} for name in STEPS}}
+    (work / STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
+    return work
+
+
+@pytest.mark.parametrize("person", ["a", "b", None])
+def test_her_video_kendi_taramasinin_sacini_alir(monkeypatch, tmp_path, person):
+    """Ayar verilmeden: a'nın videosuna a'nın saçı, b'ninkine b'nin; taraması olmayan videoya hiçbiri, uyarısız."""
+    seen: list[Any] = []
+    _install_hair(monkeypatch, tmp_path, lambda *args: seen.append(args[0]) or _hair())
+    monkeypatch.delenv("BURUN_SCAN_DIR")
+    monkeypatch.setenv("BURUN_SCAN_ROOT", str(tmp_path / "eval"))
+    get_settings.cache_clear()
+    scans = {k: _finished_scan(tmp_path / "eval" / k / "_tarama" / "video", k.encode()) for k in ("a", "b")}
+    _install(monkeypatch, fit=lambda *a: _fit(), pivot=lambda v: {})
+    ctx = _context("front")
+    ctx.inputs.video = tmp_path / "video.mp4"
+    ctx.inputs.video.write_bytes((person or "taramasi olmayan").encode())
+    orchestrator._run_fitting(ctx)
+    assert seen == ([scans[person]] if person else [])
+    assert (ctx.hair is not None) == bool(person) and ctx.warnings == []
+
+
+def test_tarama_aranirken_hata_akisi_durdurmaz(monkeypatch, tmp_path):
+    _install_hair(monkeypatch, tmp_path, lambda *a: _hair())
+    monkeypatch.delenv("BURUN_SCAN_DIR")
+    monkeypatch.setenv("BURUN_SCAN_ROOT", str(tmp_path / "eval"))
+    get_settings.cache_clear()
+    _finished_scan(tmp_path / "eval" / "a" / "_tarama" / "video", b"a")
+    _install(monkeypatch, fit=lambda *a: _fit(), pivot=lambda v: {})
+    ctx = _context("front")
+    ctx.inputs.video = tmp_path / "silinmis.mp4"
+    orchestrator._run_fitting(ctx)
+    assert ctx.hair is None and _codes(ctx) == ["HAIR_NOT_USED"] and ctx.topology == "FLAME2023"
 
 
 def test_tarama_verilmezse_sac_denenmez(monkeypatch, tmp_path):

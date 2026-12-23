@@ -7,7 +7,7 @@ Kullanım:
     cd backend && uv run python ../scripts/scan_head.py --video YOL --out KLASÖR [--bastan]
 
 NVIDIA GPU ve Docker gerekir (`make doctor`). RTX 3090'da bir saatten uzun sürebilir; yarıda kalırsa aynı komut kaldığı
-adımdan sürer. Biten klasör .env'de BURUN_SCAN_DIR'e yazılır: uygulama saçı oradan alır.
+adımdan sürer. Tarama bitince ayar gerekmez: uygulamaya aynı video yüklenince saç kendiliğinden eklenir.
 Gizlilik (CLAUDE.md §3): her şey yerelde; ekrana yalnız sayı yazılır.
 """
 
@@ -44,7 +44,8 @@ def main() -> int:
         return 2
     warnings.filterwarnings("ignore")
     from app.pipeline.io import UnsupportedFileError
-    from app.pipeline.scan.run import ScanError, run_scan
+    from app.config import get_settings
+    from app.pipeline.scan.run import ScanError, find_scan, run_scan
 
     out = args.out.resolve()
     try:
@@ -58,7 +59,14 @@ def main() -> int:
         return 1
     for w in state["warnings"]:
         print(f"UYARI: {w}")
-    print(f"\nTarama hazır. Saçı kullanmak için .env dosyasına:\nBURUN_SCAN_DIR={out}")
+    found = find_scan(args.video, get_settings().scan_root)
+    if found is not None and found.resolve() == out:
+        print("\nTarama hazır. Uygulamaya aynı video dosyası yüklenince modele saç kendiliğinden eklenir.")
+    else:
+        print(
+            "\nTarama hazır, ama uygulamanın aradığı yerde değil (data/eval/<kisi>/_tarama/<ad>). Denemek için .env "
+            f"dosyasına şunu yazın (bütün modellere uygulanır):\nBURUN_SCAN_DIR={out}"
+        )
     return 0
 
 

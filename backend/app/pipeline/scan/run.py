@@ -1,8 +1,8 @@
 """Videodan hazır tarama klasörü, tek çağrıda (`make scan`). Sahip: Eren.
 
 Sıra: kareler (frames) → maskeler (masks) → kamera pozları (sfm) → yoğun yüzey (dense) → yüz noktaları ve kapsama
-(align). Biten adım STATE_FILE'a yazılır: yarıda kalan tarama aynı komutla kaldığı adımdan sürer. Çıkan klasör
-BURUN_SCAN_DIR'e verilir (hair.scan_hair).
+(align). Biten adım STATE_FILE'a yazılır: yarıda kalan tarama aynı komutla kaldığı adımdan sürer. Uygulama çıkan
+klasörü yüklenen videodan tanır (find_scan) ve saçı oradan alır (hair.scan_hair).
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ import numpy as np
 log = logging.getLogger(__name__)
 
 STATE_FILE = "scan.json"
+SCAN_GLOB = f"*/_tarama/*/{STATE_FILE}"  # kök (Settings.scan_root) altında: <kisi>/_tarama/<ad>
 # Adım → ürettikleri. Adım yeniden koşarken kendisinin ve sonrakilerin çıktısı silinir; klasördeki başka şeye dokunulmaz.
 STEPS: dict[str, tuple[str, ...]] = {
     "frames": ("images", "gray", "frames.json"),
@@ -49,10 +50,29 @@ def _clear(work: Path, names: tuple[str, ...]) -> None:
             path.unlink(missing_ok=True)
 
 
-def _fingerprint(video: Path) -> str:
+def fingerprint(video: Path) -> str:
     """Videonun içeriğinin özeti: dosya yeniden kopyalansa da aynı kalır."""
     with video.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def find_scan(video: Path, root: Path) -> Path | None:
+    """Bu videonun bitmiş taramasının klasörü (birden çoksa en son biten); yoksa None.
+
+    Video dosyasının içeriği birebir aynı olmalı: kırpılmış ya da yeniden kodlanmış kopyanın taraması yok sayılır.
+    Benzerliğe bakılmaz, çünkü yanlış eşleşme modele başka birinin saçını takar."""
+    done: list[tuple[float, str, Path]] = []
+    for path in Path(root).glob(SCAN_GLOB):
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+            if all(name in state["steps"] for name in STEPS):
+                done.append((path.stat().st_mtime, state["video"], path.parent))
+        except (OSError, ValueError, KeyError, TypeError):
+            log.warning("tarama durumu okunamadı, atlandı: %s", path)
+    if not done:
+        return None
+    source = fingerprint(Path(video))
+    return max(((at, work) for at, of, work in done if of == source), default=(0.0, None))[1]
 
 
 def view_gap(azimuth: np.ndarray) -> tuple[float, float]:
@@ -121,7 +141,7 @@ def run_scan(
     video, work = Path(video), Path(work)
     if not video.is_file():
         raise ScanError(f"Video bulunamadı: {video}")
-    source = _fingerprint(video)
+    source = fingerprint(video)
     state: dict[str, Any] = {"video": source, "steps": {}}
     if (work / STATE_FILE).exists() and not restart:
         state = json.loads((work / STATE_FILE).read_text(encoding="utf-8"))

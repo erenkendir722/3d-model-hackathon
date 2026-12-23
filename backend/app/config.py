@@ -60,10 +60,13 @@ class Settings(BaseSettings):
     scan_colmap_image: str = (
         "colmap/colmap:20261109.9263@sha256:4ffca49467bed9f1aef6944c5822d3da3b9257b3253fb4f0e22c012673185d98"
     )
-    # Hazır tarama iş klasörü (Faz 2.8; pipeline/scan çıktısı, içindekiler: scan/hair.py scan_hair). Verilirse taramanın
-    # saçı kafa derisinin üstüne katman olarak eklenir (GLB'de `hair` düğümü) ve başın saç altındaki arka köşeleri içeri
-    # alınır (kulaklar onlarla kayar); yüz ve doku değişmez. Çıkmazsa model saçsız, kafa aynen, HAIR_NOT_USED. Tarama
-    # aynı kişinin aynı Set A videosundan olmalı. 2.10'da akış taramayı kendisi üretir.
+    # Hazır taramaların kökü (Faz 2.8; `make scan` çıktısı: <kök>/<kisi>/_tarama/<ad>). Yüklenen videonun bitmiş taraması
+    # buradaysa (dosya içeriği birebir aynı; scan/run.py find_scan) taramanın saçı kafa derisinin üstüne katman olarak
+    # eklenir (GLB'de `hair` düğümü), başın saç altındaki arkası içeri alınır, kulaklar taramadaki yerlerine kayar; yüzün
+    # biçimi değişmez. Saç çıkmazsa model saçsız, kafa aynen, HAIR_NOT_USED. Taraması olmayan videoda model saçsızdır,
+    # uyarı yoktur. 2.10'da akış taramayı kendisi üretir.
+    scan_root: Path = REPO_ROOT / "data" / "eval"
+    # Yalnız deneme için: bu tarama klasörü, videoya bakılmadan bütün işlerde kullanılır (başka kişiye de takılır).
     scan_dir: Path | None = None
     # Video. Süre 10 dk sınırına yaklaşırsa önce bunlar düşürülür (docs/teslim_kontrol.md).
     video_max_frames: int = 24  # zaman dilimi başına en net kare; her kare MediaPipe'tan geçer
