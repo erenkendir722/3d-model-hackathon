@@ -282,6 +282,7 @@ def _hair(
     vertices: np.ndarray | None = None,
     faces: np.ndarray | None = None,
     head_offset: np.ndarray | None = None,
+    line_distance: np.ndarray | None = None,
 ) -> SimpleNamespace:
     """scan_hair'in HairMesh'i gibi: kafanın biraz dışında bir mesh."""
     v, f = _head(1.05)
@@ -291,6 +292,11 @@ def _hair(
         colors=np.full((len(v), 3), 40, np.uint8),
         info={},
         head_offset=head_offset,
+        scan=None,
+        alpha=None,
+        line_distance=line_distance,
+        uvs=None,
+        texture_jpeg=None,
     )
 
 
@@ -694,6 +700,121 @@ def test_sacli_modelde_doku_kaymis_kafaya_piser(monkeypatch, with_hair):
     assert np.array_equal(baked[0], before + offset if with_hair else before)
     assert np.array_equal(ctx.vertices, before)
     assert np.array_equal(ctx.mesh.vertices, before[ctx.mesh.vertex_map])
+
+
+def _install_hair_texture(monkeypatch, texture_hair: Callable[..., Any]) -> None:
+    module = types.ModuleType("app.pipeline.scan.hair_texture")
+    module.texture_hair = texture_hair  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "app.pipeline.scan.hair_texture", module)
+    pipeline = types.ModuleType("app.pipeline.scan.hair")
+    pipeline.tone_colors = lambda colors, curve: colors + curve  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "app.pipeline.scan.hair", pipeline)
+    _install_ear_patch(monkeypatch, lambda *a: None)
+
+
+def _install_ear_patch(monkeypatch, ear_patch: Callable[..., Any]) -> None:
+    module = types.ModuleType("app.pipeline.scan.ear_texture")
+    module.ear_patch = ear_patch  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+
+
+@pytest.mark.parametrize(("fails", "line"), [(False, True), (True, True), (False, False)])
+def test_kulagin_dokusu_ve_sac_cizgisi_pisirmeye_gecer(monkeypatch, fails, line):
+    """Kulağın doku kaynağı kaymış kafa ve işin fotoğraflarıyla kurulur; taramanın saç çizgisi kafa arkası dolgusuna
+    verilir. Kulak kurulamazsa çizgi yine verilir ve uyarı çıkar; çizgisi olmayan katmanda dolgu tahmin eder."""
+    pytest.importorskip("xatlas")
+    monkeypatch.setenv("BURUN_TEXTURE_SIZE", "1024")
+    get_settings.cache_clear()
+    mask = SimpleNamespace(person=None)
+    monkeypatch.setattr("app.pipeline.segmentation.segment", lambda *a, **k: mask)
+    given: list[Any] = []
+    monkeypatch.setattr(
+        orchestrator,
+        "bake_texture",
+        lambda *a, **k: given.append((k["patch"], k["hairline"])) or SimpleNamespace(jpeg=b"j", degraded=[]),
+    )
+    calls: list[Any] = []
+
+    def ear_patch(hair, head, faces, views, masks):
+        calls.append((hair, head, [cam.view for cam, _ in views], masks))
+        return _boom() if fails else "kulak"
+
+    uv = lambda hair, *a: (np.zeros((len(hair.vertices), 2), np.float32), b"sac", {})
+    _install_hair_texture(monkeypatch, uv)
+    _install_ear_patch(monkeypatch, ear_patch)
+    ctx = _context("front")
+    orchestrator._placeholder_geometry(ctx)
+    ctx.warnings.clear()
+    offset = np.zeros_like(ctx.vertices)
+    offset[5] = [0.0, 0.006, 0.003]
+    ctx.hair = _hair(head_offset=offset, line_distance=np.zeros(3) if line else None)
+    ctx.hair.distance_to_line = lambda points, normals: np.zeros(len(points))
+    orchestrator._bake(ctx)
+    [(hair, head, views, masks)] = calls
+    assert hair is ctx.hair and np.array_equal(head, ctx.vertices + offset)
+    assert views == ["front"] and masks == {"front": mask}
+    assert given == [(None if fails else "kulak", ctx.hair.distance_to_line if line else None)]
+    assert _codes(ctx) == (["TEXTURE_DEGRADED"] if fails else [])
+
+
+@pytest.mark.parametrize(("fails", "readable"), [(False, True), (False, False), (True, True)])
+def test_sac_dokulu_yapilamazsa_vertex_renkli(monkeypatch, tmp_path, fails, readable):
+    """Doku kaymış kafanın üstünde, dokunun ton eğrisi, işin fotoğrafları ve kafanın bitmiş dokusuyla yapılır. Yapılamazsa
+    saydam kenar kesilir, renk fotoğraf tonuna getirilir ve uyarı verilir; ikisi de GLB'ye geçer."""
+    pytest.importorskip("xatlas")
+    monkeypatch.setenv("BURUN_TEXTURE_SIZE", "1024")
+    get_settings.cache_clear()
+    mask = SimpleNamespace(person=None)
+    monkeypatch.setattr("app.pipeline.segmentation.segment", lambda *a, **k: mask)
+    cv2 = pytest.importorskip("cv2")
+    bgr = np.full((16, 16, 3), [40, 120, 200], np.uint8)
+    jpeg = cv2.imencode(".jpg", bgr)[1].tobytes() if readable else b"j"
+    monkeypatch.setattr(
+        orchestrator,
+        "bake_texture",
+        lambda *a, **k: SimpleNamespace(jpeg=jpeg, degraded=[], video_tone=np.uint8(5)),
+    )
+    seen: list[Any] = []
+
+    def texture_hair(hair, head, faces, size, curve, views, masks, base):
+        seen.append((hair, head, size, curve, [cam.view for cam, _ in views], masks, base))
+        if fails:
+            raise RuntimeError("sahte hata")
+        return np.zeros((len(hair.vertices), 2), np.float32), b"sac", {"frames": 3}
+
+    _install_hair_texture(monkeypatch, texture_hair)
+    ctx = _context("front")
+    orchestrator._placeholder_geometry(ctx)
+    ctx.warnings.clear()
+    offset = np.zeros_like(ctx.vertices)
+    offset[5] = [0.0, 0.006, 0.003]
+    hair = _hair(head_offset=offset)
+    hair.alpha = np.linspace(0.0, 1.0, len(hair.vertices))
+    cut = _hair(head_offset=offset)
+    hair.opaque = lambda: cut
+    ctx.hair = hair
+
+    orchestrator._bake(ctx)
+
+    ((got, head, size, curve, views, masks, base),) = seen
+    assert got is hair and np.array_equal(head, ctx.vertices + offset) and (size, curve) == (1024, 5)
+    assert views == ["front"] and masks == {"front": mask}
+    if readable:
+        texture, atlas = base
+        assert texture.shape == (16, 16, 3) and np.abs(texture.astype(int) - [200, 120, 40]).max() < 6  # RGB sırası
+        assert np.array_equal(atlas.vmapping, ctx.mesh.vertex_map)
+    else:
+        assert base is None  # kafanın dokusu çözülemezse saç yine dokulu, şerit kendi renginde
+    if fails:
+        assert ctx.hair is cut and (cut.colors == 45).all() and _codes(ctx) == ["TEXTURE_DEGRADED"]
+    else:
+        assert ctx.hair is hair and (hair.colors == 40).all() and ctx.warnings == []
+    written: list[Any] = []
+    monkeypatch.setattr(orchestrator.export, "write_glb", lambda p, m, j, h=None: written.append(h) or b"glb")
+    monkeypatch.setattr(orchestrator.export, "write_zip", lambda *a: written.append(a[4]))
+    orchestrator._stage_export(ctx, tmp_path)
+    assert written[0] is written[1]
+    assert (written[0].texture_jpeg, written[0].alpha is hair.alpha) == ((None, False) if fails else (b"sac", True))
 
 
 def test_orkestratorun_uyarilari_sozlesmede_var():

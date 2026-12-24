@@ -7,7 +7,7 @@ Kullanım:
     cd backend && uv run python ../scripts/scan_head.py --video YOL --out KLASÖR [--bastan]
 
 NVIDIA GPU ve Docker gerekir (`make doctor`). RTX 3090'da bir saatten uzun sürebilir; yarıda kalırsa aynı komut kaldığı
-adımdan sürer. Tarama bitince ayar gerekmez: uygulamaya aynı video yüklenince saç kendiliğinden eklenir.
+adımdan sürer. Tarama bitince ayar gerekmez: uygulamaya aynı video yüklenince saç ve kulaklar taramadan gelir.
 Gizlilik (CLAUDE.md §3): her şey yerelde; ekrana yalnız sayı yazılır.
 """
 
@@ -61,7 +61,7 @@ def main() -> int:
         print(f"UYARI: {w}")
     found = find_scan(args.video, get_settings().scan_root)
     if found is not None and found.resolve() == out:
-        print("\nTarama hazır. Uygulamaya aynı video dosyası yüklenince modele saç kendiliğinden eklenir.")
+        print("\nTarama hazır. Uygulamaya aynı video dosyası yüklenince modelin saçı ve kulakları taramadan gelir.")
     else:
         print(
             "\nTarama hazır, ama uygulamanın aradığı yerde değil (data/eval/<kisi>/_tarama/<ad>). Denemek için .env "

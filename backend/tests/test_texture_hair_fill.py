@@ -96,6 +96,31 @@ def test_kafa_arkasi_gercek_sac_ve_deriyle_dolar() -> None:
     assert np.abs(col[edge].mean(axis=0) - HAIR).max() < 6
 
 
+def test_bilinen_sac_cizgisi_tahminin_yerine_gecer() -> None:
+    """Saç çizgisi biliniyorsa (hairline) kafa arkasında saç ve deri ona göre ayrılır; görülen yerdeki çizginin devamı
+    (y = 0) sayılmaz. Görülen texel'ler değişmez."""
+    f, tri_id, bary, pts, nrm, color, seen, hair_frac = _scene()
+    line_y = 0.03
+    asked = []
+
+    def hairline(points, normals):
+        asked.append((len(points), len(normals)))
+        return line_y - points[:, 1]
+
+    col, _ = fill_back_of_head(
+        f, tri_id, bary, pts, nrm, color, seen, seen, hair_frac=hair_frac, hairline=hairline
+    )
+    target = ~seen & back_region(pts)
+    assert asked == [(int(target.sum()),) * 2]
+    dist, _ = cKDTree(pts[seen]).query(pts)
+    far = target & (dist > 0.012)  # sınırda görülen texel'in rengi sürer
+    y = pts[:, 1]
+    for here, want in (((y < line_y - 0.004) & (y > 0.005), SKIN), (y > line_y + 0.004, HAIR)):
+        assert (far & here).sum() > 500
+        np.testing.assert_allclose(np.median(col[far & here], axis=0), want, atol=8)
+    np.testing.assert_array_equal(col[seen], color[seen])
+
+
 def test_gorulmeyen_on_boyun_da_ayni_alanla_dolar() -> None:
     f, tri_id, bary, pts, nrm, color, _, hair_frac = _scene()
     y, z = pts[:, 1], pts[:, 2]

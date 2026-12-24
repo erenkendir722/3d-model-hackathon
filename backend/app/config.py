@@ -62,9 +62,9 @@ class Settings(BaseSettings):
     )
     # Hazır taramaların kökü (Faz 2.8; `make scan` çıktısı: <kök>/<kisi>/_tarama/<ad>). Yüklenen videonun bitmiş taraması
     # buradaysa (dosya içeriği birebir aynı; scan/run.py find_scan) taramanın saçı kafa derisinin üstüne katman olarak
-    # eklenir (GLB'de `hair` düğümü), başın saç altındaki arkası içeri alınır, kulaklar taramadaki yerlerine kayar; yüzün
-    # biçimi değişmez. Saç çıkmazsa model saçsız, kafa aynen, HAIR_NOT_USED. Taraması olmayan videoda model saçsızdır,
-    # uyarı yoktur. 2.10'da akış taramayı kendisi üretir.
+    # eklenir (GLB'de `hair` düğümü), başın saç altındaki arkası içeri alınır, kulaklar taramadaki yerini, biçimini ve
+    # dokusunu alır; yüzün biçimi değişmez. Saç çıkmazsa model saçsız, kafa aynen, HAIR_NOT_USED. Taraması olmayan
+    # videoda model saçsızdır, uyarı yoktur. 2.10'da akış taramayı kendisi üretir.
     scan_root: Path = REPO_ROOT / "data" / "eval"
     # Yalnız deneme için: bu tarama klasörü, videoya bakılmadan bütün işlerde kullanılır (başka kişiye de takılır).
     scan_dir: Path | None = None

@@ -268,6 +268,7 @@ def _flame_head(seed: int, jaw: float = 0.0) -> np.ndarray:
 def test_mesh_defects_flags_spike_and_fold_but_not_flame_shapes() -> None:
     from app.eval import defects
     from app.pipeline.flame.model import load_flame_data
+    from app.pipeline.scan.hair import linear_deviation
 
     faces = load_flame_data().faces.astype(np.int64)
     head = _flame_head(3, jaw=0.2) * 1.07 + [
@@ -285,11 +286,8 @@ def test_mesh_defects_flags_spike_and_fold_but_not_flame_shapes() -> None:
     # eşik: 0,7 mm'lik iğne sayılmaz (referans tek vertex'le değişmez; yeniden oturtmaya gerek yok)
     small = head.copy()
     small[3564] += 0.0007 * normal
-    edges = np.unique(
-        np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1), axis=0
-    )
-    lap = np.linalg.norm(defects.umbrella_laplacian(small - head, edges), axis=1)
-    assert lap.max() < defects.SPIKE_M < 0.0015
+    rough = np.linalg.norm(linear_deviation(head, faces) @ (small - head), axis=1)
+    assert rough.max() < defects.SPIKE_M < 0.0015
 
     ring = np.unique(faces[(faces == 2000).any(axis=1)])
     ring = ring[ring != 2000]
@@ -298,6 +296,33 @@ def test_mesh_defects_flags_spike_and_fold_but_not_flame_shapes() -> None:
     folded[2000] = head[2000] + 2.0 * (head[far] - head[2000])  # komşu halkasının ötesine
     assert defects.mesh_defects(folded, faces, faces)["flipped_faces"] > 0
     assert metrics.boundary_loops(np.delete(faces, [100], axis=0)) == metrics.boundary_loops(faces) + 1
+
+
+@needs_flame
+def test_mesh_defects_ignores_smooth_ear_shift_but_flags_rough_one() -> None:
+    """Kulakların taramadaki yerine kayması düzgünse kusur değildir; en yakın FLAME kafası orada dalgalansa da."""
+    from app.eval import defects
+    from app.pipeline.flame.model import load_flame_data
+    from app.pipeline.scan.hair import _pinna, linear_deviation
+
+    data = load_flame_data()
+    faces, x = data.faces.astype(np.int64), data.v_template[:, 0]
+    pinna = _pinna(data.v_template.astype(np.float64), faces[(faces < 3931).all(axis=1)])  # göz küresiz
+    head = _flame_head(3)
+    shift = np.zeros_like(head)
+    for side in (1.0, -1.0):
+        ear = head[pinna & (side * x > 0)].mean(axis=0)
+        near = np.exp(-0.5 * (np.linalg.norm(head - ear, axis=1) / 0.035) ** 2)
+        shift += 0.018 * near[:, None] * np.array([0.6 * side, 0.0, -0.8])
+
+    def spikes(ref: np.ndarray, moved: np.ndarray) -> int:
+        return int((np.linalg.norm(linear_deviation(ref, faces) @ (moved - ref), axis=1) > defects.SPIKE_M).sum())
+
+    smooth, rough = head + shift, head + 2.5 * shift
+    assert spikes(head, smooth) == 0 < spikes(head, rough)  # doğru cevap: kaymanın kendi pürüzü
+    assert spikes(defects.flame_reference(smooth)[0], smooth) > 0  # yalnız konuma bakan referans yanılıyordu
+    assert defects.mesh_defects(smooth, faces, faces)["spikes"] == 0
+    assert defects.mesh_defects(rough, faces, faces)["spikes"] > 0
 
 
 # ---------------------------------------------------------------- FLAME: sentetik Set B

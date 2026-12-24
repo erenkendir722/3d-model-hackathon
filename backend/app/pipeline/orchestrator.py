@@ -485,8 +485,20 @@ def _bake(ctx: Context) -> None:
     # Saçlı modelde başın arkası ve kulaklar kayar (_head_under_hair): doku kaymış yere pişer, yoksa kulağın rengi
     # fotoğrafta modelin eski kulağının düştüğü yerden gelirdi. Yüz kaymaz, dokusu aynı kalır.
     shift = getattr(ctx.hair, "head_offset", None)
+    head = ctx.vertices if shift is None else ctx.vertices + shift
+    patch = hairline = None
+    if ctx.hair is not None:
+        try:
+            from app.pipeline.scan.ear_texture import ear_patch
+
+            patch = ear_patch(ctx.hair, head, ctx.faces, views, masks_by_view)
+        except Exception:
+            log.exception("kulağın dokusu taramadan hazırlanamadı, fotoğrafların dokusu kalıyor")
+            degraded.append("ear_texture")
+        if ctx.hair.line_distance is not None:
+            hairline = ctx.hair.distance_to_line
     result = bake_texture(
-        ctx.vertices if shift is None else ctx.vertices + shift,
+        head,
         ctx.faces,
         atlas,
         views,
@@ -495,16 +507,12 @@ def _bake(ctx: Context) -> None:
         eye_masks=eye_masks,
         sources=sources,
         side_only=side_views,
+        patch=patch,
+        hairline=hairline,
     )
     degraded += getattr(result, "degraded", [])
-    if ctx.hair is not None:  # saç rengi video karelerinden: dokunun ton eğrisiyle fotoğraf tonuna
-        try:
-            from app.pipeline.scan.hair import tone_colors
-
-            ctx.hair.colors = tone_colors(ctx.hair.colors, getattr(result, "video_tone", None))
-        except Exception:
-            log.exception("saç rengi fotoğraf tonuna getirilemedi; video tonu kalıyor")
-            degraded.append("hair_tone")
+    if ctx.hair is not None:
+        _texture_hair(ctx, views, masks_by_view, size, result, atlas, degraded)
     if degraded:
         log.warning("doku bazı iç adımları atladı: %s", sorted(set(degraded)))
         _warn(ctx, "TEXTURE_DEGRADED")
@@ -517,6 +525,45 @@ def _bake(ctx: Context) -> None:
         normals=normals[atlas.vmapping],
     )
     ctx.texture_jpeg = result.jpeg
+
+
+def _texture_hair(
+    ctx: Context,
+    views: list[tuple[Camera, np.ndarray]],
+    masks: dict[str, Any] | None,
+    size: int,
+    head_result: Any,
+    atlas: Any,
+    degraded: list[str],
+) -> None:
+    """Saç katmanının dokusu, taramanın 4K karelerinden (scan/hair_texture.py); çizginin dışındaki şerit kafanın bitmiş
+    dokusuna (head_result, atlas) uyar. Yapılamazsa saç eskisi gibi vertex renklidir: saydam kenar kesilir, renk dokunun
+    video ton eğrisiyle fotoğraf tonuna getirilir."""
+    hair = ctx.hair
+    curve = getattr(head_result, "video_tone", None)
+    try:
+        import cv2
+
+        from app.pipeline.scan.hair_texture import texture_hair
+
+        shift = hair.head_offset
+        head = ctx.vertices if shift is None else ctx.vertices + shift
+        bgr = cv2.imdecode(np.frombuffer(head_result.jpeg, np.uint8), cv2.IMREAD_COLOR)
+        base = None if bgr is None else (bgr[..., ::-1], atlas)
+        hair.uvs, hair.texture_jpeg, info = texture_hair(hair, head, ctx.faces, size, curve, views, masks, base)
+        log.info("saçın dokusu: %s", info)
+        return
+    except Exception:
+        log.exception("saçın dokusu yapılamadı; saç vertex renkli")
+        degraded.append("hair_texture")
+    try:
+        from app.pipeline.scan.hair import tone_colors
+
+        ctx.hair = hair.opaque()
+        ctx.hair.colors = tone_colors(ctx.hair.colors, curve)
+    except Exception:
+        log.exception("saç rengi fotoğraf tonuna getirilemedi; video tonu kalıyor")
+        degraded.append("hair_tone")
 
 
 def _register_profiles(
@@ -665,7 +712,8 @@ def _stage_export(ctx: Context, out_dir: Path) -> None:
     mesh, hair, glb = ctx.mesh, None, None
     if ctx.hair is not None:
         try:
-            hair = export.HairData(ctx.hair.vertices, ctx.hair.faces, ctx.hair.colors)
+            h = ctx.hair
+            hair = export.HairData(h.vertices, h.faces, h.colors, h.uvs, h.alpha, h.texture_jpeg)
             if ctx.hair.head_offset is not None:
                 mesh = _head_under_hair(ctx)
             glb = export.write_glb(out_dir / "model.glb", mesh, ctx.texture_jpeg, hair)

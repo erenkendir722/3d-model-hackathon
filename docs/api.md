@@ -15,7 +15,7 @@
 | GET | `/api/jobs/{id}` | İş durumu (arayüz ~4 Hz yoklar) |
 | GET | `/api/jobs/{id}/model.glb` | Dokulu, düzenlenmemiş model (düğümler: aşağıda `model.glb`) |
 | GET | `/api/jobs/{id}/metadata.json` | vertex_map, kameralar, süreler |
-| GET | `/api/jobs/{id}/export.zip` | GLB + OBJ/MTL/PNG (+ saç varsa `hair.ply`) |
+| GET | `/api/jobs/{id}/export.zip` | GLB + OBJ/MTL/PNG (+ saç varsa `hair.obj`, `hair.mtl`, `hair_texture.jpg`) |
 | GET | `/api/jobs/{id}/photos/{slot}.jpg` | Oturtmada kullanılan fotoğraf (bindirme görünümü) |
 | DELETE | `/api/jobs/{id}` | İşe ait tüm kişisel veriyi (girdiler + çıktılar) siler |
 
@@ -118,10 +118,10 @@ Bindirme görünümünün arka planı. Yüklenen dosya yerine bunu kullanın: Ch
 
 GLB 2.0, metre, kanonik çerçeve (`+Y` yukarı, `+Z` ileri). Düğümlerde dönüşüm yoktur.
 
-- **`head`:** FLAME kafası, dokulu (`skin` malzemesi, `baseColorTexture`). `metadata.json → vertex_map` ve düzenleme araçları yalnız bu düğümün vertex'lerine uygulanır. Ölçüm (`make eval`) de yalnız bu düğümü okur. Saç eklendiyse başın arkası saçın altına alınmış (en çok 25 mm; Eren'in iki çekiminde 10 ve 14 mm), kulaklar taramadaki yerlerine kaymıştır (en çok 15 mm); yüzün, burnun ve başın ön yarısının vertex'leri saçsız modeldekiyle aynıdır. Doku bu kafaya pişer: kulakta ve kulak arkasında saçsız modelden farklıdır, yüzde fark gözle görülmez. Kafa tamponları (bufferView 0–4) saç olsa da aynı yerde durur; arayüz düzenlenen konumları yerinde yazar.
-- **`hair` (isteğe bağlı, Faz 2.8):** taramanın saçı; oturtmanın kafa derisinin üstünde, kenarı kafa derisine inen düzgün bir katman. Yalnız yüklenen videonun hazır taraması varsa (`make scan`; video dosyası birebir aynı olmalı) ve saç çıkarılabildiyse bulunur. Tarama var ama saç çıkmazsa `HAIR_NOT_USED` uyarısı döner; videonun taraması yoksa ya da video verilmediyse uyarı da yoktur. Dokusuzdur: renk `COLOR_0`'da (glTF kuralı, doğrusal), `hair` malzemesi çift yüzlüdür. Düzenlenmez; kafa düzenlense de olduğu gibi çizilir. FLAME topolojisinde değildir, `vertex_map`'e girmez.
+- **`head`:** FLAME kafası, dokulu (`skin` malzemesi, `baseColorTexture`). `metadata.json → vertex_map` ve düzenleme araçları yalnız bu düğümün vertex'lerine uygulanır. Ölçüm (`make eval`) de yalnız bu düğümü okur. Saç eklendiyse başın arkası saçın altına alınmış (en çok 25 mm; Eren'in iki çekiminde 10 ve 14 mm), kulaklar taramadaki yerlerine kaymıştır (en çok 15 mm); yüzün, burnun ve başın ön yarısının vertex'leri saçsız modeldekiyle aynıdır. Doku bu kafaya pişer: kulakta, kulak arkasında ve başın arkasında saç çizgisinin çevresinde saçsız modelden farklıdır, yüzde fark gözle görülmez. Kafa tamponları (bufferView 0–4) saç olsa da aynı yerde durur; arayüz düzenlenen konumları yerinde yazar.
+- **`hair` (isteğe bağlı, Faz 2.8):** taramanın saçı; oturtmanın kafa derisinin üstünde düzgün bir katman. Yalnız yüklenen videonun hazır taraması varsa (`make scan`; video dosyası birebir aynı olmalı) ve saç çıkarılabildiyse bulunur. Tarama var ama saç çıkmazsa `HAIR_NOT_USED` uyarısı döner; videonun taraması yoksa ya da video verilmediyse uyarı da yoktur. Kendi dokusu vardır (taramanın karelerinden) ve iki primitive'dir: opak bölüm (`hair` malzemesi) ve saç çizgisinin dışına taşıp saydamlaşan kenar (`hair_edge`: `alphaMode: BLEND`, saydamlık `COLOR_0`'ın alfasında, `COLOR_0`'ın rengi beyaz). Dokusu yapılamazsa tek primitive'dir: opak, dokusuz, renk `COLOR_0`'da (glTF kuralı, doğrusal; `TEXTURE_DEGRADED`). Malzemeler çift yüzlüdür. Düzenlenmez; kafa düzenlense de olduğu gibi çizilir. FLAME topolojisinde değildir, `vertex_map`'e girmez.
 - **Kafayı bulma:** adı `head` olan düğüm. "En büyük mesh" kuralı yalnız adlı düğüm yoksa (eski ya da dışarıdan gelen GLB) yedektir.
-- **`export.zip`:** `model.glb`, `model.obj` + `model.mtl` + `texture.png` (yalnız kafa). Saç varsa ayrıca `hair.ply` (ikili PLY, vertex rengi sRGB `uchar`): OBJ'nin standart vertex rengi yoktur.
+- **`export.zip`:** `model.glb`, `model.obj` + `model.mtl` + `texture.png` (yalnız kafa). Saç varsa ayrıca `hair.obj` + `hair.mtl` + `hair_texture.jpg`: OBJ'de vertex saydamlığı olmadığı için saydam kenar kesilmiştir. Saçın dokusu yapılamadıysa yerine `hair.ply` (ikili PLY, vertex rengi sRGB `uchar`): OBJ'nin standart vertex rengi yoktur.
 
 ## `metadata.json`
 
@@ -183,7 +183,7 @@ Kodlar `backend/app/core/errors.py` içindedir. Arayüz önce `frontend/src/i18n
 | `NOSE_REFINE_REJECTED` | nose_refine | Burun ince ayarı çöktü, emniyet denetiminden geçemedi ya da profil kontur hatasını 0,5 mm'den fazla büyüttü; oturtmanın burnu kaldı |
 | `SEGMENTATION_MISSING` | texture | Kişi maskesi çıkarılamadı; doku maskesiz pişti |
 | `TEXTURE_FALLBACK` | texture | Doku pişirme çöktü; yalnız ön fotoğraf izdüşümü |
-| `TEXTURE_DEGRADED` | texture | Dokunun bir iç adımı atlandı: çok bantlı harmanlama, yüzde dikiş düzleme, bölge kuralları, video ton eşleme, yüksek çözünürlüklü kaynak, göz maskesi… Liste günlükte |
+| `TEXTURE_DEGRADED` | texture | Dokunun bir iç adımı atlandı: çok bantlı harmanlama, yüzde dikiş düzleme, bölge kuralları, video ton eşleme, yüksek çözünürlüklü kaynak, göz maskesi, saçın ya da kulağın dokusu… Liste günlükte |
 | `VIDEO_NOT_USED` | io, texture | Video verildi ama okunamadı ya da hiçbir karesi modele katılmadı |
 | `HAIR_NOT_USED` | fitting, export | Videonun hazır taraması var (`make scan`, Faz 2.8) ama saç eklenemedi: tarama okunamadı, yüz noktası hizası tutmadı, saç bulunamadı, başın arkasının kayması akla yatkın çıkmadı, oturtma ortalama yüze düştü ya da saçlı GLB yazılamadı. GLB'de `hair` düğümü yok; kafa saçsız modeldeki gibi |
 

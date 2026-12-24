@@ -25,6 +25,7 @@ class ScanPoints:
     colors: (
         np.ndarray | None
     )  # (N, 3) uint8 nokta rengi (video karelerinden, COLMAP'in ortalaması); yoksa None
+    normals: np.ndarray | None = None  # (N, 3) birim, kameralara bakan (stereo_fusion); yoksa None
 
 
 def hair_votes(
@@ -107,4 +108,8 @@ def load_scan_points(work: Path, cams: list[ScanCamera]) -> ScanPoints:
     colors = None
     if head.has_colors() and len(head.colors) == len(pts):
         colors = np.clip(np.round(np.asarray(head.colors) * 255.0), 0, 255).astype(np.uint8)
-    return ScanPoints(pts, hair_votes(pts, sub_offsets, indices[take], order, hair_dir), colors)
+    normals = None
+    if head.has_normals() and len(head.normals) == len(pts):
+        normals = np.asarray(head.normals, np.float64)
+        normals = normals / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+    return ScanPoints(pts, hair_votes(pts, sub_offsets, indices[take], order, hair_dir), colors, normals)

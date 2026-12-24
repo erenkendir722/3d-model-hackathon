@@ -42,6 +42,8 @@
 
 **23 Aralık: uygulama taramayı yüklenen videodan tanıyor (`scan/run.py`, `find_scan`): videonun kendi taraması varsa saç kendiliğinden eklenir, `.env` ayarı gerekmez. Taraması olmayan videoda model saçsızdır; kimseye başkasının saçı takılmaz. `BURUN_SCAN_DIR` yalnız deneme için kaldı. Ayrıntı: Durum, 23 Aralık: tarama videodan tanınıyor.**
 
+**23 Aralık: saçın gerçek dokusu, düzgün saç çizgisi; kulağın biçimi ve dokusu taramadan. Saçın dokusu ve kulağın kıvrımları taramanın 4K karelerinden geliyor; kulağın yüzeyi taramadan 0,3–0,5 mm uzakta (önce 1,0–2,7). Yüz yerinden oynamadı, Set B'de yüz ölçüleri aynı, 0 kusur (sayaç düzeltildi). Eren'in ilk gözle kontrolünden sonra ("genel renk sorunları var ve dışarıda duruyor … en tepede beyaz bi bölge var") tepedeki beyazlık, saçtaki lekeler, alındaki siperlik ve ensedeki açık çizgi düzeltildi. İkinci kontrolden sonra (24 Aralık: "yine saçta renk farklılıkları var. bu sefer boyunda da bozulmalar çıktı.") fotoğrafın ışığı saçın dokusundan çıkarıldı (sık saç her yerde tek renk) ve boynu bozan ense dokusu kaldırıldı. Süre 47 → 63,5 sn (yeni çekim; uygulamada 48 → 71). Eren yeni hâline gözle baktı ve onayladı (24 Aralık: "evet beğendim"). Ayrıntı: Durum, 23 Aralık: saç ve kulak.**
+
 **Son ölçüm (10 Aralık, 1.4 sonu + burun deliği açıklığı fotoğraflardan + doku GPU'da + ayrıntı dengeleme: 300 şekil bileşeni, gömme v4, göz bölgesi kaydırma, yeni ölçüm tanımı; gerçek Set B, açı başına 3 kare, burun ince ayarı kapalı, video ağırlığı 0,15; `make eval`, 3090; akış ~23 sn):**
 - Sayılar: profil burun konturu 1,23 mm, ±90° IoU 0,917, burun genişliği 1,11 mm, kanat konumu 1,12 mm, ΔE2000 5,53 (göreli 5,38), keskinlik 0,954 (sol 45° 0,932, sağ 45° 0,954), yüz noktası hatası 1,63 mm, göz açıklığı IoU 0,727 (göz ekseninde +1,89 mm), kapak açıklığı farkı 0,43 mm, burun deliği IoU 0,568 (alan oranı 1,48, merkez farkı 1,71 mm), sırt sapması 1,16 mm, 0 kusur.
 - Faz 0 modeli (`ab3b186`) aynı tanımla: profil 2,99 mm, ±90° IoU 0,894, burun genişliği 2,41 mm, kanat 2,10 mm, ΔE 6,61 (göreli 8,13), keskinlik 0,826, yüz noktası 2,85 mm, göz açıklığı IoU 0,652, burun deliği IoU 0,523, sırt 1,46 mm, 24 sivri (burun 10, dudak 6, göz çevresi 4).
@@ -822,16 +824,90 @@ Düzeltme (aynı gün): "arka orta" satırı yanlış. Bu ölçüde ±90° kamer
 - **Kalan (2.10):** uygulama taramayı kendisi başlatmıyor; önce `make scan` çalışmalı.
 - **Eren'in onayı (23 Aralık):** "evet, commit edip push et, sonra saçı ve kulağı düzelt".
 
+**23 Aralık, 3090: saç ve kulak (saçın dokusu ve çizgisi, kulağın biçimi ve dokusu; 2.8 ve 2.9'un saç ve kulak parçası).** Eren'in ekran görüntüsünden sonra: "saç neden böyle gözüküyor?", "sonra saçı ve kulağı düzelt". Yeni çekim gerekmedi; hepsi `make scan` klasöründen geliyor.
+- **Saçta üç sebep vardı:** renk 3,6 mm'de bir noktaydı (fotoğraftaki 0,3 mm'lik ayrıntının %8'i: başlık gibi); katman üçgen kenarından kesiliyordu (köşelerin %46'sı keskin); şakakta kısa saçın deriyle karışık rengi altındaki net fotoğrafı örtüyordu. Şakakta katmanı kesmek gerekmedi: gerçek doku gelince leke de kalktı.
+- **Saçın dokusu (`scan/hair_texture.py`, `scan/views.py`):** başın ortasından tek parça açılım (dikiş yok), kendi JPEG'i (kafanınkinin 0,75'i). Taramanın 4K karelerinden en çok 24'ü seçilir, bozulması giderilir, çok bantlı harmanlanır; tonu fotoğraflardan. Görülmeyen yer, aynı halkanın görülen kenarından yansıtılır.
+- **Saç çizgisi:** karelerin saç maskelerinden oylanan olasılığın 0,5 eğrisi; katman 8 mm'lik şeritte saydamlaşarak biter. GLB'de `hair` iki primitive: opak bölüm ve `hair_edge` (`BLEND`). `export.zip`'te `hair.obj` (sözleşme: `docs/api.md`).
+- **Kulağın biçimi (`scan/ears.py`):** FLAME'in kulağı herkeste aynıydı. Şimdi önce yeri, eğimi ve boyu (9 başlangıç, insanlardaki yayılımla sınırlı), sonra yumuşak bir kayma alanı taramanın deri noktalarına oturuyor. Kulağın çoğu saçla örtülüyse ya da sonuç güvenilir değilse hazır kulak kalıyor. Ayarlar Eren'in kulağıyla değil 24 yapay kulakla seçildi: yüzey hatası (medyan) 1,74 → 0,18 mm, oturan 23/24; üst dörtte biri saçla örtülüyken 24/24, yarısı örtülüyken 10/24, dörtte üçü örtülüyken 0/24 (doğru: hepsi reddediliyor).
+- **Kulağın çevresi (`hair.tuck_scalp`):** çevredeki deri kulağı yumuşakça izliyor. Bükülme ölçüsü düz Laplace'tan "komşuların doğrusal tahmininden sapma"ya geçti, kök sabit değil yumuşak bağlı, boyun zayıfça yerinde tutuluyor. Yüz yine tam yerinde (kayma 0).
+- **Kulağın dokusu (`scan/ear_texture.py`):** fotoğraf kameraları yüz noktalarına göre kurulduğu için kulakta 2–29 mm (tipik 4–10) yanlış yere bakıyordu. Doku artık taramanın karelerinden; tonu için kulak her fotoğrafta kıvrımlarından aranıp bulunuyor (taramadaki gerçek kamerayla fark en çok 2 mm, 12 görünüş). Kafanın dokusuna `bake_texture(patch=…)` ile giriyor.
+- **Kusur sayacı düzeltildi (`eval/defects.py`), sayılar bu yüzden eskilerle doğrudan kıyaslanmaz:** sayaç modeli konumu en yakın FLAME kafasıyla kıyaslıyordu. Kulak yerine gidince bu kafa kulağa uymak için her yerde dalgalanıyor, düzgün kaymış ensede bile sivri buluyordu (ilk denemede 16 ve 24). İki değişiklik: (1) kusur artık yerel biçimi en yakın FLAME kafasına göre de kusur olmalı (`local_reference`); (2) pürüz, düzgün gerilmeyi saymayan ölçüyle ölçülüyor (`hair.linear_deviation`).
+  - Doğru cevabı bilinen sınav (gerçek FLAME kafası + bilinen kayma; 6 kafa): düzgün kaymada (kendi pürüzü ≤ 0,82 mm) yanlış alarm 8–14 → 0; pürüzlü kaymada (en çok 1,4–1,8 mm, 17–47 vertex) 9–31 vertex yakalanıyor. 1,5 mm'lik 128 iğnenin 128'i yakalanıyor, 0,7 mm'lik 0; temiz kafalarda 0.
+  - Onaylı modeller iki tanımla da 0. Aynı sayaç kulağın ilk denemesinde gerçek pürüz buluyor (1 ve 6, kulakta ve çevresinde); çevre çözümü bunları giderdi.
+
+| | Yeni çekim: önce → şimdi | İlk çekim: önce → şimdi |
+|---|---|---|
+| Saç ayrıntısı, fotoğrafa oranı (0,3 / 0,6 / 1,2 mm bantları; 1 = aynı) | 0,08 / 0,13 / 0,32 → 1,68 / 1,12 / 1,18 | — |
+| Saçın kapladığı yer, fotoğrafla örtüşme | 0,92 → 0,96 | 0,86 → 0,92 |
+| Saç çizgisinin fotoğraftan sapması (mm) | 4,2 → 1,4 | 4,7 → 1,3 |
+| Kulak yüzeyi, taramadan (medyan, mm; sol / sağ) | 0,97 / 1,00 → 0,33 / 0,44 | 2,68 / 1,68 → 0,51 / 0,43 |
+| Kulak kıvrımlarının fotoğrafla ilintisi | 0,24 → 0,81 | 0,52 → 0,91 |
+| Kulağın renk farkı (ΔE) | 5,82 → 2,94 | 6,57 → 4,11 |
+| Başın dış hattı (mm, 13 yön, aynı hizayla) | 2,35 → 2,25 | 2,08 → 1,95 |
+| Kusur | 0 → 0 | 0 → 0 |
+
+- **Set B (yüz; önce → şimdi):** yüz hiç kaymadı. Yüz noktası (1,615 ve 1,612 mm), burun genişliği (0,57 ve 1,15 mm) ve keskinlik (0,797 ve 0,983) aynı. Gerçek kamerayla burun profili 0,717 → 0,702 ve 0,814 → 0,825 mm, ±90° IoU 0,958 → 0,958 ve 0,948 → 0,956, ΔE aynı (6,638 ve 5,453), göreli ΔE 6,515 → 6,479 ve 5,198 → 5,151. Aracın kendi kamerasıyla burun profili aynı (1,126 ve 1,211 mm); göreli ΔE yeni çekimde 6,543 → 6,753, ilk çekimde 5,371 → 5,316 (yeni çekimin rengi, ışığı farklı olan eski kontrol fotoğraflarıyla güvenilir ölçülmüyor). Çene ölçüsündeki değişim (4,75 → 4,19 ve 4,12 → 3,76 mm) hizadan: yüz oynamadı.
+- **Süre (tek başına):** yeni çekim 47,2 → 60,2 sn, ilk çekim 37,4 → 46,7 sn (saç yaklaşık 4–8, kulak 5 sn). GLB 2,2 → 3,7 MB.
+- **Bilinen sınırlar:** taramada hiç saç bulunamazsa (kel kişi) tarama katmanı bütünüyle atlanıyor, kulak da hazır kalıyor. Kulağın yarısından çoğu örtülüyse biçimi hazır kalıyor. Gerçek kişi olarak yalnız Eren'in iki çekiminde denendi.
+- **Ölçüm notu:** dış hat iki modeli ayrı ayrı hizalıyordu; kulak kayınca hiza da kayıyor ve sahte 3,15 mm çıkıyordu. Karşılaştırma tek hizayla yapılır.
+- **Sonraya:** kulak fotoğrafta bulununca gerçek kamera da bulunuyor. ±90° fotoğrafların kalan 6–8°'lik yanlışı bununla düzeltilebilir.
+- **Eren'in gözle kontrolü (23 Aralık; `eren_2/20261223-161758_sac-kulak`, beş ekran görüntüsü):** "genel renk sorunları var ve dışarıda duruyor. ss olarak da ekliyorum. en tepede beyaz bi bölge var." Görüntülerde dört kusur vardı; dördünün de sebebi bulundu ve düzeltildi. Yukarıdaki sayılar gösterilen sürümün, aşağıdakiler yenisinin.
+  - **Tepedeki beyaz bölge ve lekeler:** dokunun kaba rengi her yerde tek bir karenindi ve saç bakışa göre parlıyor. Tepeyi bütün kareler sıyırarak görüyor (L* 45–57; dik görülen saç 13–20); komşu karelerin sınırında kahverengi, mavimsi ve gri yamalar kalıyordu. Kaba renk artık bakıştan bağımsız: vertex'i dik gören bütün karelerin ortancası, fotoğraf tonuna kanal başına tek doğru (bütün fotoğraflar birlikte), kalanı 30 mm'lik yumuşak bir alan (`hair_texture.coarse_color`, `photo_line`, `hair_target`, `level_tone`). İnce ayrıntı yine karelerin.
+  - **Alında ve şakakta siperlik:** kalınlık saç çizgisinde 8 mm'de iniyordu, üstelik modelin alnı taramanın derisinden 2–4 mm içeride olduğu için saç çizgide o kadar yüksek bir basamakla başlıyordu. Geçiş 14 mm oldu (`EDGE_RAMP_M`), kalınlık taramanın derisinden ölçülüyor (`_skin_gap`). Çizginin dışındaki şerit altındaki kafanın rengini alıyor.
+  - **Ensede V biçiminde açık çizgi:** kafanın ensesi tahmindi ve saçın hemen altı gerçekten koyuydu (L* 41–47, videoda 52–55). Ense taramanın karelerinden dokundu. **Bu çözüm 24 Aralık'ta kaldırıldı** (aşağıda): boynun önünü ve yanını da bozuyordu.
+
+| | Yeni çekim: gösterilen → şimdi | İlk çekim: gösterilen → şimdi |
+|---|---|---|
+| Görüntüleyicide açık gri saçın payı (L* > 42), tepeden bakınca | %5–6 → %0 | %0 → %0 |
+| Tepenin L*'ı (arka / ön yarı) | 32 / 15 → 23 / 18 | 23 / 7 → 21 / 8 |
+| Tepede renk dalgalanması (L*; 3–6 / 6–12 / 12–24 mm) | 1,0 / 1,7 / 2,3 → 0,7 / 0,9 / 0,9 | 0,9 / 1,6 / 2,6 → 0,9 / 1,6 / 2,2 |
+| Saçın kaba rengi, fotoğraflardan (ΔE) | 4,9 → 3,5 | 5,4 → 4,9 |
+| Alında saçın yüksekliği, çizginin 3–5 mm içinde (mm) ve en dik eğim | 11,3 → 4,6; 59° → 45° | 6,6 → 2,1; 47° → 26° |
+| Ense ortası, saç çizgisinin 0–3 / 3–6 / 6–10 mm altı (L*) | 41 / 44 / 47 → 52 / 53 / 55 | eski dolgu |
+| Ensenin rengi, çekimin kendi fotoğraflarından (ΔE; dört açının ortancası) | 2,0 → 1,6 | 5,3 → 3,2 |
+| Saç çizgisinin fotoğraftan sapması (mm) | 1,3 → 1,4 | 1,9 → 2,3 |
+| Başın dış hattı (mm, 13 yön, aynı hizayla) | 2,25 → 2,61 | 3,01 → 3,31 |
+| Süre, tek başına (sn) | 60,2 → 67,3 | 46,7 → 49,8 |
+
+  - **Bedeli:** öndeki saç fotoğraflardakinden biraz daha basık (yeni çekimde saç çizgisinde 4,5 → 6,6 mm içeride) ve ilk çekimde saç çizgisi ~0,4 mm daha sapıyor. Siperlik görüntüsüne karşı seçildi.
+  - **Yüz ve kulak:** kafanın vertex'leri birebir aynı (0,0 mm). Set B'de biçim ölçüleri, yüz dokusu, keskinlik ve kusur (0) aynı; yalnız boynun rengi değişti (yeni çekimde boyun ΔE 6,65 → 7,35, göreli ΔE 6,479 → 6,690; ilk çekimde 4,36 → 4,33 ve 5,151 → 4,562). Yeni çekimin boynu eski çekimin ışığındaki kontrol fotoğraflarıyla ölçülüyor; kendi fotoğraflarıyla ense daha iyi (tablo).
+  - **Denendi, bırakıldı:** her fotoğrafa eşit pay (ön fotoğraf ×2) ilk çekimde kaba rengi bozdu (ΔE 5,4 → 9,2); dar ton alanı (10–20 mm) fotoğraftaki parlamayı saça taşıyıp lekeliyor; görüntüleyicide saça parlamasız malzeme (parlama saça yalnız ~3 L* ekliyor, dokunun kendi tonu ikisinin arasında; değiştirilmedi).
+  - **Bulgu, modelin alnı:** iki çekimde de kaş kemeri taramanın derisinden 4,5–7 mm, alın 2–4 mm içeride (yan fotoğrafların silüeti kaş hizasında aynı şeyi söylüyor: 4–6 mm). Orada yüz noktası yok, biçim FLAME'in tahmini. Yüze dokunulmadı; ayrı bir iş ve Eren'in kararı.
+- **Eren'in ikinci gözle kontrolü (24 Aralık; `eren_2/20261223-172006_sac-renk`):** "yine saçta renk farklılıkları var. bu sefer boyunda da bozulmalar çıktı."
+  - **Boyun, önceki düzeltmenin hatası:** ense bölgesi başın ortasına göre "arka" diye seçilmişti; boyun başın ortasından geride durduğu için bölge boynun önünü ve yanını da kapsıyordu. Oraya videonun yama yama rengi ve tişörtün yakası basılmıştı (boynun altında L* 0–5'e inen lekeler). `scan/nape_texture.py` kaldırıldı. Ensedeki açık çizginin asıl sebebi başka yoldan çözüldü: başın arkasının dolgusu saç çizgisini tahmin ediyor ve 1 cm kadar aşağı iniyordu; çizgiyi artık taramadan alıyor (`hair_fill.fill_back_of_head(hairline=…)`, `HairMesh.distance_to_line`).
+  - **Saçta iki sebep:** (1) fotoğrafın ışığı dokuda kalıyordu: önü siyah, arkası gri (tepede L* 14–27). Lekeler 3–24 mm ölçeğinde ölçülmüş, bu daha geniş fark ölçülmemişti. (2) Tellerin karşıtlığı kareden kareye değişiyordu (std 0,8–3,7): net görülen yer canlı, eğik görülen yer düz.
+  - **Çözüm (`hair_texture.hair_target`, `even_detail`):** sık saçın hedefi her yerde saçın kök rengi; ışık yalnız orada ölçülüyor. Çizgiye yakın, arasından deri görünen saçta karelerin gördüğü renk, ışığı çıkarılarak kalıyor. Işıkla açıklanamayacak kadar büyük fark (kır, boyalı saç) olduğu gibi kalıyor. Görülmeyen yer, görülen saçın çizgiye aynı uzaklıktaki geçişini alıyor. Tellerin karşıtlığı her yerde aynı düzeye geliyor.
+
+| | Yeni çekim: gösterilen → şimdi | İlk çekim: gösterilen → şimdi |
+|---|---|---|
+| Boyun, onaylı son modele göre renk farkı (ΔE; %90'lık / %99'luk) | 5,4 / 22,6 → 0,5 / 5,2 | 5,5 / 17,7 → 2,9 / 15,2 (onaylı model 22 Aralık'tan, kameraları eski) |
+| Tepede saçın L*'ı (%5 / ortanca / %95) | 14 / 20 / 27 → 19 / 21 / 22 | 4 / 10 / 22 → 11 / 12 / 14 |
+| Tepenin çevresi, önde ve arkada (L*, 60–75° halkası) | 14–16 ve 26–27 → 20–22 her yerde | 6–7 ve 22 → 12–18 |
+| Sık saçın açıklığı, sekiz yönde ve tepede (L*; çizginin 20 mm'den içerisi) | 15–23 → 20–21 | 6–28 → 12–20 |
+| Sık saçta ortanca renkten fark, %90'lık (ΔE; parantezde yalnız ton, a*b*) | 6,5 (2,4) → 3,0 (1,4) | 16,3 (3,8) → 11,3 (3,8) |
+| Tellerin karşıtlığı, 0,15–1 mm (std; %5 / ortanca / %95) | 0,8 / 1,6 / 3,7 → 1,4 / 1,7 / 2,4 | 0,2 / 1,4 / 3,0 → 0,9 / 1,4 / 2,0 |
+| Saçta dalgalanma, tarama kareleriyle aynı kameradan (L*; 3–6 / 6–12 / 12–24 / 24–48 mm); gerçek saç 1,3 / 2,0 / 2,5 / 2,7 ve 1,8 / 3,2 / 4,5 / 4,4 | 0,8 / 0,9 / 1,4 / 1,7 → 0,8 / 1,0 / 1,3 / 1,4 | 1,1 / 2,0 / 3,4 / 4,0 → 1,5 / 2,4 / 3,2 / 3,2 |
+| Saçın kaba rengi, fotoğraflardan (ΔE) | 3,5 → 3,7 | 4,9 → 7,0 |
+| Süre, komut satırında tek başına (sn) | 67,3 → 63,5 | 49,8 → 48,4 |
+| Süre, uygulamaya yükleyince (sn; tek ölçüm) | 69,2 → 70,8 | ölçülmedi |
+
+  - **Bedeli:** ilk çekimde saç fotoğraflardan daha uzak (ΔE 4,9 → 7,0): orada ışık çok yönlüydü (saç önden L* 10, yandan 27), model ikisinin arasında tek renk. Yanlardaki açık renk gerçek: kısa saçın arasından deri görünüyor (taramada da L* 35–40). Çizginin 2–16 mm içindeki geçiş taramayla uyuşuyor: yeni çekimde alın, şakaklar ve ensede en çok 4 L* fark; ilk çekimde en çok 3, az çekilen ensede 7.
+  - **Yüz ve boyun:** kafanın vertex'leri birebir aynı (0,0 mm). Dışarıdan görünen yüz, onaylı `tek-komut` modeliyle aynı (ΔE > 3 olan yer %0,00); fark yalnız ağzın içindeki gizli yüzeyde. Set B (`tek-komut` → şimdi, gerçek kamera): burun profili 0,717 → 0,702 ve 0,814 → 0,825 mm, ±90° IoU 0,958 ve 0,948 → 0,956, yüz noktası 1,615 ve 1,612 mm, burun genişliği 0,57 ve 1,15 mm, ΔE 6,638 ve 5,453, göreli ΔE 6,515 → 6,478 ve 5,198 → 5,147, 0 kusur. Boyun düzelince aracın kamerasıyla ΔE de 7,353'ten 6,709'a döndü (`tek-komut`: 6,699). Yeni çekimde göreli ΔE aracın kamerasıyla 6,543 → 6,758 arttı, gerçek kamerayla azaldı.
+  - **Denendi, bırakıldı:** saçın rengini her yerde saç–deri karışımından hesaplamak: alnın çizgisi soluklaşıyordu (çizginin 8 mm içinde L* 37; taramada 26, şimdi 30). Bitmiş modeli taramanın kareleriyle karşılaştırınca ortaya çıktı.
+- **Model:** `eren_2/20261224-120152_sac-duz` ve `eren/20261224-120301_sac-duz`. Önceki hâlleri: `eren_2/20261223-161758_sac-kulak`, `eren_2/20261223-172006_sac-renk`. Eren gözle baktı ve onayladı (24 Aralık: "evet beğendim").
+
 **Sırada:**
 - Tarama tek komutta: ✔ 23 Aralık (`make scan KISI=<kisi>`; Durum, 23 Aralık), Eren onayladı. Uygulama taramayı yüklenen videodan tanıyor: ✔ 23 Aralık. Sıradaki sınav ikinci kişinin videosu (aşağıda); uygulamanın taramayı kendisinin başlatması 2.10.
 - İkinci kişi (yazılı onayla): sistemin hiçbir ayarı değiştirilmeden ölçülmesi. Genelleme ancak böyle görülür.
-- Doku, yüz: dikiş düzleme burundan bütün yüze genişledi, Eren onayladı (Durum, 22 Aralık: yüz dokusu). Kulakta aynı yöntem kötüleştirdi, önce kulağın geometrisi gerek (aşağıda).
+- Doku, yüz: dikiş düzleme burundan bütün yüze genişledi, Eren onayladı (Durum, 22 Aralık: yüz dokusu). Kulakta aynı yöntem kötüleştirmişti; kulağın biçimi ve dokusu 23 Aralık'ta taramadan geldi (Durum, 23 Aralık: saç ve kulak).
+- Süre: saçlı model 63,5 sn. İlk adım, yalnız taramaya bağlı saç oylarını `make scan` sonunda bir kez hesaplayıp saklamak (−6–7 sn, model aynı kalır).
+- Alın ve kaş (Eren'in kararı): modelin kaş kemeri taramanın derisinden 4,5–7 mm, alnı 2–4 mm içeride (Durum, 23 Aralık: saç ve kulak). Düzeltmek yüzün biçimini değiştirir; burun kökü ve göz kapakları kilitli kalmalı.
 - Faz 2 kapısı Eren'in kararı: burun profili gerçek kamerayla 0,73–0,81 mm (≤ 1 tutuyor), aracın kamerasıyla 1,13–1,21 mm (tutmuyor). Tarama kaydı geri alındı (yukarıda). Burun profili ve çene taramadan güvenilir gelmedi; Yol 2'nin kalan parçaları (2.1–2.6 ve saç katmanı, 2.8) duruyor.
 - Yeniden çekim (B): ✔ 22 Aralık (`data/capture/eren_2/A`: 5 fotoğraf ve 1 video; Durum, 22 Aralık: ikinci çekim). Kontrol fotoğrafı (Set B) yok: bu çekimde saç ve renk sayıyla ölçülemiyor. Ağız köşesi (2.7c) için veri artık var, henüz kullanılmadı.
 - Ölçüm kararı (Eren): ±90° IoU'ya saç girsin mi? Plan hedefi saç mesh'iyle ≥ 0,97 (§2.2). Şu an fotoğrafın saç pikselleri dışarıda ve ölçüm yalnız `head` düğümünü okuyor; saç katmanı 22 Aralık'ta geri geldi.
 - Faz 2'ye taşınanlar (A5 ≥ 3 artık Faz 2 kapısında):
-  - Kulak: FLAME kulağı gerçek kulağa oturmuyor; iki açı kulağı farklı yere yapıştırıyor (1.7). Tarama verilince kulağın yeri artık taramadan geliyor (22 Aralık, `ear_shift`; ΔE 8,31 → 7,38); biçimi hâlâ FLAME'in. Kulakta dikiş düzleme bu yerle yeniden denenebilir.
-  - Saç hacmi: saç katmanı (2.8; 22 Aralık'ta geri geldi, Eren onayladı). Boyun ve tepedeki çizgi; kafa arkası, ense ve boyun gözle kontrol edilecek.
+  - Kulak: FLAME kulağı gerçek kulağa oturmuyor; iki açı kulağı farklı yere yapıştırıyor (1.7). Tarama verilince kulağın yeri artık taramadan geliyor (22 Aralık, `ear_shift`; ΔE 8,31 → 7,38); biçimi o gün hâlâ FLAME'indi. ✔ 23 Aralık: biçimi ve dokusu da taramadan (`scan/ears.py`, `scan/ear_texture.py`); Eren onayladı (24 Aralık).
+  - Saç hacmi: saç katmanı (2.8; 22 Aralık'ta geri geldi, Eren onayladı; dokusu ve çizgisi 23–24 Aralık'ta). ✔ Tepe, kafa arkası, ense ve boyun: Eren gözle baktı ve onayladı (24 Aralık).
 - Faz 3'e taşınanlar:
   - Burun deliği (1.6): delik önden ve alttan büyük (alan oranı 1,60 / 1,35) ve fotoğraftan ~1,7 mm kayık. Sebep FLAME çukurunun şekli; tek eşik bütün açıları dengeliyor. Kalıcı çözüm deliğin şeklini ve yerini geometride fotoğrafa oturtmak.
   - Göz (1.8): kalan ~1,9 mm dış kayma (bir kısmı görünüm başına kaymalarda) ve 45°'den bakış yönü (iris ön fotoğraftan). Video karelerine göz açıklığı maskesi Set B'de nötrdü (göreli ΔE 5,38, keskinlik 0,89–0,90); gözle bakılırsa yeniden değerlendirilir.
@@ -1210,8 +1286,10 @@ Amaç: burun ve kafa geometrisini önselden değil, ölçümden almak.
   - ✔ 12 Aralık, A: saç artık FLAME kafa derisinin üstünde, güvenle ağırlıklı düzgün bir kalınlık katmanı. Sırt, oluk, buruşukluk ve açık lekeler gitti, kafa arkası örtülü (Durum, 12 Aralık: saç katmanı). Eren'in gözle kontrolü (15 Aralık): "baktım, iyi olmuş".
   - Ön yüz (4.1 öne alındı): kafa `head` adıyla bulunur; saç deforme edilmeden çizilir.
   - ✔ 22 Aralık: A, yüz kaydı olmadan v1.1'in kafasının üstünde geri geldi. Eren: "saç çok fazla dışarı çıkmış gibi görünüyor"; başın saç altındaki arka köşeleri içeri alındı (en çok 7,8 mm; yüz ve doku aynı). Ayrıntı: Durum, 22 Aralık. Eren son hâli onayladı.
+  - ✔ 23–24 Aralık: gerçek saç dokusu (taramanın 4K kareleri; kaba rengi bakıştan ve ışıktan bağımsız) ve saydamlaşan düzgün saç çizgisi (Durum, 23 Aralık: saç ve kulak). Eren onayladı (24 Aralık).
 - [ ] 2.9 Doku: COLMAP kameraları, tam çözünürlüklü kareler ve fotoğraflar kullanılır. Pişirme Faz 1'deki gibidir; atlas 4096.
   - 15 Aralık: denendi (Set B ΔE 5,871 → 4,851), commit edilmeden geri alındı (Durum, 15 Aralık: geri alma).
+  - 23 Aralık: saçın ve kulağın dokusu taramanın kameralarından. Yüz ve boyun hâlâ fotoğraf kameralarıyla (Durum, 23 Aralık: saç ve kulak).
 - [ ] 2.10 Orkestratöre `scan` aşaması eklenir:
   - 23 Aralık: tarama tek komutta (`make scan`), ama uygulamanın dışında: önce komut çalışır. Uygulama biten taramayı yüklenen videodan tanıyor (`find_scan`). Açık kalan: işin kendi videosundan tarama başlatmak.
   - Video varsa Yol 2 çalışır; başarısız olursa Yol 1'e düşer ve uyarı verir.

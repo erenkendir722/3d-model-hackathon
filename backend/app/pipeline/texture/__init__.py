@@ -18,7 +18,7 @@ bake_texture(...) mesh'ten bağımsızdır: yer tutucu kafada da oturtulmuş FLA
 
 import logging
 import time
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -164,6 +164,8 @@ def bake_texture(
     side_only: Collection[str] | None = None,
     detail: bool | None = None,
     seam_level: bool | None = None,
+    patch: Callable[..., tuple[np.ndarray, np.ndarray, np.ndarray]] | None = None,
+    hairline: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None,
 ) -> BakeResult:
     """equalize: görünümler önden yana sırayla işlenir; her biri, önceki görünümlerle örtüşen texel'lerde
     birikmiş renge L*a*b* ile uydurulur (ön görünüm referanstır). None → ayar (BURUN_TEXTURE_EQUALIZE).
@@ -183,7 +185,10 @@ def bake_texture(
     fotoğrafa göre ölçülen netlik farkı kadar yükseltilir. None → ayar (BURUN_TEXTURE_DETAIL_EQUALIZE).
     seam_level: çok bantlı harmanlamadan sonra yüzün kaba tonu fotoğrafların ağırlıklı ortalamasından alınır; UV
     adası sınırında ton basamağı, videodan gelen açık-mavi leke kalmaz (seam_level.py). Yalnız FLAME'de.
-    None → ayar (BURUN_TEXTURE_SEAM_LEVEL)."""
+    None → ayar (BURUN_TEXTURE_SEAM_LEVEL).
+    patch: texel'lerin bir kısmını başka kaynaktan alır (taramaya oturmuş kulak, scan/ear_texture.py): (raster,
+    texel noktaları, normalleri, video ton eğrisi) → (texel'ler (K,), renk (K, 3), pay (K,) [0, 1]).
+    hairline: taramanın saç çizgisi, kafa arkası dolgusu için (hair_fill.fill_back_of_head)."""
     if None in (equalize, multiband, video_tone, detail, seam_level):
         from app.config import get_settings
 
@@ -376,6 +381,17 @@ def bake_texture(
                 texel_color, _, _ = _blend_v1(views, per_view_w, per_view_px, equalize)
         lap("multiband")
     assert texel_color is not None
+    if patch is not None:
+        try:
+            at, color, share = patch(raster, points, texel_n, tone)
+            share = np.where(covered[at], share, 1.0)[:, None].astype(np.float32)
+            texel_color[at] += share * (color - texel_color[at])
+            covered = covered.copy()
+            covered[at] = True
+        except Exception:  # isteğe bağlı: orada fotoğrafların dokusu kalır
+            log.exception("taramadan kulak dokusu alınamadı, fotoğrafların dokusu kalıyor")
+            degraded.append("ear_texture")
+        lap("patch")
     if regions is not None:  # bölge dolgusu harmanlamadan sonra, kafa arkası dolgusundan önce
         try:
             covered = _fill_flame_regions(texel_color, covered, points, regions, ear_mask)
@@ -403,6 +419,7 @@ def bake_texture(
                 hair_frac=hair_frac,
                 head_vertex_count=FLAME_HEAD_VERTEX_COUNT,
                 exclude=None if ear_mask is None else ear_mask > 0.3,
+                hairline=hairline,
             )
         except Exception:
             log.exception("kafa arkası gerçek saç ve deriyle doldurulamadı, sentetik tohuma düşülüyor")

@@ -25,11 +25,13 @@ export interface HeadModel {
   map: Texture | null;
   /** GLB'de vertex rengi (COLOR_0) var mı; doku yoksa yedek olarak kullanılır. */
   hasVertexColors: boolean;
+  /** Vertex renginin alfası var mı (COLOR_0 dört bileşenli): mesh kenarında saydamlaşır. */
+  hasVertexAlpha: boolean;
 }
 
 /**
- * Kafa dışındaki mesh (Faz 2.8: taramanın saçı, GLB'de `hair` düğümü). Deforme edilmez, düzenlemeye ve ölçüme girmez;
- * görüntüleyici ve pafta kafayla birlikte çizer.
+ * Kafa dışındaki mesh (Faz 2.8: taramanın saçı, GLB'de `hair` düğümü; dokulu saçta opak bölüm ve saydamlaşan kenar ayrı
+ * mesh'lerdir). Deforme edilmez, düzenlemeye ve ölçüme girmez; görüntüleyici ve pafta kafayla birlikte çizer.
  */
 export interface ExtraMesh extends HeadModel {
   name: string;
@@ -46,6 +48,8 @@ export const HEAD_NODE_NAME = 'head';
 export const CLAY_COLOR = '#cbc2ba';
 const CLAY_ROUGHNESS = 0.85;
 const TEXTURE_ROUGHNESS = 0.9;
+/** Eğik bakılan yüzeyde (saçın yanı, yanak) doku tek yönde bulanıklaşmasın; three.js ekran kartının sınırına kırpar. */
+const TEXTURE_ANISOTROPY = 8;
 const IDENTITY = new Matrix4();
 
 type PositionLike = BufferAttribute | InterleavedBufferAttribute;
@@ -71,6 +75,18 @@ function underHeadNode(object: Object3D): boolean {
 
 function largest(meshes: Mesh[]): Mesh | null {
   return meshes.reduce<Mesh | null>((best, mesh) => (best && vertexCount(best) >= vertexCount(mesh) ? best : mesh), null);
+}
+
+function describe(geometry: BufferGeometry, material: Material | Material[]): HeadModel {
+  const color = geometry.hasAttribute('color') ? geometry.getAttribute('color') : null;
+  const map = textureOf(material);
+  if (map) map.anisotropy = TEXTURE_ANISOTROPY;
+  return {
+    geometry,
+    map,
+    hasVertexColors: color !== null,
+    hasVertexAlpha: color?.itemSize === 4,
+  };
 }
 
 /**
@@ -99,7 +115,7 @@ export function extractHeadModel(root: Object3D): HeadModel | null {
   if (!head.matrixWorld.equals(IDENTITY)) geometry.applyMatrix4(head.matrixWorld);
   // GLB'deki normaller dikişteki kopyalar için ayrı ayrı hesaplanmış olabilir; ışıkta dikiş görünmesin.
   computeSeamlessNormals(geometry);
-  return { geometry, map: textureOf(head.material), hasVertexColors: geometry.hasAttribute('color') };
+  return describe(geometry, head.material);
 }
 
 /** Kafa dışındaki mesh'ler (ExtraMesh): kopya geometri, düğüm dönüşümü işlenmiş. Kafa yoksa boş. */
@@ -111,12 +127,7 @@ export function extractExtraMeshes(root: Object3D): ExtraMesh[] {
     if (!isMesh(object) || object === head) return;
     const geometry = object.geometry.clone();
     if (!object.matrixWorld.equals(IDENTITY)) geometry.applyMatrix4(object.matrixWorld);
-    extras.push({
-      name: object.name,
-      geometry,
-      map: textureOf(object.material),
-      hasVertexColors: geometry.hasAttribute('color'),
-    });
+    extras.push({ name: object.name, ...describe(geometry, object.material) });
   });
   return extras;
 }
@@ -236,13 +247,15 @@ export function createHeatmapMaterial(): MeshStandardMaterial {
  * Görüntüleme malzemesi. Doku modunda doku yoksa vertex rengine, o da yoksa kile düşer.
  * GLB'nin kendi malzemesi kullanılmaz: glTF'te metallic varsayılanı 1'dir ve ortam haritası
  * olmadan kafayı karartır. Bu yüzden değerleri burada biz veririz.
+ * Alfalı vertex renginde (saçın kenarı, docs/api.md: rengi beyaz) kenar iki kipte de saydamlaşır.
  */
 export function createHeadMaterial(model: HeadModel, mode: ShadingMode): MeshStandardMaterial {
+  const fade = model.hasVertexAlpha ? { vertexColors: true, transparent: true } : {};
   if (mode === 'texture' && model.map) {
-    return new MeshStandardMaterial({ ...SURFACE, map: model.map, roughness: TEXTURE_ROUGHNESS });
+    return new MeshStandardMaterial({ ...SURFACE, ...fade, map: model.map, roughness: TEXTURE_ROUGHNESS });
   }
   if (mode === 'texture' && model.hasVertexColors) {
-    return new MeshStandardMaterial({ ...SURFACE, vertexColors: true, roughness: TEXTURE_ROUGHNESS });
+    return new MeshStandardMaterial({ ...SURFACE, ...fade, vertexColors: true, roughness: TEXTURE_ROUGHNESS });
   }
-  return createClayMaterial();
+  return new MeshStandardMaterial({ ...SURFACE, ...fade, color: CLAY_COLOR, roughness: CLAY_ROUGHNESS });
 }

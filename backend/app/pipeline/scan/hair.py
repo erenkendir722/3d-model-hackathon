@@ -22,21 +22,23 @@ scan_hair:
 3. Başın arkası (tuck_scalp; Eren, 22 Aralık): Yol 1'in kafası arkada gerçek saçtan büyük (fotoğraflar kafanın
    derinliğini görmüyor). Set A: gözlenen saçın %27'si kafa derisinin içindeydi (p5 −10,9 mm); fotoğraf silüetlerinde
    köşeler saçsızken ~6 mm, orta 11–15 mm dışarıdaydı. Kafa derisi orada gözlenen saçın altına iner. Saçı inceltmek
-   yetmez: orada saç zaten en ince hâlindeydi. Kulaklar taramadaki yerlerine gider (ear_shift).
+   yetmez: orada saç zaten en ince hâlindeydi. Kulaklar taramadaki yerlerine ve biçimlerine gider (ears.fit_ears).
 4. Katman (build_hair):
      - FLAME'in kafa derisi bölgesi Loop ile inceltilir. Normali gözlenen saça çarpan vertex'te kalınlık verisi, normal
        çevresindeki saç noktalarının yüksekliğidir (COLUMN_PERCENTILE; Poisson'un buruşuk yerinde ilk çarpma iç
-       kıvrımda kalıyordu); ağırlığı çarpma noktasındaki güvendir,
+       kıvrımda kalıyordu); ağırlığı çarpma noktasındaki güvendir. Saç çizgisinin yakınında yükseklik modelin değil
+       taramanın derisinden ölçülür (_skin_gap): modelin alnı içerideyse katman o kadar yüksek bir basamakla başlamaz,
      - katman: gözlenen saçın altı ve deri kanıtı olmayan görülmeyen kafa derisi (ense çizgisinin üstü; kulakların
        gerisi ya da kaş hizasının üstü). Yüz, göz ve kulak bölgesi dışarıda,
-     - kalınlık zarı: veri (güvenle) + komşu farkı (SMOOTHING) + sınırda hedef (saç çizgisinde SCALP_MARGIN_M, ensede
-       SHELL_NAPE_THICKNESS_M). İyi görülen yanlarda taramanın şekli kalır, tepe ve arka düzleşir, görülmeyen yer
-       kenardan dolar. Saç kafadan ayrılıp sarkamaz (Set A'da gerek yok: en kalın yer 15 mm),
+     - saç çizgisi (_edge_probability): bu bölgenin sınırı çevresinde karelerin saç maskesinin 0,5 eğrisi. Katman
+       çizginin EDGE_BAND_M dışına taşar, orada kafa derisine iner ve saydamlaşır: kenar altındaki yüz dokusuna karışır,
+     - kalınlık zarı: veri (güvenle) + komşu farkı (SMOOTHING) + taranmamış kenarda hedef (SHELL_EDGE_THICKNESS_M). İyi
+       görülen yanlarda taramanın şekli kalır, tepe ve arka düzleşir, görülmeyen yer kenardan dolar. Saç kafadan ayrılıp
+       sarkamaz (Set A'da gerek yok: en kalın yer 15 mm),
      - kafa derisinin yine de içinde kalan saç: katman orada en ince hâlinde (SCALP_MARGIN_M) kafa derisini izler,
-     - renk: aynı noktalardan, o yüksekliğe yakın olanların ortalaması; olmayan yer harmonik dolar,
      - son denetim: saç vertex'lerinin kafa derisine işaretli uzaklığı (rapor: içeride kalan pay, en yakın).
-Renk taramanın nokta renkleridir (video tonu); doku aşaması dokunun video ton eğrisiyle fotoğraf tonuna getirir
-(tone_colors).
+Rengi doku aşamasında karelerden gelir (hair_texture.py). Vertex rengi yalnız yedektir (HairMesh.opaque): taramanın nokta
+renkleri, dokunun video ton eğrisiyle fotoğraf tonuna getirilir (tone_colors).
 """
 
 from __future__ import annotations
@@ -109,7 +111,7 @@ COLUMN_QUERY_M = 0.015  # aday noktalar: çarpma noktası çevresinde bu yarıç
 COLUMN_MIN_POINTS = 3
 COLUMN_PERCENTILE = 75.0
 COLUMN_COLOR_BAND_M = 0.002
-SHELL_NAPE_THICKNESS_M = 0.0015  # katmanın ense çizgisindeki kalınlığı (saç orada incelir)
+SHELL_EDGE_THICKNESS_M = 0.0015  # taranmamış yerde katmanın kenardaki kalınlığı (ense çizgisi: saç orada incelir)
 # Ense çizgisi: kulak arkasında (baş merkezinden yön; 0 ön, ±180 arka) gözlenen saçın en altı. Yeterli saç yoksa
 # kulak bölgesinin alt sınırı.
 NAPE_SECTOR_DEG = (100.0, 170.0)
@@ -118,52 +120,69 @@ NAPE_MIN_VERTICES = 50
 # Görülmeyen dolgu yalnız kulakların gerisinde (koronal düzlem + pay) ya da kaş hizasının üstünde: çene altı ve boyun
 # önü görülmese de saç değildir.
 SHELL_FRONT_MARGIN_M = 0.01
-CAP_SUBDIVISIONS = 2  # Loop: FLAME'in kafa derisi üçgeni (kenar 5–10 mm) → 1,5–2,5 mm
+CAP_SUBDIVISIONS = 2  # Loop: FLAME'in kafa derisi üçgeni (kenar 10–15 mm) → ~3,5 mm
+CAP_RINGS = 2  # saç çizgisinin dışındaki şerit için kafa derisi bölgesine eklenen FLAME halkası
 # Kulak kepçesi (şablonda): kulak kutusunda (texture.projection.flame_ear_region > 0,5) ve en uzun kenarı bundan kısa
 # vertex'ler (830). Kutunun geri kalanı kulağın arkası ve üstündeki kafa yanıdır (seyrek örgü): orada saç olabilir.
 PINNA_MAX_EDGE_M = 0.006
 # Kalınlık zarı: kenar başına (t_i − t_j)² ağırlığı. Güveni w olan veri ~h·√(1,5·SMOOTHING / w) ölçeğinde düzleşir
 # (h kenar uzunluğu): Set A'da yanlarda ~6 mm, tepe ve sırtta ~25 mm.
 SMOOTHING = 3.75
-EDGE_WEIGHT = 1.0  # verisiz sınır vertex'inde (ense, dolgunun ucu) hedef kalınlığın ağırlığı (veri en çok 1)
-# Kenar: katman sınırından bu uzaklıkta kafa derisine iner (smoothstep). Set A'da sınırda kalınlık önde p50 3 mm, yanda
-# 4 mm (p90 8 mm): gözlenen saç orada kesik bitiyor; inmeden kask kenarı gibi basamak kalıyordu.
-EDGE_TAPER_M = 0.005
+EDGE_WEIGHT = 1.0  # taranmamış kenarda SHELL_EDGE_THICKNESS_M'nin ağırlığı (veri en çok 1)
+# Saç çizgisi (hairline). Üyelik sınırı üçgen kenarlarından geçiyordu: köşelerin %46'sı keskin, çizgi 2,7 mm'ye kadar
+# testere dişi. Şimdi çizgi, sınırın EDGE_MASK_M çevresinde karelerin saç maskesinden (views.hair_probability), gerisinde
+# üyelikten gelen olasılığın yüzeyde EDGE_SMOOTH_M yumuşatılmış 0,5 eğrisidir. Katman çizginin EDGE_BAND_M dışına
+# kadar sürer ve EDGE_FADE_M'de saydamlaşır; açık sınırda da (kulak, göz çevresi) EDGE_RIM_M'de saydamdır.
+EDGE_MASK_M = 0.012
+EDGE_SMOOTH_M = 0.0025
+EDGE_BAND_M = 0.008
+EDGE_FADE_M = 0.006
+EDGE_RIM_M = 0.003
+EDGE_MARGIN_M = 0.0003  # şeridin ucunda kafa derisinden yükseklik; içeride SCALP_MARGIN_M
+EDGE_SPLITS = 2  # saydamlığın değiştiği yerde kenarlar bu kadar kez ikiye bölünür: 3,5 → ~0,9 mm
+# Kalınlık, çizgiye bu işaretli uzaklıklar arasında (+ dışarısı) tamdan EDGE_MARGIN_M'ye iner. (−5, 3) mm'de saç alnın
+# üstünde siperlik gibi çıkıyordu (Eren, 23 Aralık): çizginin 3–5 mm içinde 11 mm yükseklik, 59° eğim. (−12, 2) mm ve
+# taramanın derisinden ölçülen kalınlıkla 4,6 mm ve 45°. Saç çizgisinin fotoğraftan sapması yeni çekimde aynı (1,4 mm),
+# eskisinde 1,9 → 2,3 mm; daha uzun geçişte (−16) çizgi bozuluyor.
+EDGE_RAMP_M = (-0.012, 0.002)
+# Saçın kalınlığı modelin değil taramanın derisinden ölçülür (_skin_gap). Kaşların üstünde yüz noktası yoktur, modelin alnı
+# tahmindir: Eren'in iki çekiminde taramadaki alnın 2–5 mm içindeydi (yan fotoğrafların silüeti de aynısını söylüyor) ve
+# saç, çizgide o kadar yüksek bir basamakla başlıyordu. Fark saç çizgisinin dışındaki deride (SKIN_COLUMN_M silindirinde,
+# normali uyan en az SKIN_MIN_POINTS noktanın medyanı, en çok SKIN_REACH_M) ölçülür, saçın altında SKIN_GAP_FADE_M'de söner.
+SKIN_COLUMN_M = 0.003
+SKIN_MIN_COS = 0.5
+SKIN_MIN_POINTS = 5
+SKIN_REACH_M = 0.008
+SKIN_GAP_SMOOTH_M = 0.005
+SKIN_GAP_FADE_M = 0.025
 # Başın arkasını içeri alma (tuck_scalp). Yön baş merkezinden: 0 ön, 180 arka. Veri TUCK_DATA_AZ_DEG'in gerisinden gelir;
 # TUCK_FREE_AZ_DEG'den öndeki her şey ve TUCK_FREE_MIN_EL_DEG'in altındaki boyun sabittir. Kulak kepçesi 112–130°'de.
 TUCK_CLEARANCE_M = 0.0015  # kafa derisi gözlenen saçın en az bu kadar altına iner
 TUCK_DATA_AZ_DEG = 95.0
 TUCK_FREE_AZ_DEG = 80.0
-TUCK_FREE_MIN_EL_DEG = -40.0
+TUCK_FREE_MIN_EL_DEG = -70.0  # kulak 10 mm kayınca −40'ta boyunda 1–1,4 mm'lik basamak kalıyordu
+# Boyunda saç verisi yoktur ve bükülme doğrusal uzatmayı serbest bırakır: ağırlık bu yükseklikler arasında 0'dan
+# TUCK_NECK_HOLD'a çıkarak boynu yerinde tutar. Yokken Set A'da ense fotoğraf silüetinden 3,3 mm sapıyordu, şimdi 1,0.
+TUCK_NECK_EL_DEG = (-10.0, -50.0)
+TUCK_NECK_HOLD = 0.1
 # Taranmamış yer yerinde tutulmaz, komşusunun kaymasını yumuşakça sürdürür. Set A'da arkanın ortası taranmamıştı ve
 # "profilde silüete uyuyor" diye tutuluyordu; o ölçüde ±90° kameralar ~12° yanlıştı. Gerçek kameralarla (fotoğraflar
 # taramanın içine yerleştirildi) orta, fotoğraf silüetinin 11–15 mm dışında; bırakılınca ~6 mm, başın arkası da
 # taranınca (ikinci çekim) ~1 mm içinde.
-# Bükülme ağırlığı. Set A: 5'te kusur sayacı 2 sivri buluyor ve sağ köşe fotoğraf silüetinin ~3 mm içine giriyor;
-# 40'ta 0 sivri. Kaymanın yerel pürüzü (Laplace) TUCK_MAX_ROUGH_M'yi aşarsa ağırlık ikiye katlanıp yeniden çözülür:
-# ikinci çekimde 40'ta pürüz 0,74 mm ve kulak kenarında 1 sivri, 80'de 0,66 mm ve sivri yok.
+# Bükülme: kaymanın, komşuların doğrusal tahmininden sapması (linear_deviation). Düz Laplace, kulağın ince üçgenlerinden
+# derinin iri üçgenlerine geçerken düzgün gerilmeyi de cezalandırıyordu: kulak çevresinde kat açısının değişimi (p95)
+# 14–15°'den 10°'ye, saç verisinden sapma (Set A) 2,7'den 2,2 mm'ye indi. Pürüz TUCK_MAX_ROUGH_M'yi aşarsa ağırlık ikiye
+# katlanıp yeniden çözülür. Set A'da ağırlık 5 iken 2 sivri kalıyor, sağ köşe fotoğraf silüetinin ~3 mm içine giriyordu.
 TUCK_SMOOTHING = 40.0
 TUCK_SMOOTHING_ROUNDS = 4
 TUCK_MAX_ROUGH_M = 0.0007
+# Kulağın kökü (ears.ROOT_M: arkadaki oluk) oturan yerine bu ağırlıkla bağlıdır (saç verisi 1). Sabit tutulunca kulakla
+# derinin arasında 1,1–1,4 mm'lik pürüzler kalıyordu; 3 ile en çok 0,8 mm. Üçgen ters dönerse sıradaki, daha sıkısı.
+TUCK_ROOT_WEIGHTS = (3.0, 30.0, 300.0)
 # Bundan büyük kayma akla yatkın değil: saç kullanılmaz. FLAME nüfusunda kafa boyunun (glabella–arka) std'si 7,5 mm.
 TUCK_MAX_M = 0.025
-# Kulağın yeri (ear_shift): kepçenin dışa bakan vertex'leri taramanın deri noktalarına yalnız ötelemeyle oturtulur.
-# FLAME kulağı gerçek kulağa benzemediği için en uzaktaki vertex'ler (1 − EAR_KEEP) sayılmaz. Eren'in iki taramasında
-# dört kulağın üçü 0,8–0,9 mm artıkla oturdu (kepçenin %87–90'ı 3 mm içinde), hedefler 3,7–7,1 mm; ilk taramanın az
-# görülen sol kulağı 1,24 mm ve %74: ona uyulmaz. Taramadan yer alınmayınca kulak komşu derinin kaymasına uyuyordu ve
-# ikinci taramada sağ kulak gerçek yerinden uzaklaşıyordu (6,5 → 14 mm).
-EAR_KEEP = 0.7
-EAR_REACH_M = 0.012
-EAR_NEAR_M = 0.003
-EAR_MAX_RESIDUAL_M = 0.001
-EAR_MIN_SHARE = 0.8
-# Kulağın EAR_AROUND_M çevresinde bundan az deri noktası varsa kulak görünmüyordur (saç örtüyor); bulunan yer bundan
-# uzaksa eşleme yanlıştır (nüfusta kulağın yeri birkaç mm oynar). İkisinde de kulak komşu deriye uyar.
-EAR_AROUND_M = 0.055
-EAR_MIN_POINTS = 500
-EAR_MAX_SHIFT_M = 0.015
-EAR_WEIGHT = 1.0e4  # kulağın bilinen yeri, çevresindeki deriden çok daha güvenilir: tam tutulur
 PUSH_ROUNDS = 4  # son denetimde itme: tur başına en yakın üçgen yeniden bulunur
+BESIDE_M = 4e-3  # katmanın en yakın yeri noktanın yanına bundan uzaksa nokta katmanın altında değildir
 PUSH_TOLERANCE = 1e-5  # bundan az eksik pay itilmez, bundan sığ nokta içeride sayılmaz (sayısal gürültü)
 
 
@@ -181,6 +200,7 @@ class HairSurface:
     )
     point_colors: np.ndarray | None = None  # (M, 3) uint8 sRGB (video tonu)
     skin_points: np.ndarray | None = None  # (M, 3) deri kanıtı (skin_evidence); None: yok
+    skin_normals: np.ndarray | None = None  # (M, 3) birim, dışa bakan; None: yok (kulak oturtulmaz)
 
 
 @dataclass
@@ -194,6 +214,37 @@ class HairMesh:
     # (V, 3) metre: kafanın vertex'lerine eklenecek kayma (tuck_scalp). Katman bu kafanın üstüne kuruludur; ikisi birlikte
     # kullanılır. None: kafa aynen
     head_offset: np.ndarray | None = None
+    alpha: np.ndarray | None = None  # (N,) float32 [0, 1]: saç çizgisinin dışında 0'a iner; None: opak
+    line_distance: np.ndarray | None = None  # (N,) metre: saç çizgisine yüzey üzerinden uzaklık, + dışarıda (deri)
+    # Doku aşaması doldurur (hair_texture.texture_hair); None: vertex rengi
+    uvs: np.ndarray | None = None  # (N, 2) float32, glTF kuralı
+    texture_jpeg: bytes | None = None
+    # Dokunun kaynağı: taramanın iş klasörü ve kareleri (views.ScanView). None: doku yapılamaz
+    scan: tuple[Path, list[Any]] | None = None
+
+    def opaque(self) -> HairMesh:
+        """Dokusuz yedek: vertex renkli, opak katman. Saç çizgisinin dışındaki saydam şerit kesilir."""
+        if self.alpha is None:
+            return self
+        keep = (self.alpha[self.faces] >= 0.5).all(axis=1)
+        v, f, used = _compact(self.vertices, self.faces[keep])
+        return HairMesh(v, f, self.colors[used], self.info, self.head_offset)
+
+    def distance_to_line(self, points: np.ndarray, normals: np.ndarray) -> np.ndarray:
+        """(K,) metre: kafanın yüzeyindeki noktanın (normals: kafanınki) saç çizgisine uzaklığı, + dışarıda (deri).
+        Katmanın kenarından ötede uzaklık büyüyerek sürer."""
+        import open3d as o3d
+
+        assert self.line_distance is not None
+        p = np.asarray(points, np.float32)
+        ans = _scene(self.vertices, self.faces).compute_closest_points(o3d.core.Tensor(p))
+        uv = ans["primitive_uvs"].numpy()
+        corners = np.asarray(self.faces)[ans["primitive_ids"].numpy().astype(np.int64)]
+        bary = np.stack([1.0 - uv[:, 0] - uv[:, 1], uv[:, 0], uv[:, 1]], axis=1)
+        line = np.einsum("ij,ij->i", bary, np.asarray(self.line_distance, np.float64)[corners])
+        up = ans["points"].numpy() - p
+        aside = np.linalg.norm(up - np.einsum("ij,ij->i", up, normals)[:, None] * normals, axis=1)
+        return line + np.maximum(aside - BESIDE_M, 0.0)
 
 
 @dataclass
@@ -290,19 +341,61 @@ def _pinna(template: np.ndarray, faces: np.ndarray) -> np.ndarray:
     return box & (longest > 0.0) & (longest < PINNA_MAX_EDGE_M)
 
 
-def _distance_to_boundary(v: np.ndarray, f: np.ndarray, limit: float) -> np.ndarray:
-    """(N,) yüzey üzerinden (kenar uzunluklarıyla) en yakın sınır vertex'ine uzaklık, en çok limit."""
+def _surface_distance(
+    v: np.ndarray, f: np.ndarray, sources: np.ndarray, limit: float, start: np.ndarray | None = None
+) -> np.ndarray:
+    """(N,) yüzey üzerinden (kenar uzunluklarıyla) en yakın kaynak vertex'e uzaklık, en çok limit. start: kaynakların
+    başlangıç uzaklığı (yoksa 0)."""
     import scipy.sparse as sp
     from scipy.sparse.csgraph import dijkstra
 
-    b = _boundary_vertices(f)
-    if not len(b):
-        return np.full(len(v), limit)
+    n = len(v)
+    src = np.asarray(sources, np.int64)
+    if not len(src):
+        return np.full(n, limit)
     e = _edges(f)
-    w = np.linalg.norm(v[e[:, 0]] - v[e[:, 1]], axis=1)
-    g = sp.coo_matrix((w, (e[:, 0], e[:, 1])), shape=(len(v), len(v))).tocsr()
-    d = dijkstra(g, directed=False, indices=b, min_only=True, limit=limit)
-    return np.minimum(np.asarray(d, np.float64).reshape(-1), limit)
+    # Ek düğüm n: her kaynağa başlangıç uzaklığı kadar kenar (0 seyrek çizgede kenar sayılmaz)
+    first = np.zeros(len(src)) if start is None else np.asarray(start, np.float64)
+    w = np.concatenate([np.linalg.norm(v[e[:, 0]] - v[e[:, 1]], axis=1), np.maximum(first, 1e-12)])
+    rows = np.concatenate([e[:, 0], np.full(len(src), n)])
+    g = sp.coo_matrix((w, (rows, np.concatenate([e[:, 1], src]))), shape=(n + 1, n + 1)).tocsr()
+    d = dijkstra(g, directed=False, indices=n, limit=limit)[:n]
+    return np.minimum(np.asarray(d, np.float64), limit)
+
+
+def _signed_line_distance(v: np.ndarray, f: np.ndarray, u: np.ndarray, limit: float) -> np.ndarray:
+    """(N,) vertex alanı u'nun 0,5 eğrisine yüzey üzerinden uzaklık (metre, − u > 0,5 tarafında), en çok limit."""
+    e = _edges(f)
+    a, b = e[:, 0], e[:, 1]
+    cross = (u[a] >= 0.5) != (u[b] >= 0.5)
+    a, b = a[cross], b[cross]
+    length = np.linalg.norm(v[a] - v[b], axis=1)
+    at = np.abs(u[a] - 0.5) / np.maximum(np.abs(u[a] - u[b]), 1e-12)  # eğri kenarı a'dan bu oranda keser
+    start = np.full(len(v), np.inf)
+    np.minimum.at(start, a, at * length)
+    np.minimum.at(start, b, (1.0 - at) * length)
+    src = np.flatnonzero(np.isfinite(start))
+    d = _surface_distance(v, f, src, limit, start[src])
+    return np.where(u >= 0.5, -d, d)
+
+
+def _smooth_on_surface(
+    v: np.ndarray, f: np.ndarray, x: np.ndarray, scale: float, weight: np.ndarray | None = None
+) -> np.ndarray:
+    """Vertex alanını (N,) ya da (N, C) yüzeyde ~scale metre yayılımla yumuşatır. weight: verinin güveni (yoksa 1);
+    ağırlığı 0 olan yer çevresinden dolar."""
+    import scipy.sparse as sp
+    import scipy.sparse.linalg as spla
+
+    e = _edges(f)
+    h2 = np.maximum(((v[e[:, 0]] - v[e[:, 1]]) ** 2).sum(axis=1), 1e-12)
+    # Altı komşulu düzgün üçgen örgüde Σ_j (u_j − u_i) / h² = 1,5 Δu
+    adj = sp.coo_matrix((1.0 / (1.5 * h2), (e[:, 0], e[:, 1])), shape=(len(v), len(v))).tocsr()
+    adj = adj + adj.T
+    lap = sp.diags(np.asarray(adj.sum(axis=1)).reshape(-1)) - adj
+    w = np.ones(len(v)) if weight is None else np.asarray(weight, np.float64)
+    rhs = w * x if x.ndim == 1 else w[:, None] * x
+    return spla.splu((sp.diags(w + 1e-9) + 0.5 * scale**2 * lap).tocsc()).solve(np.ascontiguousarray(rhs))
 
 
 def _smoothstep(x: np.ndarray) -> np.ndarray:
@@ -333,14 +426,15 @@ def signed_distance(points: np.ndarray, v: np.ndarray, f: np.ndarray) -> np.ndar
 
 
 def push_out(
-    points: np.ndarray, v: np.ndarray, f: np.ndarray, margin: float
+    points: np.ndarray, v: np.ndarray, f: np.ndarray, margin: float | np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Mesh'in margin'den yakınındaki ya da içindeki noktaları en yakın üçgenin normali boyunca margin'e iter. Tur
-    başına yeniden ölçülür (içbükey yerde en yakın üçgen değişir). Dönen: itilmiş noktalar ve nokta başına toplam
-    itme (birim mesh'in)."""
+    """Mesh'in margin'den (skaler ya da nokta başına) yakınındaki ya da içindeki noktaları en yakın üçgenin normali
+    boyunca margin'e iter. Tur başına yeniden ölçülür (içbükey yerde en yakın üçgen değişir). Dönen: itilmiş noktalar
+    ve nokta başına toplam itme (birim mesh'in)."""
     import open3d as o3d
 
     out = np.array(points, np.float64, copy=True)
+    margin = np.broadcast_to(np.asarray(margin, np.float64), (len(out),))
     total = np.zeros(len(out))
     scene = _scene(v, f)
     for _ in range(PUSH_ROUNDS):
@@ -352,7 +446,7 @@ def push_out(
         need = sd < margin - PUSH_TOLERANCE
         if not need.any():
             break
-        step = margin - sd[need]
+        step = margin[need] - sd[need]
         out[need] += step[:, None] * n[need]
         total[need] += step
     return out, total
@@ -413,6 +507,32 @@ def _graph_laplacian(faces: np.ndarray, members: np.ndarray, n_verts: int) -> An
     adj.data[:] = 1.0
     deg = np.asarray(adj.sum(axis=1)).reshape(-1)
     return sp.diags(deg) - adj
+
+
+def linear_deviation(v: np.ndarray, f: np.ndarray) -> Any:
+    """(V × V) seyrek: değerin, komşularının teğet düzlemdeki doğrusal tahmininden farkı. Doğrusal alanda 0'dır (düzgün
+    gerilme pürüz sayılmaz); f'de olmayan vertex'in satırı boş."""
+    import scipy.sparse as sp
+
+    nv = len(v)
+    e = _edges(f)
+    i, j = np.concatenate([e[:, 0], e[:, 1]]), np.concatenate([e[:, 1], e[:, 0]])
+    n = _vertex_normals(v, f)
+    axis = np.where(np.abs(n[:, [0]]) < 0.9, [[1.0, 0.0, 0.0]], [[0.0, 1.0, 0.0]])
+    t1 = np.cross(n, axis)
+    t1 /= np.maximum(np.linalg.norm(t1, axis=1, keepdims=True), 1e-12)
+    t2 = np.cross(n, t1)
+    d = v[j] - v[i]
+    row = np.stack([np.ones(len(i)), (d * t1[i]).sum(axis=1), (d * t2[i]).sum(axis=1)], axis=1)
+    normal = np.zeros((nv, 3, 3))
+    np.add.at(normal, i, row[:, :, None] * row[:, None, :])
+    ridge = 0.02 * (normal[:, 1, 1] + normal[:, 2, 2])  # komşusu az ya da bir doğrudaki vertex'te eğim 0'a yaklaşır
+    normal[:, 1, 1] += ridge
+    normal[:, 2, 2] += ridge
+    has = normal[:, 0, 0] > 0
+    normal[~has] = np.eye(3)
+    weight = np.einsum("ij,ij->i", np.linalg.inv(normal)[i, 0], row)
+    return (sp.diags(has.astype(np.float64)) - sp.coo_matrix((weight, (i, j)), shape=(nv, nv))).tocsr()
 
 
 def harmonic_fill(
@@ -598,21 +718,18 @@ def surface_confidence(
 
 
 def skin_evidence(points: np.ndarray, hair_vote: np.ndarray, colors: np.ndarray) -> np.ndarray:
-    """(M, 3) saçsız oylu ve rengi (a*, b*) deriye yakın tarama noktaları (SKIN_VOXEL_M vokselinde bir nokta). Deri
-    rengi saçsız noktaların medyanı; silüet kenarının renksiz açık noktaları deri sayılmaz."""
+    """(M,) saçsız oylu ve rengi (a*, b*) deriye yakın tarama noktalarının satırları (SKIN_VOXEL_M vokselinde bir nokta).
+    Deri rengi saçsız noktaların medyanı; silüet kenarının renksiz açık noktaları deri sayılmaz."""
     with np.errstate(invalid="ignore"):
-        nonhair = np.isfinite(hair_vote) & (hair_vote < HAIR_VOTE_MIN)
-    if not nonhair.any():
-        return np.zeros((0, 3))
-    pts = np.asarray(points, np.float64)[nonhair]
-    ab = _lab(np.asarray(colors)[nonhair])[:, 1:]
+        rows = np.flatnonzero(np.isfinite(hair_vote) & (hair_vote < HAIR_VOTE_MIN))
+    if not len(rows):
+        return rows
+    ab = _lab(np.asarray(colors)[rows])[:, 1:]
     ref = np.median(ab, axis=0)
     limit = max(SKIN_AB_FLOOR, SKIN_AB_RATIO * float(np.linalg.norm(ref)))
-    pts = pts[np.linalg.norm(ab - ref, axis=1) < limit]
-    if not len(pts):
-        return pts
-    _, first = np.unique(np.floor(pts / SKIN_VOXEL_M).astype(np.int64), axis=0, return_index=True)
-    return pts[np.sort(first)]
+    rows = rows[np.linalg.norm(ab - ref, axis=1) < limit]
+    voxel = np.floor(np.asarray(points, np.float64)[rows] / SKIN_VOXEL_M).astype(np.int64)
+    return rows[np.sort(np.unique(voxel, axis=0, return_index=True)[1])]
 
 
 def observed_hair(
@@ -625,10 +742,12 @@ def observed_hair(
     head_center: np.ndarray,
     camera_centers: np.ndarray | None = None,
     target_faces: int = TARGET_FACES,
+    normals: np.ndarray | None = None,
 ) -> HairSurface:
     """Poisson yüzeyinin saç bölgesi, kanonik çerçevede. points: tarama noktaları (kanonik), hair_vote: (N,) saç oyu
     (NaN = oysuz), colors: (N, 3) uint8; eye_centers (E, 3) kaş bölgesi, head_center üçgen yönü denetimi için
-    (oturtmadan, kanonik); camera_centers (C, 3) güvenin bakış açısı için (kanonik; yoksa bakılmaz)."""
+    (oturtmadan, kanonik); camera_centers (C, 3) güvenin bakış açısı için (kanonik; yoksa bakılmaz); normals: (N, 3)
+    noktaların normali (kanonik; yoksa deri kanıtı normalsizdir)."""
     import open3d as o3d
     from scipy.spatial import cKDTree
 
@@ -688,6 +807,8 @@ def observed_hair(
     edge_d = cKDTree(edge).query(sv, k=1)[0] if len(edge) else np.full(len(sv), np.inf)
     conf = surface_confidence(sv, sf, hair_pts, camera_centers, edge_d)
     skin = skin_evidence(points, hair_vote, colors)
+    skin_pts = np.asarray(points, np.float64)[skin]
+    skin_n = None if normals is None else np.asarray(normals, np.float64)[skin]
     info = {
         "poisson_faces": len(T),
         "hair_faces": int(hair_f.sum()),
@@ -704,66 +825,30 @@ def observed_hair(
         "skin_points": len(skin),
         "seconds": round(time.perf_counter() - t0, 2),
     }
-    return HairSurface(sv, sf, col, info, conf, vox_pts, vox_col, skin)
+    return HairSurface(sv, sf, col, info, conf, vox_pts, vox_col, skin_pts, skin_n)
 
 
 # ---------------------------------------------------------------- başın arkası ve kulaklar
 
 
-def ear_shift(ear: np.ndarray, skin_points: np.ndarray) -> np.ndarray | None:
-    """(3,) kulağı (kepçenin dışa bakan vertex'leri) taramadaki yerine götüren öteleme, metre. Kırpılmış en yakın nokta
-    eşlemesi, birkaç başlangıçtan en az artıklısı. Kulak taramada net değilse (az nokta, büyük artık) ya da yeri akla
-    yatkın değilse None."""
-    from itertools import product
-
-    from scipy.spatial import cKDTree
-
-    if not len(ear) or not len(skin_points):
-        return None
-    pts = np.asarray(skin_points, np.float64)
-    pts = pts[np.linalg.norm(pts - ear.mean(axis=0), axis=1) < EAR_AROUND_M]
-    if len(pts) < EAR_MIN_POINTS:
-        return None
-    tree = cKDTree(pts)
-    n_keep = max(1, int(EAR_KEEP * len(ear)))
-    best, best_residual, best_share = np.zeros(3), np.inf, 0.0
-    for start in product((-0.006, 0.0, 0.006), (-0.01, 0.0, 0.01), (-0.012, -0.006, 0.0, 0.006, 0.012)):
-        shift = np.array(start)
-        for _ in range(60):
-            d, nn = tree.query(ear + shift)
-            near = np.argsort(d)[:n_keep]
-            near = near[d[near] < EAR_REACH_M]
-            if len(near) < 0.3 * len(ear):
-                break
-            step = (pts[nn[near]] - ear[near] - shift).mean(axis=0)
-            shift += step
-            if np.linalg.norm(step) < 2e-5:
-                break
-        d = np.minimum(tree.query(ear + shift)[0], EAR_REACH_M)
-        residual = float(np.sort(d)[:n_keep].mean())
-        if residual < best_residual:
-            best, best_residual, best_share = shift, residual, float((d < EAR_NEAR_M).mean())
-    clear = best_residual <= EAR_MAX_RESIDUAL_M and best_share >= EAR_MIN_SHARE
-    return best if clear and np.linalg.norm(best) <= EAR_MAX_SHIFT_M else None
-
-
 def tuck_scalp(
     surface: HairSurface, flame_vertices: np.ndarray, flame_faces: np.ndarray
 ) -> tuple[np.ndarray, dict[str, Any]]:
-    """Arkada gözlenen saçın içinde kaldığı kafa derisini saçın altına indirir, kulakları taramadaki yerine götürür.
-    Dönen: (V, 3) vertex'lere eklenecek kayma (metre) ve rapor.
+    """Arkada gözlenen saçın içinde kaldığı kafa derisini saçın altına indirir, kulakları taramadaki yerine ve biçimine
+    getirir. Dönen: (V, 3) vertex'lere eklenecek kayma (metre) ve rapor.
 
-    En küçük kareler: min Σ w (n·u − hedef)² + bükülme · |Laplace(u)|². Bükülme TUCK_SMOOTHING'dir, pürüz kalırsa
-    katları. Hedef, kafa derisinin gözlenen saçın TUCK_CLEARANCE_M altında olmasıdır (zaten altındaysa 0); ağırlığı saçın
-    güveni. Kulak kepçesi tek parça öteler, biçimi bozulmaz: taramadaki yerine gider (ear_shift), kulak taramada net
-    değilse komşu deriye uyar. Yüz, göz bölgesi, başın ön yarısı ve boynun altı tam 0 kayar. Kayma TUCK_MAX_M'yi aşarsa
-    ValueError."""
+    En küçük kareler: min Σ w (n·u − hedef)² + bükülme · |u − komşuların doğrusal tahmini|². Bükülme TUCK_SMOOTHING'dir,
+    pürüz kalırsa katları. Hedef, kafa derisinin gözlenen saçın TUCK_CLEARANCE_M altında olmasıdır (zaten altındaysa 0);
+    ağırlığı saçın güveni. Kepçenin kayması bilinir (ears.fit_ears), kökü oturan yerine TUCK_ROOT_WEIGHTS ile bağlıdır,
+    çevredeki deri ona yumuşakça uyar; kulak taramaya oturmadıysa tek parça, biçimi bozulmadan komşu deriyi izler. Yüz,
+    göz bölgesi, başın ön yarısı ve boynun altı tam 0 kayar. Derinin kayması TUCK_MAX_M'yi aşarsa ValueError."""
     import scipy.sparse as sp
     import scipy.sparse.linalg as spla
 
     from app.eval.likeness import REGIONS, flame_region_labels
     from app.pipeline.fitting.eyelids import EYEBALL_FIRST_VERTEX
     from app.pipeline.flame.model import load_flame_data
+    from app.pipeline.scan.ears import _face_normals, fit_ears
 
     data = load_flame_data()
     tmpl = data.v_template.astype(np.float64)
@@ -772,9 +857,18 @@ def tuck_scalp(
     head_f = head_f[(head_f < EYEBALL_FIRST_VERTEX).all(axis=1)]
     nv = len(fv)
     head = np.arange(nv) < EYEBALL_FIRST_VERTEX
+    ear_fits = fit_ears(fv, head_f, surface.skin_points, surface.skin_normals)
     pinna = _pinna(tmpl, head_f)
-    # kepçe bir halka çevresiyle birlikte tek parça öteler: kenarındaki ince üçgenler ters dönmesin
-    ears = pinna | (head & (_adjacency(head_f, nv) @ pinna.astype(np.float64) > 0))
+    ears = np.zeros(nv, bool)
+    known, goal = np.zeros((nv, 3)), np.zeros((nv, 3))  # oturan kulağın kayması: kepçe (sabit) ve kök (hedef)
+    root = np.zeros(nv, bool)
+    for fit in ear_fits:
+        ears[fit.ids] = True
+        if fit.move is not None:
+            inner = pinna[fit.ids]
+            known[fit.ids[inner]] = fit.move[inner]
+            goal[fit.ids[~inner]] = fit.move[~inner]
+            root[fit.ids[~inner]] = True
     face_ids = [REGIONS.index(r) for r in ("alin", "yanak", "burun", "dudak", "goz_cevresi")]
     face = np.isin(flame_region_labels(), face_ids) | _eye_region(tmpl, data.j_regressor)
     rel = fv - fv[head].mean(axis=0)
@@ -794,57 +888,63 @@ def tuck_scalp(
         rows, height = rows[ok], height[ok]
     target = np.zeros(nv)
     target[rows] = np.minimum(height - TUCK_CLEARANCE_M, 0.0)
-    left = tmpl[:, 0] > 0
-    ear_goals: list[np.ndarray | None] = []
-    for side, outward in ((left, 1.0), (~left, -1.0)):
-        ear = fv[pinna & side & (outward * normals[:, 0] > 0.2)]
-        ear_goals.append(None if surface.skin_points is None else ear_shift(ear, surface.skin_points))
-    offset = np.zeros((nv, 3))
-    smoothing = TUCK_SMOOTHING
-    if target.any() or any(goal is not None for goal in ear_goals):
+    offset = known.copy()
+    smoothing, root_weight = TUCK_SMOOTHING, TUCK_ROOT_WEIGHTS[0]
+    if target.any() or known.any():
         conf = np.ones(len(surface.vertices)) if surface.confidence is None else surface.confidence
         obs_f = np.asarray(surface.faces, np.int64)
         weight = np.zeros(nv)
         weight[rows] = np.einsum("ij,ij->i", hits.bary[rows], np.asarray(conf)[obs_f[hits.tri[rows]]])
-        free = skin & (az > TUCK_FREE_AZ_DEG) & (el > TUCK_FREE_MIN_EL_DEG)
+        free = (skin & (az > TUCK_FREE_AZ_DEG) & (el > TUCK_FREE_MIN_EL_DEG)) | root
 
-        # Değişkenler: serbest vertex başına bir kayma, kulak başına bir öteleme. Öbür vertex'lerin satırı boş: 0 kayar.
+        # Değişkenler: serbest vertex başına bir kayma, oturmayan kulak başına bir öteleme. Oturan kepçeninki bilinir;
+        # öbür vertex'lerin satırı boş: 0 kayar.
         mover = np.full(nv, -1)
+        mover[free] = np.arange(int(free.sum()))
         n_free = int(free.sum())
-        mover[free] = np.arange(n_free)
-        mover[ears & left] = n_free
-        mover[ears & ~left] = n_free + 1
+        for fit in ear_fits:
+            if fit.move is None:
+                mover[fit.ids] = n_free
+                n_free += 1
         moving = np.flatnonzero(mover >= 0)
-        expand = sp.coo_matrix(
-            (np.ones(len(moving)), (moving, mover[moving])), shape=(nv, n_free + 2)
-        ).tocsr()
-        lap = _graph_laplacian(head_f, head, nv)
-        lap = sp.diags(1.0 / np.maximum(np.asarray(lap.diagonal()), 1.0)) @ lap
-        bend = lap @ expand
+        expand = sp.coo_matrix((np.ones(len(moving)), (moving, mover[moving])), shape=(nv, n_free)).tocsr()
+        rough = linear_deviation(fv, head_f)
+        bend = rough @ expand
         along = sp.hstack([sp.diags(normals[:, k]) @ expand for k in range(3)]).tocsr()  # n·u
-        hold = np.zeros(n_free + 2)
-        goal_u = np.zeros((3, n_free + 2))
-        for col, goal in enumerate(ear_goals, start=n_free):
-            if goal is not None:
-                hold[col] = EAR_WEIGHT
-                goal_u[:, col] = goal
         data_lhs = along.T @ sp.diags(weight) @ along
-        rhs = along.T @ (weight * target) + (hold * goal_u).ravel()
-        for smoothing in TUCK_SMOOTHING * 2.0 ** np.arange(TUCK_SMOOTHING_ROUNDS):
-            stiff = smoothing * (bend.T @ bend) + sp.diags(hold + 1e-5)  # verisiz yer çok zayıf 0'a
-            u = spla.spsolve((data_lhs + sp.block_diag([stiff] * 3)).tocsc(), rhs).reshape(3, -1)
-            offset = np.stack([expand @ u[k] for k in range(3)], axis=1)
-            if np.linalg.norm(lap @ offset, axis=1).max() <= TUCK_MAX_ROUGH_M:
+        data_rhs = along.T @ (weight * target)
+        pull = np.concatenate([bend.T @ (rough @ known[:, k]) for k in range(3)])
+        rooted = expand.T @ sp.diags(root.astype(np.float64)) @ expand
+        neck = np.clip((el - TUCK_NECK_EL_DEG[0]) / (TUCK_NECK_EL_DEG[1] - TUCK_NECK_EL_DEG[0]), 0.0, 1.0)
+        hold = 1e-5 * sp.identity(n_free)  # verisiz yer çok zayıf 0'a
+        hold = hold + expand.T @ sp.diags(TUCK_NECK_HOLD * neck * (free & ~ears)) @ expand
+        root_rhs = np.concatenate([expand.T @ goal[:, k] for k in range(3)])
+        # pürüz, kulağın kökünden uzakta ölçülür: oradaki bükülme kulağın kendi kaymasıdır, katılıkla azalmaz
+        smooth = free & ~ears & ~(_adjacency(head_f, nv) @ ears.astype(np.float64) > 0)
+        seam = head_f[ears[head_f].any(axis=1) & ~pinna[head_f].all(axis=1)]  # kök ve kulağa değen deri
+        for root_weight in TUCK_ROOT_WEIGHTS:
+            for smoothing in TUCK_SMOOTHING * 2.0 ** np.arange(TUCK_SMOOTHING_ROUNDS):
+                stiff = smoothing * (bend.T @ bend) + hold + root_weight * rooted
+                u = spla.spsolve(
+                    (data_lhs + sp.block_diag([stiff] * 3)).tocsc(),
+                    data_rhs + root_weight * root_rhs - smoothing * pull,
+                ).reshape(3, -1)
+                offset = known + np.stack([expand @ u[k] for k in range(3)], axis=1)
+                if np.linalg.norm(rough @ offset, axis=1)[smooth].max() <= TUCK_MAX_ROUGH_M:
+                    break
+            if (np.einsum("ij,ij->i", _face_normals(fv, seam), _face_normals(fv + offset, seam)) > 0).all():
                 break
     size = np.linalg.norm(offset, axis=1)
-    if not size.max() <= TUCK_MAX_M:  # NaN da buraya düşer
-        raise ValueError(f"arka kafa derisi kayması akla yatkın değil: en çok {size.max() * 1000:.1f} mm")
+    if not size[~ears].max() <= TUCK_MAX_M:  # NaN da buraya düşer
+        raise ValueError(f"arka kafa derisi kayması akla yatkın değil: en çok {size[~ears].max() * 1000:.1f} mm")
     info = {
-        "tuck_max_mm": round(float(size.max()) * 1000.0, 1),
+        "tuck_max_mm": round(float(size[~ears].max()) * 1000.0, 1),
         "tuck_vertices": int((size > 5e-5).sum()),
         "tuck_smoothing": float(smoothing),
-        "ear_shift_mm": [round(float(size[ears & side].max()) * 1000.0, 1) for side in (left, ~left)],
-        "ear_from_scan": [goal is not None for goal in ear_goals],
+        "ear_root_weight": float(root_weight),
+        "ear_shift_mm": [round(float(size[fit.ids].max()) * 1000.0, 1) for fit in ear_fits],
+        "ear_from_scan": [fit.move is not None for fit in ear_fits],
+        "ears": [fit.info for fit in ear_fits],
     }
     return offset, info
 
@@ -878,10 +978,11 @@ def build_hair(
     surface: HairSurface,
     flame_vertices: np.ndarray,
     flame_faces: np.ndarray,
-    margin: float = SCALP_MARGIN_M,
+    hair_probability: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None,
 ) -> HairMesh:
-    """Gözlenen saç yüzeyi + oturtmanın kafası → kafa derisinin üstünde düzgün saç katmanı (HairMesh). Hepsi kanonik
-    çerçeve, metre."""
+    """Gözlenen saç yüzeyi + oturtmanın kafası → kafa derisinin üstünde düzgün, kenarı saydamlaşan saç katmanı
+    (HairMesh). hair_probability: (noktalar, normaller) → [0, 1] saç olasılığı, görülmeyende NaN (views.hair_probability);
+    yoksa ya da hata verirse saç çizgisi yalnız gözlenen yüzeyden. Hepsi kanonik çerçeve, metre."""
     import open3d as o3d
     from scipy.spatial import cKDTree
 
@@ -927,14 +1028,18 @@ def build_hair(
     ear_z = float(ear_v[:, 2].mean()) if len(ear_v) else float(center[2])
     brow_y = float(fv[eyes & head, 1].max()) if (eyes & head).any() else float(center[1])
 
-    # 2. Kafa derisi bölgesi: gözlenen saçın altındaki ya da dolguya açık FLAME vertex'lerine değen üçgenler, Loop.
+    # 2. Kafa derisi bölgesi: gözlenen saçın altındaki ya da dolguya açık FLAME vertex'leri ve çevrelerinde CAP_RINGS
+    #    halka (saç çizgisinin dışındaki şerit yüze taşar); göz ve kulak kepçesi hariç. Loop ile inceltilir.
     obs_scene = _scene(obs_v, obs_f)
     flame_hits = hair_under(fv, _vertex_normals(fv, head_f), obs_scene, REACH_OUT_M, REACH_IN_M)
     seed = head & (
         (flame_hits.has & (hard_obs < 0.5) & ~pinna)
         | ((hard_fill < 0.5) & (fv[:, 1] >= nape_y - SHELL_FRONT_MARGIN_M))
     )
-    region_f = head_f[seed[head_f].any(axis=1)]
+    ring = _adjacency(head_f, nv)
+    for _ in range(CAP_RINGS):
+        seed |= (ring @ seed.astype(np.float64) > 0) & head & ~eyes
+    region_f = head_f[seed[head_f].all(axis=1) & ~pinna[head_f].any(axis=1)]
     if not len(region_f):
         raise RuntimeError("saç katmanı için kafa derisi bölgesi boş")
     rv, rf, _ = _compact(fv, region_f)
@@ -955,27 +1060,34 @@ def build_hair(
     def at_flame(x: np.ndarray) -> np.ndarray:
         return np.einsum("ij,ij->i", bary, x[near_f])
 
-    obs_ok = (at_flame(hard_obs) < 0.5) & ~pinna[near_f].any(axis=1)
     fill_ok = (
         (at_flame(hard_fill) < 0.5)
         & (bv[:, 1] >= nape_y)
         & ((bv[:, 2] <= ear_z + SHELL_FRONT_MARGIN_M) | (bv[:, 1] >= brow_y))
     )
 
-    # 3. Katman: gözlenen saçın altı + deri kanıtı olmayan görülmeyen kafa derisi.
+    # 3. Üyelik (gözlenen saçın altı + deri kanıtı olmayan görülmeyen kafa derisi), saç çizgisi ve katman.
     hits = hair_under(bv, bn, obs_scene, REACH_OUT_M, REACH_IN_M)
-    observed = hits.has & obs_ok
+    observed = hits.has & (at_flame(hard_obs) < 0.5)
     skin = (
         cKDTree(skin_pts).query(bv, k=1, distance_upper_bound=SKIN_SUPPORT_M)[0] < SKIN_SUPPORT_M
         if len(skin_pts)
         else np.zeros(len(bv), bool)
     )
     member = observed | (fill_ok & ~skin)
-    cap_f = _keep_large_pieces(bv, bf[member[bf].all(axis=1)])
+    member_f = _keep_large_pieces(bv, bf[member[bf].all(axis=1)])
+    if not len(member_f):
+        raise RuntimeError("saç katmanı boş")
+    member = np.zeros(len(bv), bool)
+    member[member_f] = True
+    probability = _edge_probability(bv, bf, bn, member, np.where(hits.has, -hits.s, 0.0), hair_probability)
+    line_d = _signed_line_distance(bv, bf, probability, 10.0 * EDGE_BAND_M)
+    cap_f = _keep_large_pieces(bv, bf[(line_d < EDGE_BAND_M)[bf].all(axis=1)])
     if not len(cap_f):
         raise RuntimeError("saç katmanı boş")
     base_v, cap_f, used = _compact(bv, cap_f)
-    cap_n = bn[used]
+    gap = _skin_gap(bv, bf, bn, line_d, surface)[used]
+    cap_n, line_d = bn[used], line_d[used]
     nc = len(used)
     has = observed[used]
     hit_tri = obs_f[hits.tri[used]]
@@ -998,34 +1110,31 @@ def build_hair(
         values[rows] = np.einsum("ik,ikc->ic", hit_bary[rows], obs_colors[hit_tri[rows]])
         known[rows] = True
 
-    # 4. Kalınlık zarı. Verisiz sınır vertex'inde hedef: komşusu ense çizgisinin altında kalan ensedir
-    #    (SHELL_NAPE_THICKNESS_M), öbürü dolgunun ucu (margin). Verili sınır (saç çizgisi) veriyle kalır.
-    in_cap = np.zeros(len(bv), bool)
-    in_cap[used] = True
-    below_nape = (~in_cap & (bv[:, 1] < nape_y)).astype(np.float64)
-    nape_edge = np.zeros(nc, bool)
-    edge_all = _boundary_vertices(cap_f)
-    bnd = edge_all[~has[edge_all]]
-    nape_edge[bnd] = (_adjacency(bf, len(bv))[used[bnd]] @ below_nape) > 0
-    edge_target = np.where(nape_edge, SHELL_NAPE_THICKNESS_M, margin)
-    w_total = weight.copy()
-    target = weight * thick_data
-    w_total[bnd] += EDGE_WEIGHT
-    target[bnd] += EDGE_WEIGHT * edge_target[bnd]
+    thick_data = np.maximum(thick_data - gap, 0.0)  # taramanın derisinden
+
+    # 4. Kalınlık zarı. Taranmamış kenar (ense, dolgunun ucu) SHELL_EDGE_THICKNESS_M'ye çekilir; verili saç çizgisi
+    #    verinin kalınlığını sürdürür. Çizginin dışında katman kafa derisine iner (EDGE_RAMP_M).
+    far = _surface_distance(base_v, cap_f, rows, EDGE_BAND_M) >= EDGE_BAND_M
+    rim = far & (line_d > -EDGE_RIM_M)
+    w_total = weight + EDGE_WEIGHT * rim
+    target = weight * thick_data + EDGE_WEIGHT * SHELL_EDGE_THICKNESS_M * rim
     fallback = float(np.median(thick_data[has])) if has.any() else 0.005
     thick = smooth_thickness(
         cap_f,
         nc,
         w_total,
         np.where(w_total > 0, target / np.maximum(w_total, 1e-12), 0.0),
-        SMOOTHING,
+        SMOOTHING * 4.0 ** (CAP_SUBDIVISIONS - 2),
         fallback,
     )
-    edge_d = _distance_to_boundary(base_v, cap_f, EDGE_TAPER_M)
-    thick = margin + np.maximum(thick - margin, 0.0) * _smoothstep(edge_d / EDGE_TAPER_M)
+    margin = _edge_margin(line_d)
+    start, end = EDGE_RAMP_M
+    ramp = 1.0 - _smoothstep((line_d - start) / (end - start))
+    thick = margin + np.maximum(thick - margin, 0.0) * ramp
     hair_v = base_v + thick[:, None] * cap_n
+    rim_d = _surface_distance(base_v, cap_f, _boundary_vertices(cap_f), EDGE_FADE_M)
 
-    # 5. Renk: verisi olmayan yer harmonik dolar.
+    # 5. Vertex rengi (dokusuz yedek): verisi olmayan yer harmonik dolar.
     fallback_c = np.median(values[known], axis=0) if known.any() else np.full(3, 60.0)
     col = harmonic_fill(cap_f, known, values, ~known, fallback_c)
 
@@ -1033,9 +1142,19 @@ def build_hair(
     #    kalabilir) itilir; itme sallanırsa ona değen üçgen atılır.
     hair_v, push = push_out(hair_v, fv, head_f, margin)
     hair_v, cap_f2, kept = _drop_inside(hair_v, cap_f, fv, head_f)
-    col = col[kept]
-    final_sd = signed_distance(hair_v, fv, head_f)
+
+    # 7. Saydamlık; değiştiği yerde üçgenler küçülür (3,5 mm'lik üçgende geçiş testere dişi gibi görünür). Bölünen
+    #    kenarın ortası içbükey yerde kafa derisine yaklaşır: o da itilir.
+    out = np.concatenate([hair_v, col[kept], line_d[kept, None], rim_d[kept, None]], axis=1)
+    alpha = _edge_alpha(out[:, 6], out[:, 7])
+    for _ in range(EDGE_SPLITS):
+        cap_f2, parents = _split_fading_edges(cap_f2, alpha)
+        out = np.concatenate([out, out[parents].mean(axis=1)])
+        alpha = _edge_alpha(out[:, 6], out[:, 7])
+    out[:, :3], _ = push_out(out[:, :3], fv, head_f, _edge_margin(out[:, 6]))
+    final_sd = signed_distance(out[:, :3], fv, head_f)
     confident = has & (weight > 0.3)
+    on_line = np.abs(line_d) < 0.5 * EDGE_RIM_M
     info = {
         **{f"observed_{k}": v for k, v in surface.info.items() if k in ("vertices", "faces", "area_cm2")},
         "observed_inside_share": round(
@@ -1050,16 +1169,14 @@ def build_hair(
         ]
         if confident.any()
         else [],
-        "thickness_mm": [round(float(x) * 1000.0, 1) for x in np.percentile(thick, [10, 50, 90])],
-        "edge_thickness_mm": [
-            round(float(x) * 1000.0, 1) for x in np.percentile(thick[edge_all], [10, 50, 90])
+        "thickness_mm": [
+            round(float(x) * 1000.0, 1) for x in np.percentile(thick[line_d < 0], [10, 50, 90])
         ],
-        "edge_data_mm": [
-            round(float(x) * 1000.0, 1)
-            for x in np.percentile(thick_data[edge_all[has[edge_all]]], [10, 50, 90])
-        ]
-        if has[edge_all].any()
+        "skin_gap_mm": [round(float(x) * 1000.0, 1) for x in np.percentile(gap[line_d > 0], [10, 50, 90])]
+        if (line_d > 0).any()
         else [],
+        "line_thickness_mm": round(float(np.median(thick[on_line])) * 1000.0, 1) if on_line.any() else None,
+        "band_share": round(float((line_d > 0).mean()), 4),
         "color_filled_share": round(float(1.0 - known.mean()), 4),
         "nape_y_mm": round(nape_y * 1000.0, 1),
         "nape_source": nape_source,
@@ -1067,16 +1184,118 @@ def build_hair(
         "dropped_inside_vertices": int(nc - len(kept)),
         "inside_share": round(float(np.mean(final_sd < 0.0)), 4),
         "min_clearance_mm": round(float(final_sd.min()) * 1000.0, 2),
-        "vertices": len(hair_v),
+        "vertices": len(out),
         "faces": len(cap_f2),
         "seconds": round(time.perf_counter() - t0, 2),
     }
     return HairMesh(
-        vertices=hair_v.astype(np.float32),
+        vertices=out[:, :3].astype(np.float32),
         faces=cap_f2,
-        colors=np.clip(np.round(col), 0, 255).astype(np.uint8),
+        colors=np.clip(np.round(out[:, 3:6]), 0, 255).astype(np.uint8),
         info=info,
+        alpha=alpha.astype(np.float32),
+        line_distance=out[:, 6],
     )
+
+
+def _skin_height(
+    origins: np.ndarray, normals: np.ndarray, points: np.ndarray | None, point_normals: np.ndarray | None
+) -> np.ndarray:
+    """(N,) metre: normal boyunca taramanın derisi (SKIN_COLUMN_M silindirinde, normali uyan noktaların medyanı); yeterli
+    nokta yoksa NaN."""
+    from scipy.spatial import cKDTree
+
+    height = np.full(len(origins), np.nan)
+    if points is None or point_normals is None or not len(points) or not len(origins):
+        return height
+    pts, pn = np.asarray(points, np.float64), np.asarray(point_normals, np.float64)
+    for i, near in enumerate(cKDTree(pts).query_ball_point(origins, np.hypot(SKIN_REACH_M, SKIN_COLUMN_M))):
+        d = pts[near] - origins[i]
+        h = d @ normals[i]
+        ok = (np.einsum("ij,ij->i", d, d) - h * h < SKIN_COLUMN_M**2) & (np.abs(h) < SKIN_REACH_M)
+        ok &= pn[near] @ normals[i] > SKIN_MIN_COS
+        if int(ok.sum()) >= SKIN_MIN_POINTS:
+            height[i] = float(np.median(h[ok]))
+    return height
+
+
+def _skin_gap(
+    v: np.ndarray, f: np.ndarray, normals: np.ndarray, line_d: np.ndarray, surface: HairSurface
+) -> np.ndarray:
+    """(N,) metre: taramanın derisi modelin derisinden ne kadar dışarıda (+). Saç çizgisinin dışında ölçülür, saçın
+    altında SKIN_GAP_FADE_M'de 0'a söner."""
+    height = np.full(len(v), np.nan)
+    rows = np.flatnonzero(line_d > 0.5 * EDGE_RIM_M)
+    height[rows] = _skin_height(v[rows], normals[rows], surface.skin_points, surface.skin_normals)
+    seen = np.isfinite(height)
+    if not seen.any():
+        return np.zeros(len(v))
+    weight = np.where(seen, 1.0, 0.5 * (SKIN_GAP_SMOOTH_M / SKIN_GAP_FADE_M) ** 2)
+    return _smooth_on_surface(v, f, np.where(seen, height, 0.0), SKIN_GAP_SMOOTH_M, weight)
+
+
+def _edge_margin(line_d: np.ndarray) -> np.ndarray:
+    """(N,) katmanın kafa derisinden en az yüksekliği: içeride SCALP_MARGIN_M, saç çizgisinde ve dışında EDGE_MARGIN_M."""
+    return EDGE_MARGIN_M + (SCALP_MARGIN_M - EDGE_MARGIN_M) * _smoothstep(-line_d / EDGE_BAND_M)
+
+
+def _edge_alpha(line_d: np.ndarray, rim_d: np.ndarray) -> np.ndarray:
+    """(N,) opaklık: saç çizgisinin dışına EDGE_FADE_M'de, açık sınıra EDGE_RIM_M'de 0'a iner."""
+    return np.minimum(1.0 - _smoothstep(line_d / EDGE_FADE_M), _smoothstep(rim_d / EDGE_RIM_M))
+
+
+def _split_fading_edges(f: np.ndarray, alpha: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Saydamlığın değiştiği (iki ucu birden 0 ya da 1 olmayan) kenarları ortadan böler, komşu üçgenler de uyar: açık
+    kenar kalmaz. Dönen: üçgenler ve yeni vertex'lerin iki ucu (K, 2); yeni vertex'ler eskilerin arkasına eklenir."""
+    f = np.asarray(f, np.int64)
+    n = len(alpha)
+    e = _edges(f)
+    split = (alpha[e].min(axis=1) < 1.0) & (alpha[e].max(axis=1) > 0.0)
+    middle = np.full(len(e), -1)
+    middle[split] = n + np.arange(int(split.sum()))
+    ends = np.sort(np.stack([f, np.roll(f, -1, axis=1)], axis=2), axis=2)  # (F, 3 kenar, 2)
+    mid = middle[np.searchsorted(e[:, 0] * n + e[:, 1], ends[..., 0] * n + ends[..., 1])]
+    count = (mid >= 0).sum(axis=1)
+    # bir ya da iki bölünen kenarda üçgen döndürülür: bölünmeyen kenar(lar) sonda
+    turn = np.where(count == 1, np.argmax(mid >= 0, axis=1), 0)
+    turn = np.where(count == 2, (np.argmax(mid < 0, axis=1) + 1) % 3, turn)
+    order = (np.arange(3) + turn[:, None]) % 3
+    a, b, c = np.take_along_axis(f, order, axis=1).T
+    ab, bc, ca = np.take_along_axis(mid, order, axis=1).T
+    parts = [f[count == 0]]
+    for k, tris in (
+        (1, ((a, ab, c), (ab, b, c))),
+        (2, ((a, ab, bc), (ab, b, bc), (a, bc, c))),
+        (3, ((a, ab, ca), (ab, b, bc), (ca, bc, c), (ab, bc, ca))),
+    ):
+        sel = count == k
+        parts += [np.stack([x[sel] for x in tri], axis=1) for tri in tris]
+    return np.concatenate(parts), e[split]
+
+
+def _edge_probability(
+    v: np.ndarray,
+    f: np.ndarray,
+    normals: np.ndarray,
+    member: np.ndarray,
+    height: np.ndarray,
+    hair_probability: Callable[[np.ndarray, np.ndarray], np.ndarray] | None,
+) -> np.ndarray:
+    """(N,) saç olasılığı: üyelik sınırının EDGE_MASK_M çevresinde karelerin maskesinden, gerisinde (ve hiçbir karenin
+    görmediği yerde) üyelikten 1 ya da 0; yüzeyde EDGE_SMOOTH_M yumuşatılmış. height: gözlenen saçın yüksekliği."""
+    out = member.astype(np.float64)
+    if hair_probability is not None and member.any() and not member.all():
+        near = _surface_distance(v, f, np.flatnonzero(member), EDGE_MASK_M) < EDGE_MASK_M
+        near &= _surface_distance(v, f, np.flatnonzero(~member), EDGE_MASK_M) < EDGE_MASK_M
+        rows = np.flatnonzero(near)
+        try:
+            lift = np.maximum(height[rows], SCALP_MARGIN_M)
+            p = np.asarray(hair_probability(v[rows] + lift[:, None] * normals[rows], normals[rows]), np.float64)
+            seen = np.isfinite(p)
+            out[rows[seen]] = p[seen]
+        except Exception:
+            log.exception("saç çizgisi maskelerden okunamadı; gözlenen yüzeyin sınırı kullanılıyor")
+    return _smooth_on_surface(v, f, out, EDGE_SMOOTH_M)
 
 
 def scan_hair(work: Path, flame_vertices: np.ndarray, flame_faces: np.ndarray) -> HairMesh:
@@ -1092,6 +1311,8 @@ def scan_hair(work: Path, flame_vertices: np.ndarray, flame_faces: np.ndarray) -
     from app.pipeline.scan.align import align_landmarks, scan_landmarks_cached
     from app.pipeline.scan.dense import read_text_model
     from app.pipeline.scan.points import load_scan_points
+    from app.pipeline.scan.views import hair_probability, scan_views
+    from app.pipeline.texture.projection import Visibility
 
     t0 = time.perf_counter()
     work = Path(work)
@@ -1114,10 +1335,14 @@ def scan_hair(work: Path, flame_vertices: np.ndarray, flame_faces: np.ndarray) -
         eye_centers=np.stack([joints[EYE_JOINT[eye]] for eye in EYES]),
         head_center=v[:EYEBALL_FIRST_VERTEX].mean(axis=0),
         camera_centers=al.apply(np.stack([-c.R.T @ c.t for c in cams])),
+        normals=None if scan.normals is None else scan.normals @ al.R.T,
     )
     offset, tuck = tuck_scalp(surface, v, f)
-    hair = build_hair(surface, v + offset, f)
+    views = scan_views(cams, al)
+    head = Visibility(v + offset, f)
+    hair = build_hair(surface, v + offset, f, lambda p, n: hair_probability(work, views, p, n, head))
     hair.head_offset = offset
+    hair.scan = (work, views)
     hair.info.update(tuck)
     hair.info["align_residual_mm"] = round(al.residual_mm, 2)
     hair.info["seconds_total"] = round(time.perf_counter() - t0, 2)

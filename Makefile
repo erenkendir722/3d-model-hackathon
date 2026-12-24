@@ -96,7 +96,7 @@ eval: ## Benzerlik ölçümü, yalnız sayı: make eval KISI=<kisi> [MODEL=<iş 
 	@test -n "$(KISI)" || { echo "Kullanım: make eval KISI=<kisi> [MODEL=<iş çıktısı klasörü>] [KAYDET=1]"; exit 2; }
 	cd backend && uv run python ../scripts/eval_likeness.py "$(KISI)" $(if $(MODEL),--model "$(abspath $(MODEL))") $(if $(KAYDET),--docs)
 
-scan: ## Videodan baş taraması (saç için; GPU + Docker, 1–1,5 saat): make scan KISI=<kisi> [BASTAN=1]
+scan: ## Videodan baş taraması (saç ve kulak için; GPU + Docker, 1–1,5 saat): make scan KISI=<kisi> [BASTAN=1]
 	@test -n "$(KISI)" || { echo "Kullanım: make scan KISI=<kisi> [BASTAN=1]"; exit 2; }
 	cd backend && uv run python ../scripts/scan_head.py "$(KISI)" $(if $(BASTAN),--bastan)
 

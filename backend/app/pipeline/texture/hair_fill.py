@@ -16,11 +16,14 @@ maskesinin medyan renginden sentetik tel deseniyle (sin/cos) ve tahmini bir ense
 3. Sınırdan FEATHER_M içinde kaba renk, u'nunkinden harmonik alana geçer: sınırda dikiş kalmaz.
 
 Sınıf (saç ya da deri) segmentasyonun saç maskesinden gelir; bake_texture onu görünüm ağırlığıyla texel'e
-taşır. Maske yoksa tek sınıf vardır: renk yine gerçek texel'lerden gelir.
+taşır. Maske yoksa tek sınıf vardır: renk yine gerçek texel'lerden gelir. Taramanın saç çizgisi biliniyorsa
+(hairline) görülmeyen yerin sınıfı tahminden değil ondan gelir: tahmin çizgisi enseye 1 cm kadar iniyor, saç katmanının
+kenarında kulaktan enseye V biçiminde bir ton farkı kalıyordu.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -40,6 +43,7 @@ KNOWN_MIN = 0.5  # vertex'in texel ağırlığının en az bu kadarı görülüy
 MIN_KNOWN_VERTICES = 3  # bir sınıfın alanı için en az bilinen vertex
 MIN_SOURCE_TEXELS = 200
 HAIRLINE_SOFT = 0.1  # saç olasılığı 0,5 ± bu aralıkta deriden saça geçer (saç çizgisinin yumuşaklığı)
+HAIRLINE_HALF_M = 0.0015  # bilinen saç çizgisinin iki yanında geçiş (hairline)
 FEATHER_M = 0.006  # sınırdan bu uzaklığa kadar kaba renk aynadaki texel'inkinden harmonik alana geçer
 # Aynadaki noktaya en yakın aynı sınıf texel'i en çok MIRROR_TOL_M + MIRROR_TOL_FRAC × (sınıra uzaklık) uzakta
 # olmalı; değilse ayna o sınıfı görmüyordur (ör. kulak, yüz): ayrıntı aktarılmaz, kaba renk kalır.
@@ -73,6 +77,7 @@ def fill_back_of_head(
     hair_frac: np.ndarray | None = None,
     head_vertex_count: int | None = None,
     exclude: np.ndarray | None = None,
+    hairline: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Kafa arkası, ense ve tepedeki görülmeyen texel'leri doldurur → (renk, kapsama). Girdiler değişmez.
 
@@ -81,7 +86,8 @@ def fill_back_of_head(
     - seen: görünümlerden ağırlık alan texel'ler; yalnız bunlar kaynak olur.
     - hair_frac: görülen texel'in saç oranı (0–1); None → tek sınıf.
     - head_vertex_count: bundan küçük indeksli vertex'ler baş (FLAME'de göz küreleri dışarıda kalır).
-    - exclude: kaynak olmayacak texel'ler (kulak kıvrımları)."""
+    - exclude: kaynak olmayacak texel'ler (kulak kıvrımları).
+    - hairline: (noktalar, normaller) → saç çizgisine uzaklık (metre, + deri); None → çizgi görülenden tahmin edilir."""
     from scipy.spatial import cKDTree
 
     faces = np.asarray(faces, np.int64)
@@ -116,8 +122,12 @@ def fill_back_of_head(
     n_s = normals[s].astype(np.float64)
     mirror = points[s] - a_vec + 2.0 * np.einsum("ij,ij->i", a_vec, n_s)[:, None] * n_s
 
-    p_t = np.clip(_at(prob, corners[tgt], bary[tgt])[:, 0], 0.0, 1.0)
-    hairness = _smoothstep(0.5 - HAIRLINE_SOFT, 0.5 + HAIRLINE_SOFT, p_t)[:, None]
+    if hairline is None:
+        p_t = np.clip(_at(prob, corners[tgt], bary[tgt])[:, 0], 0.0, 1.0)
+        hairness = _smoothstep(0.5 - HAIRLINE_SOFT, 0.5 + HAIRLINE_SOFT, p_t)[:, None]
+    else:
+        p_t = 1.0 - _smoothstep(-HAIRLINE_HALF_M, HAIRLINE_HALF_M, hairline(points[tgt], normals[tgt]))
+        hairness = p_t[:, None]
     low_t = hairness * _at(hair_col, corners[tgt], bary[tgt]) + (1.0 - hairness) * _at(
         skin_col, corners[tgt], bary[tgt]
     )

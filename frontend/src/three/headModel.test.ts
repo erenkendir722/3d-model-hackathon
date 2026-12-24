@@ -39,7 +39,7 @@ function normalAt(geometry: BufferGeometry, i: number): Vector3 {
 }
 
 function model(overrides: Partial<HeadModel>): HeadModel {
-  return { geometry: new BufferGeometry(), map: null, hasVertexColors: false, ...overrides };
+  return { geometry: new BufferGeometry(), map: null, hasVertexColors: false, hasVertexAlpha: false, ...overrides };
 }
 
 describe('dikişsiz normaller', () => {
@@ -143,6 +143,33 @@ describe('kafa mesh\'i çıkarma', () => {
     hairGeometry.computeBoundingBox();
     expect(hairGeometry.boundingBox!.getCenter(new Vector3()).y).toBeCloseTo(0, 6);
     expect(createHeadMaterial(extras[0], 'texture').vertexColors).toBe(true);
+    expect(createHeadMaterial(extras[0], 'texture').transparent).toBe(false);
+  });
+
+  it('dokulu saçın iki mesh\'i de alınır: opak bölüm ve dört bileşenli renkle saydamlaşan kenar', () => {
+    const root = new Group();
+    const head = new Mesh(new BoxGeometry(0.2, 0.2, 0.2));
+    head.name = 'head';
+    const hair = new Group(); // GLTFLoader: iki primitive'li düğüm gruptur
+    hair.name = 'hair';
+    const map = new Texture();
+    const edgeGeometry = new BoxGeometry(0.22, 0.22, 0.22);
+    const rgba = new Uint8Array(edgeGeometry.getAttribute('position').count * 4).fill(255);
+    edgeGeometry.setAttribute('color', new BufferAttribute(rgba, 4, true));
+    hair.add(
+      new Mesh(new BoxGeometry(0.21, 0.21, 0.21), new MeshStandardMaterial({ map })),
+      new Mesh(edgeGeometry, new MeshStandardMaterial({ map, transparent: true })),
+    );
+    root.add(hair, head);
+
+    const extras = extractExtraMeshes(root);
+    expect(extras.map((e) => [e.hasVertexColors, e.hasVertexAlpha])).toEqual([
+      [false, false],
+      [true, true],
+    ]);
+    const [solid, edge] = extras.map((e) => createHeadMaterial(e, 'texture'));
+    expect([solid.map, solid.transparent, solid.vertexColors]).toEqual([map, false, false]);
+    expect([edge.map, edge.transparent, edge.vertexColors, edge.depthWrite]).toEqual([map, true, true, true]);
   });
 });
 
@@ -170,6 +197,13 @@ describe('malzeme', () => {
     const material = createHeadMaterial(model({ map: new Texture(), hasVertexColors: true }), 'clay');
     expect(material.map).toBeNull();
     expect(material.vertexColors).toBe(false);
+    expect(material.color.equals(new Color(CLAY_COLOR))).toBe(true);
+  });
+
+  it('kil modunda da saydamlaşan kenar saydam kalır', () => {
+    const edge = model({ map: new Texture(), hasVertexColors: true, hasVertexAlpha: true });
+    const material = createHeadMaterial(edge, 'clay');
+    expect([material.map, material.transparent, material.vertexColors]).toEqual([null, true, true]);
     expect(material.color.equals(new Color(CLAY_COLOR))).toBe(true);
   });
 });

@@ -141,7 +141,7 @@ def test_acik_aykiri_ve_deri_kaniti() -> None:
         np.tile([30, 25, 20], (100, 1)),
     ]
     skin = H.skin_evidence(grid, vote, colors.astype(np.uint8))
-    assert len(skin) == 500 and np.allclose(np.sort(skin, axis=0), np.sort(grid[:500], axis=0))
+    assert np.array_equal(skin, np.arange(500))  # satır numaraları: normaller de bununla seçilir
 
 
 def test_sutun_iki_katmanda_renk_nan_olmaz() -> None:
@@ -156,27 +156,6 @@ def test_sutun_iki_katmanda_renk_nan_olmaz() -> None:
     assert np.allclose(col, [[40, 30, 20]])
 
 
-def test_kulagin_yeri_taramadan_net_degilse_yok() -> None:
-    """Kulak yarım küre: tarama onu 6 mm yukarıda ve 4 mm önde görüyor, yanında yanak düzlemi var. Az nokta ya da başka
-    biçimde bir yüzey (düzlem) kulağın yeri sayılmaz."""
-    rng = np.random.default_rng(0)
-
-    def dome(n: int) -> np.ndarray:
-        d = rng.normal(size=(n, 3))
-        d[:, 0] = np.abs(d[:, 0])
-        return d / np.linalg.norm(d, axis=1, keepdims=True) * [0.013, 0.03, 0.02]
-
-    ear = dome(400)
-    moved = np.array([0.001, 0.006, 0.004])
-    seen = dome(8000) + moved + rng.normal(0.0, 3e-4, (8000, 3))
-    cheek = np.stack([np.zeros(3000), *rng.uniform(-0.05, 0.05, (2, 3000))], axis=1)
-    shift = H.ear_shift(ear, np.concatenate([seen, cheek]))
-    assert shift is not None and np.linalg.norm(shift - moved) < 0.001
-    assert H.ear_shift(ear, seen[:100]) is None
-    assert H.ear_shift(ear, cheek) is None
-    assert H.ear_shift(ear, seen + [0.0, 0.012, 0.0]) is None  # 18 mm yukarıda: akla yatkın değil
-
-
 def test_kalinlik_zari_guvensiz_sirti_duzler_guvenliyi_izler() -> None:
     v, f = _grid(41, 21)
     x = v[:, 0]
@@ -187,6 +166,92 @@ def test_kalinlik_zari_guvensiz_sirti_duzler_guvenliyi_izler() -> None:
     assert col[20] - 0.5 * (col[12] + col[28]) < 1.0  # sırt düzleşti (veride 5)
     far = (np.abs(x - 20) >= 14) & (np.abs(x - 20) <= 18)
     assert np.abs(t[far] - target[far]).max() < 0.3  # güvenli veri izlenir
+
+
+def test_kenar_bolunce_yuzey_kapali_kalir_yalniz_gecis_incelir() -> None:
+    v, f = _grid(12, 7)
+    alpha = np.clip((v[:, 0] - 3.0) / 4.0, 0.0, 1.0)  # x = 3 … 7 arasında geçiş
+    border = len(H._boundary_vertices(f))
+
+    f2, parents = H._split_fading_edges(f, alpha)
+
+    v2 = np.concatenate([v, v[parents].mean(axis=1)])
+    n2 = np.cross(v2[f2[:, 1]] - v2[f2[:, 0]], v2[f2[:, 2]] - v2[f2[:, 0]])[:, 2]
+    assert (n2 > 0).all() and n2.sum() == pytest.approx(2.0 * 11 * 6)  # yön ve alan aynı
+    edges = np.sort(np.concatenate([f2[:, [0, 1]], f2[:, [1, 2]], f2[:, [2, 0]]]), axis=1)
+    _, count = np.unique(edges, axis=0, return_counts=True)
+    assert count.max() == 2 and len(H._boundary_vertices(f2)) == (count == 1).sum() > border  # açık iç kenar yok
+    assert (v[parents][:, :, 0].min(axis=1) < 7).all() and (v[parents][:, :, 0].max(axis=1) > 3).all()
+
+
+def test_sac_cizgisi_ornek_araliginin_altinda_dogru() -> None:
+    """0,5 eğrisine uzaklık vertex'lerin değil eğrinin kenarları kestiği yere göredir."""
+    v, f = _grid(21, 9)
+    v *= 0.001
+    d = H._signed_line_distance(v, f, 0.5 + (0.0084 - v[:, 0]) / 0.02, 0.05)
+    middle = np.abs(v[:, 1] - 0.004) < 1e-9
+    assert np.allclose(d[middle], v[middle, 0] - 0.0084, atol=1e-9)
+    assert (H._signed_line_distance(v, f, np.ones(len(v)), 0.05) == -0.05).all()  # eğri yok: hep saç
+
+
+def test_kafadaki_nokta_sac_cizgisine_uzakligini_bilir() -> None:
+    """Uzaklık katmandan okunur; katmanın bittiği yerin ötesinde büyümeyi sürdürür (deri saç sayılmaz)."""
+    m = o3d.geometry.TriangleMesh.create_sphere(0.1, 60)
+    v, f = np.asarray(m.vertices, np.float64), np.asarray(m.triangles, np.int64)
+    n = v / 0.1
+    line = 0.1 * np.arccos(np.clip(n[:, 1], -1, 1)) - 0.1 * np.pi / 3  # tepeden 60°'ye kadar saç
+    keep = (line[f] < 0.006).all(axis=1)
+    used, inverse = np.unique(f[keep], return_inverse=True)
+    layer = H.HairMesh(
+        v[used] + 0.005 * n[used],  # katman kafanın 5 mm üstünde
+        inverse.reshape(-1, 3),
+        np.zeros((len(used), 3), np.uint8),
+        line_distance=line[used],
+    )
+
+    out = layer.distance_to_line(v, n)
+
+    on = line < 0.003
+    assert np.abs(out[on] - line[on]).max() < 5e-4
+    rings = [np.median(out[(line > a) & (line <= a + 0.005)]) for a in np.arange(0.01, 0.08, 0.005)]
+    assert out[line > 0.02].min() > 0.012 and (np.diff(rings) > 0).all()
+
+
+def test_kalinlik_taramanin_derisinden_olculur() -> None:
+    """Taramanın alnı modelinkinin 3 mm dışında: fark saç çizgisinin dışında ölçülür, saçın altında söner."""
+    m = o3d.geometry.TriangleMesh.create_sphere(0.1, 60)
+    v, f = np.asarray(m.vertices, np.float64), np.asarray(m.triangles, np.int64)
+    n = v / 0.1
+    line = 0.1 * np.arccos(np.clip(n[:, 1], -1, 1)) - 0.1 * np.pi / 3  # tepeden 60°'ye kadar saç
+    rng = np.random.default_rng(0)
+    d = rng.normal(size=(60000, 3))
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    d = d[np.arccos(np.clip(d[:, 1], -1, 1)) > np.pi / 3 + 0.005]
+    points, normals = 0.103 * d, d.copy()
+    normals[::7] *= -1.0  # ters bakan nokta (arka yüz) sayılmaz
+    points[::7] = 0.095 * d[::7]
+    surface = H.HairSurface(v[:0], f[:0], np.zeros((0, 3), np.uint8), skin_points=points, skin_normals=normals)
+
+    gap = H._skin_gap(v, f, n, line, surface)
+
+    assert np.abs(gap[(line > 0.006) & (line < 0.05)] - 0.003).max() < 2e-4
+    assert gap[np.abs(line) < 0.002].min() > 2e-3  # çizgide farkın çoğu
+    under = line < -0.04
+    assert under.sum() > 50 and np.abs(gap[under]).max() < 1e-3
+    middle = (line < -0.008) & (line > -0.014)
+    assert (gap[middle] > 8e-4).all() and (gap[middle] < 2.7e-3).all()
+    surface.skin_normals = None
+    assert not H._skin_gap(v, f, n, line, surface).any()  # derinin yönü bilinmiyorsa düzeltme yok
+
+
+def test_dokusuz_yedekte_saydam_serit_kesilir() -> None:
+    v, f = _grid(5, 3)
+    alpha = np.where(v[:, 0] < 2.5, 1.0, 0.0).astype(np.float32)
+    hair = H.HairMesh(v, f, np.arange(3 * len(v), dtype=np.uint8).reshape(-1, 3), alpha=alpha, head_offset=v)
+    solid = hair.opaque()
+    assert solid.vertices[:, 0].max() == 2 and len(solid.faces) == 8 and solid.alpha is None
+    assert np.array_equal(solid.colors, hair.colors[v[:, 0] < 2.5]) and solid.head_offset is v
+    assert solid.opaque() is solid
 
 
 def test_ton_egrisi_yoksa_renk_aynen() -> None:
@@ -241,6 +306,75 @@ def test_glb_sac_dugumu_kafayi_degistirmez(tmp_path) -> None:
     )
 
 
+def _textured_hair() -> export.HairData:
+    """Üst yarısı opak, altına doğru saydamlaşan küre."""
+    v, f = _sphere(0.11, 12)
+    alpha = np.clip(v[:, 2] / 0.05 + 0.5, 0.0, 1.0)
+    uvs = np.stack([v[:, 0], v[:, 1]], axis=1) / 0.3 + 0.5
+    return export.HairData(v, f, np.zeros((len(v), 3), np.uint8), uvs, alpha, _jpeg())
+
+
+def _accessor(glb: bytes, index: int) -> np.ndarray:
+    g = _json(glb)
+    acc = g["accessors"][index]
+    view = g["bufferViews"][acc["bufferView"]]
+    kind = {5126: np.float32, 5125: np.uint32, 5121: np.uint8}[acc["componentType"]]
+    width = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[acc["type"]]
+    start = 20 + struct.unpack_from("<I", glb, 12)[0] + 8 + view["byteOffset"]
+    assert acc["count"] * width * np.dtype(kind).itemsize == view["byteLength"]
+    return np.frombuffer(glb, kind, acc["count"] * width, start).reshape(-1, width)
+
+
+def test_glb_dokulu_sacin_yalniz_kenari_saydam() -> None:
+    mesh, jpeg, hair = _head_mesh(), _jpeg(), _textured_hair()
+
+    glb = export.glb_bytes(mesh, jpeg, hair)
+
+    g = _json(glb)
+    assert g["bufferViews"][:5] == _json(export.glb_bytes(mesh, jpeg))["bufferViews"][:5]
+    assert np.allclose(glb_mod.read_glb(glb).vertices, mesh.vertices, atol=1e-6)
+    solid, edge = g["meshes"][1]["primitives"]
+    assert set(solid["attributes"]) == {"POSITION", "NORMAL", "TEXCOORD_0"}
+    assert set(edge["attributes"]) == {"POSITION", "NORMAL", "TEXCOORD_0", "COLOR_0"}
+    looks = [g["materials"][p["material"]] for p in (solid, edge)]
+    assert [m.get("alphaMode") for m in looks] == [None, "BLEND"] and all(m["doubleSided"] for m in looks)
+    for m in looks:  # saçın kendi görüntüsü, kafanınki değil
+        texture = g["textures"][m["pbrMetallicRoughness"]["baseColorTexture"]["index"]]
+        view = g["bufferViews"][g["images"][texture["source"]]["bufferView"]]
+        start = 20 + struct.unpack_from("<I", glb, 12)[0] + 8 + view["byteOffset"]
+        assert texture["source"] == 1 and glb[start : start + view["byteLength"]] == hair.texture_jpeg
+    parts = [_accessor(glb, p["indices"]).reshape(-1, 3) for p in (solid, edge)]
+    assert (hair.alpha[parts[0]] == 1).all() and (hair.alpha[parts[1]] < 1).any(axis=1).all()
+    assert len(parts[0]) + len(parts[1]) == len(hair.faces)
+    rgba = _accessor(glb, edge["attributes"]["COLOR_0"])
+    assert g["accessors"][edge["attributes"]["COLOR_0"]]["normalized"] is True
+    assert (rgba[:, :3] == 255).all() and np.allclose(rgba[:, 3] / 255.0, hair.alpha, atol=0.002)
+    assert np.allclose(_accessor(glb, solid["attributes"]["TEXCOORD_0"]), hair.uvs, atol=1e-6)
+
+
+def test_glb_tamamen_opak_dokulu_sac_tek_parca() -> None:
+    hair = _textured_hair()
+    hair.alpha = None
+    g = _json(export.glb_bytes(_head_mesh(), _jpeg(), hair))
+    assert len(g["meshes"][1]["primitives"]) == 1 and len(g["materials"]) == 2
+
+
+def test_zip_dokulu_sac_obj_icerir(tmp_path) -> None:
+    jpeg, mesh, hair = _jpeg(), _head_mesh(), _textured_hair()
+    path = tmp_path / "export.zip"
+    export.write_zip(path, mesh, jpeg, export.glb_bytes(mesh, jpeg, hair), hair)
+    with zipfile.ZipFile(path) as zf:
+        assert "hair.ply" not in zf.namelist() and zf.read("hair_texture.jpg") == hair.texture_jpeg
+        assert b"map_Kd hair_texture.jpg" in zf.read("hair.mtl")
+        lines = zf.read("hair.obj").decode().splitlines()
+    assert "mtllib hair.mtl" in lines and "usemtl hair" in lines
+    v = np.array([ln.split()[1:] for ln in lines if ln.startswith("v ")], float)
+    vt = np.array([ln.split()[1:] for ln in lines if ln.startswith("vt ")], float)
+    assert v[:, 2].min() > -1e-6 and v[:, 2].max() == pytest.approx(0.11)  # alfa ≥ 0,5 olan üst yarı
+    assert np.allclose(vt, np.stack([v[:, 0], -v[:, 1]], 1) / 0.3 + 0.5, atol=1e-5)  # OBJ'de v aşağıdan
+    assert sum(ln.startswith("f ") for ln in lines) == (hair.vertices[hair.faces][..., 2] > -1e-9).all(1).sum()
+
+
 def test_zip_sac_ply_icerir(tmp_path) -> None:
     jpeg = _jpeg()
     mesh = _head_mesh()
@@ -292,9 +426,16 @@ def test_sac_katmani_flamein_disinda_sirti_duzler_arkayi_orter() -> None:
 
     hair = H.build_hair(surface, v, f)
 
-    hv = hair.vertices.astype(np.float64)
-    sd = H.signed_distance(hv, v, head_f)
-    assert sd.min() > H.SCALP_MARGIN_M - 2e-4  # kafa derisinin içine girmez
+    line = hair.line_distance
+    everywhere = H.signed_distance(hair.vertices.astype(np.float64), v, head_f)
+    assert everywhere.min() > H.EDGE_MARGIN_M - 5e-5  # kafa derisinin içine girmez
+    assert everywhere[line < -H.EDGE_BAND_M].min() > H.SCALP_MARGIN_M - 1e-4
+    # Saç çizgisinin dışındaki şerit kafa derisine iner ve saydamlaşır; açık sınır tam saydamdır
+    assert 0.0 < line.max() < H.EDGE_BAND_M and np.median(everywhere[line > 0.004]) < 5e-4
+    assert (hair.alpha[line > H.EDGE_FADE_M] < 1e-6).all() and (hair.alpha[H._boundary_vertices(hair.faces)] < 1e-6).all()
+    assert (hair.alpha[line < -0.012] == 1).mean() > 0.95  # kulak ve göz kesikleri dışında opak
+    keep = line < -H.EDGE_BAND_M
+    hv, sd = hair.vertices[keep].astype(np.float64), everywhere[keep]
     hrel = hv - center
     h_az = np.degrees(np.arctan2(hrel[:, 0], hrel[:, 2]))
     h_el = np.degrees(np.arctan2(hrel[:, 1], np.hypot(hrel[:, 0], hrel[:, 2])))
@@ -308,7 +449,6 @@ def test_sac_katmani_flamein_disinda_sirti_duzler_arkayi_orter() -> None:
     sunk_h = (h_az > -95) & (h_az < -75) & (h_el > 35)
     assert np.median(sd[sunk_h]) < 0.002  # giriş bandında katman kafa derisine yakın
     assert 0.02 < hair.info["observed_inside_share"] < 0.4  # yalnız o bant içeride
-    assert hair.info["edge_thickness_mm"][1] == pytest.approx(1.0, abs=0.1)  # kenar kafa derisine iner
     assert (hair.colors == 35).all()  # gözlenen ve dolan renk saçın rengi
 
 
@@ -486,7 +626,9 @@ def test_tarama_klasorunden_sac_kafanin_cercevesinde(tmp_path) -> None:
     assert hair.info["align_residual_mm"] < 0.1 and hair.info["observed_inside_share"] < 0.01
     hv = hair.vertices.astype(np.float64)
     sd = H.signed_distance(hv, v, f[(f < 3931).all(axis=1)])
-    assert sd.min() > H.SCALP_MARGIN_M - 2e-4
+    assert sd.min() > H.EDGE_MARGIN_M - 5e-5
+    assert hair.alpha.max() == 1 and hair.scan is not None and hair.scan[0] == tmp_path
+    assert [view.name for view in hair.scan[1]] == [f"f{i}.jpg" for i in range(9)]
     rel = hv - v[:3931].mean(axis=0)
     top = np.degrees(np.arctan2(rel[:, 1], np.hypot(rel[:, 0], rel[:, 2]))) > 60
     assert top.sum() > 50 and np.median(sd[top]) == pytest.approx(0.006, abs=0.001)  # taramanın saçı
