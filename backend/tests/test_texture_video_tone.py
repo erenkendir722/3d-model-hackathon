@@ -151,8 +151,12 @@ def test_bake_matches_video_frames_to_photos() -> None:
     target = _to_lab(photo[400:401, 300].astype(np.float32))[0]
 
     def side_delta(video_tone: bool) -> float:
-        result = bake_texture(verts, faces, atlas, views, size=256, masks=masks, video_tone=video_tone)
+        told: list = []
+        result = bake_texture(
+            verts, faces, atlas, views, size=256, masks=masks, video_tone=video_tone, on_tone=told.append
+        )
         assert (result.video_tone is not None) == video_tone
+        assert len(told) == 1 and told[0] is result.video_tone  # eşleme yoksa None ile haber verilir
         tex = np.asarray(Image.open(io.BytesIO(result.jpeg))).astype(np.float32)
         x, y, z = verts.T
         pred = (x < -0.06) & (np.abs(z) < 0.03) & (np.abs(y) < 0.03)  # kişinin sağ yanağı: video baskın

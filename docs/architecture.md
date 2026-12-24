@@ -23,6 +23,7 @@ Dışa aktarma: orijinal GLB (+OBJ) + değişiklik JSON + pafta PNG/PDF
 | `pipeline/flame/`, `fitting/` | Ayhan | FLAME modeli, çok açılı oturtma, burun ince ayarı |
 | `pipeline/texture/` | Eren | UV raster, izdüşüm, görünürlük, harmanlama, dolgu |
 | `pipeline/export.py`, `orchestrator.py` | Eren | GLB, metadata, zip; aşama yönetimi ve yedek yollar |
+| `pipeline/parallel.py` | Eren | Hesabı çekirdeklere bölme, işi arka planda başlatma |
 | `frontend/src/app, features/{upload,editor,compare,export,pafta}` | Arda | Ekran akışı, paneller, karşılaştırma, dışa aktarma, pafta |
 | `frontend/src/three, features/{deform,measure,heatmap,overlay}` | Anıl | Görüntüleyici, kameralar, deformasyon motoru, ölçümler, fark haritası, bindirme |
 
@@ -33,6 +34,12 @@ Süre bütçesi yok (6 Aralık 02:00 kararı), kalite önceliklidir. Tek kesin s
 Süreye dahil olmayan ön hazırlık sunucu açılırken yapılır: MediaPipe ve torch ısınması, FLAME şablonu ve MediaPipe gömmesi, FLAME UV atlası (xatlas) ve raster.
 
 Aşama süreleri her merge'den sonra yine ölçülür (`scripts/benchmark_pipeline.py`); ölçüm yalnız bilgi içindir.
+
+Aşamalar sırayla, içleri yan yana yürür (24 Aralık). Her birinin sonucu, sırayla yapılan hesapla aynıdır:
+- **io:** fotoğraflar ve videonun özeti yan yana okunur. Videonun taraması varsa kareler oradaki kopyadan gelir, video yeniden çözülmez.
+- **fitting, taramalı işte:** kulaklar, saç yüzeyi ayrı bir süreçte sadeleşirken oturur (`scan/simplify.py`). Dokunun maskeleri, profil silüetleri ve büyük fotoğrafları bu sırada arka planda hazırlanır (`orchestrator._prepare_texture`).
+- **texture:** saçın dokusu kafanınkiyle yan yana hazırlanır ve yalnız son kısmında kafanın bitmiş dokusunu bekler. Texel başına hesaplar satır bloklarına bölünür (`parallel.rowwise`).
+- **Saklanan ara sonuçlar (`scan/cache.py`):** yalnız taramaya ya da videoya bağlı olanlar (nokta başına saç oyu, videodan seçilen kareler) tarama klasöründe durur. `make scan` sonunda, eski taramada ilk modelde yazılırlar; kaynak değişirse yeniden hesaplanırlar.
 
 ## Yedek yollar ("Kişi 1'in modeli MUTLAKA çıkar" kuralı)
 

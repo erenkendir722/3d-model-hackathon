@@ -9,6 +9,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from app.pipeline.parallel import rowwise
+
 # Renk eşitleme sınırları: yanlış örtüşme (ör. saç/arka plan) dokuyu bozmasın diye düzeltme kırpılır.
 MIN_OVERLAP_TEXELS = 500
 MAX_OVERLAP_SAMPLES = 200_000
@@ -187,15 +189,18 @@ def sample(image: np.ndarray, px: np.ndarray) -> np.ndarray:
     """(M, 2) piksel konumundan bilineer renk örneği → (M, 3) float32."""
     import cv2
 
-    m = len(px)
-    cols = 4096  # remap haritası her eksende < 32767 olmalı → (satır, 4096) biçimine katlanır
-    rows = max(1, -(-m // cols))
-    padded = np.zeros((rows * cols, 2), np.float32)
-    padded[:m] = px
-    map_x = np.ascontiguousarray(padded[:, 0].reshape(rows, cols))
-    map_y = np.ascontiguousarray(padded[:, 1].reshape(rows, cols))
-    out = cv2.remap(image, map_x, map_y, interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-    return out.reshape(-1, 3)[:m].astype(np.float32)
+    def block(px: np.ndarray) -> np.ndarray:
+        m = len(px)
+        cols = 4096  # remap haritası her eksende < 32767 olmalı → (satır, 4096) biçimine katlanır
+        rows = max(1, -(-m // cols))
+        padded = np.zeros((rows * cols, 2), np.float32)
+        padded[:m] = px
+        map_x = np.ascontiguousarray(padded[:, 0].reshape(rows, cols))
+        map_y = np.ascontiguousarray(padded[:, 1].reshape(rows, cols))
+        out = cv2.remap(image, map_x, map_y, interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        return out.reshape(-1, 3)[:m].astype(np.float32)
+
+    return rowwise(block, px)
 
 
 def push_pull(color: np.ndarray, covered: np.ndarray) -> np.ndarray:

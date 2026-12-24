@@ -167,6 +167,20 @@ def test_ayna_texeli_yuzeye_izdusumle_bulunur() -> None:
     assert np.median(gap) < 0.0015 and gap.max() < 0.004  # tam en yakının ~bir texel komşusu
 
 
+def test_bloklu_toplam_tek_parca_toplamla_ayni(monkeypatch) -> None:
+    rng = np.random.default_rng(0)
+    corners, bary = rng.integers(0, 50, (3000, 3)), rng.random((3000, 3)).astype(np.float32)
+    mask, values = rng.random(3000) < 0.7, rng.normal(size=(3000, 4)).astype(np.float32)
+    whole_w, whole_sum = hair_fill._gather(corners, bary, mask, 60, values)
+    w = bary[mask].astype(np.float64)
+    assert np.array_equal(whole_w, np.bincount(corners[mask].ravel(), w.ravel(), 60))
+    monkeypatch.setattr(hair_fill, "GATHER_BLOCK", 128)
+    split_w, split_sum = hair_fill._gather(corners, bary, mask, 60, values)
+    assert split_w.tobytes() == whole_w.tobytes() and split_sum.tobytes() == whole_sum.tobytes()
+    assert hair_fill._gather(corners, bary, mask, 60)[1] is None
+    assert not hair_fill._gather(corners, bary, np.zeros(3000, bool), 60, values)[1].any()
+
+
 def test_kutu_genisletme_scipy_ile_ayni() -> None:
     from scipy.ndimage import binary_dilation
 

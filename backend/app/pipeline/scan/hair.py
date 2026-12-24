@@ -46,13 +46,20 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import dataclass, field
+from itertools import chain
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from app.pipeline.parallel import rowwise
 from app.pipeline.scan.points import HAIR_VOTE_MIN
+
+if TYPE_CHECKING:
+    from app.pipeline.scan.ears import EarFit
 
 log = logging.getLogger(__name__)
 
@@ -111,6 +118,8 @@ COLUMN_QUERY_M = 0.015  # aday noktalar: çarpma noktası çevresinde bu yarıç
 COLUMN_MIN_POINTS = 3
 COLUMN_PERCENTILE = 75.0
 COLUMN_COLOR_BAND_M = 0.002
+NEIGHBOR_BLOCK = 512  # vertex başına komşu arayan adımlar bu kadar vertex'lik parçalarda (parallel.rowwise): gür saçta
+# vertex başına binlerce aday nokta olur, hepsi birden belleğe alınmaz
 SHELL_EDGE_THICKNESS_M = 0.0015  # taranmamış yerde katmanın kenardaki kalınlığı (ense çizgisi: saç orada incelir)
 # Ense çizgisi: kulak arkasında (baş merkezinden yön; 0 ön, ±180 arka) gözlenen saçın en altı. Yeterli saç yoksa
 # kulak bölgesinin alt sınırı.
@@ -201,6 +210,7 @@ class HairSurface:
     point_colors: np.ndarray | None = None  # (M, 3) uint8 sRGB (video tonu)
     skin_points: np.ndarray | None = None  # (M, 3) deri kanıtı (skin_evidence); None: yok
     skin_normals: np.ndarray | None = None  # (M, 3) birim, dışa bakan; None: yok (kulak oturtulmaz)
+    ears: list[EarFit] | None = None  # kulaklar önceden oturtulduysa (observed_hair); None: tuck_scalp oturtur
 
 
 @dataclass
@@ -611,7 +621,7 @@ def point_colors(targets: np.ndarray, points: np.ndarray, colors: np.ndarray) ->
     if not len(points) or not len(targets):
         return np.zeros((len(targets), 3), np.uint8)
     tree = cKDTree(points)
-    d, nn = tree.query(targets, k=min(VOTE_KNN, len(points)), distance_upper_bound=VOTE_RADIUS_M)
+    d, nn = tree.query(targets, k=min(VOTE_KNN, len(points)), distance_upper_bound=VOTE_RADIUS_M, workers=-1)
     d, nn = d.reshape(len(targets), -1), nn.reshape(len(targets), -1)
     ok = np.isfinite(d)
     col = np.asarray(colors, np.float64)[np.minimum(nn, len(points) - 1)]
@@ -623,19 +633,49 @@ def point_colors(targets: np.ndarray, points: np.ndarray, colors: np.ndarray) ->
     return np.clip(np.round(out), 0, 255).astype(np.uint8)
 
 
+def _voxel_keys(points: np.ndarray, size: float) -> np.ndarray:
+    """(N,) int64: noktanın vokseli tek sayıda; sayıların sırası voksellerin (x, y, z) sırasıdır."""
+    cell = np.floor(np.asarray(points, np.float64) / size).astype(np.int64)
+    cell -= cell.min(axis=0)
+    span = cell.max(axis=0) + 1
+    return (cell[:, 0] * span[1] + cell[:, 1]) * span[2] + cell[:, 2]
+
+
 def voxel_means(points: np.ndarray, colors: np.ndarray, size: float) -> tuple[np.ndarray, np.ndarray]:
     """Voksel başına ortalama nokta ve renk (uint8)."""
     if not len(points):
         return np.zeros((0, 3)), np.zeros((0, 3), np.uint8)
-    _, inv, cnt = np.unique(
-        np.floor(points / size).astype(np.int64), axis=0, return_inverse=True, return_counts=True
+    _, inv, cnt = np.unique(_voxel_keys(points, size), return_inverse=True, return_counts=True)
+    p, c = (
+        np.stack([np.bincount(inv, x[:, k], len(cnt)) for k in range(3)], axis=1) / cnt[:, None]
+        for x in (points, colors)
     )
-    inv = inv.reshape(-1)
-    p = np.zeros((len(cnt), 3))
-    c = np.zeros((len(cnt), 3))
-    np.add.at(p, inv, points)
-    np.add.at(c, inv, np.asarray(colors, np.float64))
-    return p / cnt[:, None], np.clip(np.round(c / cnt[:, None]), 0, 255).astype(np.uint8)
+    return p, np.clip(np.round(c), 0, 255).astype(np.uint8)
+
+
+def _neighbor_rows(tree: Any, centers: np.ndarray, radius: float) -> tuple[np.ndarray, np.ndarray]:
+    """centers'ın radius çevresindeki noktalar (tree: cKDTree), tek dizide: (merkezin satırı, noktanın satırı); merkez
+    sırasında."""
+    near = tree.query_ball_point(centers, radius)
+    counts = np.fromiter(map(len, near), np.int64, len(near))
+    rows = np.fromiter(chain.from_iterable(near), np.int64, int(counts.sum()))
+    return np.repeat(np.arange(len(near)), counts), rows
+
+
+def _row_quantile(rows: np.ndarray, x: np.ndarray, n: int, q: float) -> np.ndarray:
+    """(n,) satır başına x'in q'uncu yüzdeliği (np.percentile gibi doğrusal ara değer); değeri olmayan satırda NaN.
+    rows: x'in satırları, artan sırada."""
+    counts = np.bincount(rows, minlength=n)
+    x = x[np.lexsort((x, rows))]
+    has = counts > 0
+    at = (counts[has] - 1) * (q / 100.0)
+    low = np.floor(at).astype(np.int64)
+    first = np.cumsum(counts)[has] - counts[has]
+    a, b = x[first + low], x[first + np.minimum(low + 1, counts[has] - 1)]
+    t = at - low
+    out = np.full(n, np.nan)
+    out[has] = np.where(t < 0.5, a + (b - a) * t, b - (b - a) * (1.0 - t))
+    return out
 
 
 def column_data(
@@ -646,30 +686,35 @@ def column_data(
     yakınlarının) ortalama rengi ve geçerlilik. centers: adayların arandığı nokta (ışının çarpma noktası)."""
     from scipy.spatial import cKDTree
 
-    n = len(origins)
-    height = np.full(n, np.nan)
-    col = np.zeros((n, 3))
-    if not len(points) or not n:
-        return height, col, np.zeros(n, bool)
-    pts = np.asarray(points, np.float64)
-    cols = np.asarray(colors, np.float64)
-    for i, cand in enumerate(cKDTree(pts).query_ball_point(centers, COLUMN_QUERY_M)):
-        if len(cand) < COLUMN_MIN_POINTS:
-            continue
-        d = pts[cand] - origins[i]
-        h = d @ normals[i]
-        sel = (
-            (np.einsum("ij,ij->i", d, d) - h * h < COLUMN_RADIUS_M**2) & (h > -REACH_IN_M) & (h < REACH_OUT_M)
-        )
-        if int(sel.sum()) < COLUMN_MIN_POINTS:
-            continue
-        hs = h[sel]
-        height[i] = float(np.percentile(hs, COLUMN_PERCENTILE))
-        # İki katmanlı sütunda (noktaların bir kısmı alçakta, öbürü yüksekte) yükseklik aradaki boşluğa düşebilir ve bant
-        # boş kalır: o zaman en yakın noktalar. NaN renk dolguyla görülmeyen saçın hepsini karartıyordu (Set A).
-        off = np.abs(hs - height[i])
-        col[i] = cols[cand][sel][off <= max(COLUMN_COLOR_BAND_M, float(off.min()))].mean(axis=0)
-    return height, col, np.isfinite(height)
+    if not len(points) or not len(origins):
+        return np.full(len(origins), np.nan), np.zeros((len(origins), 3)), np.zeros(len(origins), bool)
+    pts, cols = np.asarray(points, np.float64), np.asarray(colors, np.float64)
+    tree = cKDTree(pts)
+
+    def block(at: np.ndarray) -> np.ndarray:
+        """(len(at), 4): yükseklik ve renk."""
+        n = len(at)
+        row, cand = _neighbor_rows(tree, centers[at], COLUMN_QUERY_M)
+        d = pts[cand] - origins[at][row]
+        h = np.einsum("ij,ij->i", d, normals[at][row])
+        sel = np.einsum("ij,ij->i", d, d) - h * h < COLUMN_RADIUS_M**2
+        sel &= (h > -REACH_IN_M) & (h < REACH_OUT_M)
+        sel &= np.bincount(row[sel], minlength=n)[row] >= COLUMN_MIN_POINTS
+        row, cand, h = row[sel], cand[sel], h[sel]
+        height = _row_quantile(row, h, n, COLUMN_PERCENTILE)
+        # İki katmanlı sütunda (noktaların bir kısmı alçakta, öbürü yüksekte) yükseklik aradaki boşluğa düşebilir ve
+        # bant boş kalır: o zaman en yakın noktalar. NaN renk dolguyla görülmeyen saçın hepsini karartıyordu (Set A).
+        off = np.abs(h - height[row])
+        nearest = np.full(n, np.inf)
+        np.minimum.at(nearest, row, off)
+        band = off <= np.maximum(COLUMN_COLOR_BAND_M, nearest)[row]
+        row, picked = row[band], cols[cand[band]]
+        count = np.maximum(np.bincount(row, minlength=n), 1)
+        color = [np.bincount(row, picked[:, k], n) / count for k in range(3)]
+        return np.stack([height, *color], axis=1)
+
+    out = rowwise(block, np.arange(len(origins)), block=NEIGHBOR_BLOCK)
+    return out[:, 0], out[:, 1:], np.isfinite(out[:, 0])
 
 
 def surface_confidence(
@@ -701,7 +746,7 @@ def surface_confidence(
     hp = np.asarray(hair_points, np.float64)
     if len(hp) < 3:
         return np.zeros(len(v))
-    d, nn = cKDTree(hp).query(v, k=min(CONF_KNN, len(hp)), distance_upper_bound=CONF_RADIUS_M)
+    d, nn = cKDTree(hp).query(v, k=min(CONF_KNN, len(hp)), distance_upper_bound=CONF_RADIUS_M, workers=-1)
     d, nn = d.reshape(len(v), -1), nn.reshape(len(v), -1)
     ok = np.isfinite(d)
     sigma = np.full(len(v), np.inf)
@@ -728,41 +773,33 @@ def skin_evidence(points: np.ndarray, hair_vote: np.ndarray, colors: np.ndarray)
     ref = np.median(ab, axis=0)
     limit = max(SKIN_AB_FLOOR, SKIN_AB_RATIO * float(np.linalg.norm(ref)))
     rows = rows[np.linalg.norm(ab - ref, axis=1) < limit]
-    voxel = np.floor(np.asarray(points, np.float64)[rows] / SKIN_VOXEL_M).astype(np.int64)
-    return rows[np.sort(np.unique(voxel, axis=0, return_index=True)[1])]
+    if not len(rows):
+        return rows
+    return rows[np.sort(np.unique(_voxel_keys(np.asarray(points)[rows], SKIN_VOXEL_M), return_index=True)[1])]
 
 
-def observed_hair(
+def _hair_shell(
     poisson_path: Path,
     to_canonical: Callable[[np.ndarray], np.ndarray],
     points: np.ndarray,
-    hair_vote: np.ndarray,
-    colors: np.ndarray,
+    votes: np.ndarray,
     eye_centers: np.ndarray,
     head_center: np.ndarray,
-    camera_centers: np.ndarray | None = None,
-    target_faces: int = TARGET_FACES,
-    normals: np.ndarray | None = None,
-) -> HairSurface:
-    """Poisson yüzeyinin saç bölgesi, kanonik çerçevede. points: tarama noktaları (kanonik), hair_vote: (N,) saç oyu
-    (NaN = oysuz), colors: (N, 3) uint8; eye_centers (E, 3) kaş bölgesi, head_center üçgen yönü denetimi için
-    (oturtmadan, kanonik); camera_centers (C, 3) güvenin bakış açısı için (kanonik; yoksa bakılmaz); normals: (N, 3)
-    noktaların normali (kanonik; yoksa deri kanıtı normalsizdir)."""
+    target_faces: int,
+    simplify: Callable[[np.ndarray, np.ndarray, int], tuple[np.ndarray, np.ndarray]],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[str, Any]]:
+    """Poisson yüzeyinin saç bölgesi, sadeleştirilmiş: vertex'ler, dışa bakan üçgenler, vertex'lerin taramanın bittiği
+    kenara uzaklığı ve rapor. points, votes: oy almış tarama noktaları ve saç oyları; simplify: simplify.Simplifier."""
     import open3d as o3d
     from scipy.spatial import cKDTree
 
-    t0 = time.perf_counter()
     mesh = o3d.io.read_triangle_mesh(str(poisson_path))
     if len(mesh.triangles) == 0:
         raise RuntimeError(f"Poisson yüzeyi boş ya da okunamadı: {poisson_path}")
     V = np.asarray(to_canonical(np.asarray(mesh.vertices, np.float64)), np.float64)
     T = np.asarray(mesh.triangles, np.int64)
-    voted = np.isfinite(hair_vote)
-    if not voted.any():
-        raise RuntimeError("tarama noktalarında saç oyu yok")
-    d, nn = cKDTree(points[voted]).query(V, k=VOTE_KNN, distance_upper_bound=VOTE_RADIUS_M)
+    d, nn = cKDTree(points).query(V, k=VOTE_KNN, distance_upper_bound=VOTE_RADIUS_M, workers=-1)
     ok = np.isfinite(d)
-    votes = hair_vote[voted]
     vote = np.where(ok, votes[np.minimum(nn, len(votes) - 1)], 0.0).sum(axis=1) / np.maximum(
         ok.sum(axis=1), 1
     )
@@ -779,9 +816,9 @@ def observed_hair(
     fh = _keep_large_pieces(V, fh)
     hv, hf, _ = _compact(V, fh)
     full_area = float(face_areas(hv, hf).sum())
-    simple = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(hv), o3d.utility.Vector3iVector(hf))
     if len(hf) > target_faces:
-        simple = simple.simplify_quadric_decimation(target_faces)
+        hv, hf = simplify(hv, hf, target_faces)
+    simple = o3d.geometry.TriangleMesh(o3d.utility.Vector3dVector(hv), o3d.utility.Vector3iVector(hf))
     simple.remove_degenerate_triangles()
     simple.remove_duplicated_triangles()
     simple.remove_unreferenced_vertices()
@@ -793,22 +830,10 @@ def observed_hair(
     flipped = float(np.einsum("ij,ij->", fn, sv[sf].mean(axis=1) - center)) < 0.0
     if flipped:
         sf = sf[:, ::-1].copy()
-    with np.errstate(invalid="ignore"):
-        is_hair = voted & (hair_vote >= HAIR_VOTE_MIN)
-    hair_pts = np.asarray(points, np.float64)[is_hair]
-    hair_col = np.asarray(colors)[is_hair]
-    light = light_outliers(_lab(hair_col)[:, 0])
-    keep_pts, keep_col = hair_pts[~light], hair_col[~light]
-    col = point_colors(sv, keep_pts, keep_col)
-    vox_pts, vox_col = voxel_means(keep_pts, keep_col, SKIN_VOXEL_M)
     # taramanın bittiği kenar: Poisson'un budanmış sınırı (saç etiketinin sınırı değil: saç çizgisi ve renk deliği
     # yüzeyin ortasıdır)
     edge = V[_boundary_vertices(T)]
-    edge_d = cKDTree(edge).query(sv, k=1)[0] if len(edge) else np.full(len(sv), np.inf)
-    conf = surface_confidence(sv, sf, hair_pts, camera_centers, edge_d)
-    skin = skin_evidence(points, hair_vote, colors)
-    skin_pts = np.asarray(points, np.float64)[skin]
-    skin_n = None if normals is None else np.asarray(normals, np.float64)[skin]
+    edge_d = cKDTree(edge).query(sv, k=1, workers=-1)[0] if len(edge) else np.full(len(sv), np.inf)
     info = {
         "poisson_faces": len(T),
         "hair_faces": int(hair_f.sum()),
@@ -819,13 +844,69 @@ def observed_hair(
         "vertices": len(sv),
         "faces": len(sf),
         "flipped": flipped,
+    }
+    return sv, sf, edge_d, info
+
+
+def observed_hair(
+    poisson_path: Path,
+    to_canonical: Callable[[np.ndarray], np.ndarray],
+    points: np.ndarray,
+    hair_vote: np.ndarray,
+    colors: np.ndarray,
+    eye_centers: np.ndarray,
+    head_center: np.ndarray,
+    camera_centers: np.ndarray | None = None,
+    target_faces: int = TARGET_FACES,
+    normals: np.ndarray | None = None,
+    fit_ears: Callable[[np.ndarray, np.ndarray | None], list[EarFit]] | None = None,
+) -> HairSurface:
+    """Poisson yüzeyinin saç bölgesi, kanonik çerçevede. points: tarama noktaları (kanonik), hair_vote: (N,) saç oyu
+    (NaN = oysuz), colors: (N, 3) uint8; eye_centers (E, 3) kaş bölgesi, head_center üçgen yönü denetimi için
+    (oturtmadan, kanonik); camera_centers (C, 3) güvenin bakış açısı için (kanonik; yoksa bakılmaz); normals: (N, 3)
+    noktaların normali (kanonik; yoksa deri kanıtı normalsizdir). fit_ears: (deri noktaları, normalleri) → kulaklar;
+    yüzey ayrı süreçte sadeleşirken (~3 sn) koşar, sonucu HairSurface.ears'tadır."""
+    from app.pipeline.scan.simplify import Simplifier
+
+    t0 = time.perf_counter()
+    points = np.asarray(points, np.float64)
+    voted = np.isfinite(hair_vote)
+    if not voted.any():
+        raise RuntimeError("tarama noktalarında saç oyu yok")
+    simplify = Simplifier()
+    with closing(simplify), ThreadPoolExecutor(1) as pool:
+        shell = pool.submit(
+            _hair_shell,
+            poisson_path,
+            to_canonical,
+            points[voted],
+            hair_vote[voted],
+            eye_centers,
+            head_center,
+            target_faces,
+            simplify,
+        )
+        with np.errstate(invalid="ignore"):
+            is_hair = voted & (hair_vote >= HAIR_VOTE_MIN)
+        hair_pts, hair_col = points[is_hair], np.asarray(colors)[is_hair]
+        light = light_outliers(_lab(hair_col)[:, 0])
+        keep_pts, keep_col = hair_pts[~light], hair_col[~light]
+        vox_pts, vox_col = voxel_means(keep_pts, keep_col, SKIN_VOXEL_M)
+        skin = skin_evidence(points, hair_vote, colors)
+        skin_n = None if normals is None else np.asarray(normals, np.float64)[skin]
+        ears = None if fit_ears is None else fit_ears(points[skin], skin_n)
+        sv, sf, edge_d, info = shell.result()
+        painted = pool.submit(point_colors, sv, keep_pts, keep_col)
+        conf = surface_confidence(sv, sf, hair_pts, camera_centers, edge_d)
+        col = painted.result()
+    info |= {
         "light_points_dropped": round(float(light.mean()), 4) if len(light) else 0.0,
         "hair_points": len(vox_pts),
         "confidence": [round(float(x), 3) for x in np.percentile(conf, [10, 50, 90])],
         "skin_points": len(skin),
         "seconds": round(time.perf_counter() - t0, 2),
     }
-    return HairSurface(sv, sf, col, info, conf, vox_pts, vox_col, skin_pts, skin_n)
+    return HairSurface(sv, sf, col, info, conf, vox_pts, vox_col, points[skin], skin_n, ears)
 
 
 # ---------------------------------------------------------------- başın arkası ve kulaklar
@@ -857,7 +938,9 @@ def tuck_scalp(
     head_f = head_f[(head_f < EYEBALL_FIRST_VERTEX).all(axis=1)]
     nv = len(fv)
     head = np.arange(nv) < EYEBALL_FIRST_VERTEX
-    ear_fits = fit_ears(fv, head_f, surface.skin_points, surface.skin_normals)
+    ear_fits = surface.ears
+    if ear_fits is None:
+        ear_fits = fit_ears(fv, head_f, surface.skin_points, surface.skin_normals)
     pinna = _pinna(tmpl, head_f)
     ears = np.zeros(nv, bool)
     known, goal = np.zeros((nv, 3)), np.zeros((nv, 3))  # oturan kulağın kayması: kepçe (sabit) ve kök (hedef)
@@ -1205,18 +1288,21 @@ def _skin_height(
     nokta yoksa NaN."""
     from scipy.spatial import cKDTree
 
-    height = np.full(len(origins), np.nan)
     if points is None or point_normals is None or not len(points) or not len(origins):
-        return height
+        return np.full(len(origins), np.nan)
     pts, pn = np.asarray(points, np.float64), np.asarray(point_normals, np.float64)
-    for i, near in enumerate(cKDTree(pts).query_ball_point(origins, np.hypot(SKIN_REACH_M, SKIN_COLUMN_M))):
-        d = pts[near] - origins[i]
-        h = d @ normals[i]
+    tree = cKDTree(pts)
+
+    def block(at: np.ndarray) -> np.ndarray:
+        row, near = _neighbor_rows(tree, origins[at], float(np.hypot(SKIN_REACH_M, SKIN_COLUMN_M)))
+        d = pts[near] - origins[at][row]
+        h = np.einsum("ij,ij->i", d, normals[at][row])
         ok = (np.einsum("ij,ij->i", d, d) - h * h < SKIN_COLUMN_M**2) & (np.abs(h) < SKIN_REACH_M)
-        ok &= pn[near] @ normals[i] > SKIN_MIN_COS
-        if int(ok.sum()) >= SKIN_MIN_POINTS:
-            height[i] = float(np.median(h[ok]))
-    return height
+        ok &= np.einsum("ij,ij->i", pn[near], normals[at][row]) > SKIN_MIN_COS
+        ok &= np.bincount(row[ok], minlength=len(at))[row] >= SKIN_MIN_POINTS
+        return _row_quantile(row[ok], h[ok], len(at), 50.0)
+
+    return rowwise(block, np.arange(len(origins)), block=NEIGHBOR_BLOCK)
 
 
 def _skin_gap(
@@ -1310,6 +1396,7 @@ def scan_hair(work: Path, flame_vertices: np.ndarray, flame_faces: np.ndarray) -
     from app.pipeline.flame.model import load_flame_data
     from app.pipeline.scan.align import align_landmarks, scan_landmarks_cached
     from app.pipeline.scan.dense import read_text_model
+    from app.pipeline.scan.ears import fit_ears
     from app.pipeline.scan.points import load_scan_points
     from app.pipeline.scan.views import hair_probability, scan_views
     from app.pipeline.texture.projection import Visibility
@@ -1326,6 +1413,7 @@ def scan_hair(work: Path, flame_vertices: np.ndarray, flame_faces: np.ndarray) -
     if scan.colors is None:
         raise RuntimeError("tarama noktalarında renk yok")
     joints = np.asarray(load_flame_data().j_regressor, np.float64) @ v
+    head_f = f[(f < EYEBALL_FIRST_VERTEX).all(axis=1)]
     surface = observed_hair(
         work / "dense" / POISSON_FILE,
         al.apply,
@@ -1336,6 +1424,7 @@ def scan_hair(work: Path, flame_vertices: np.ndarray, flame_faces: np.ndarray) -
         head_center=v[:EYEBALL_FIRST_VERTEX].mean(axis=0),
         camera_centers=al.apply(np.stack([-c.R.T @ c.t for c in cams])),
         normals=None if scan.normals is None else scan.normals @ al.R.T,
+        fit_ears=lambda p, n: fit_ears(v, head_f, p, n),
     )
     offset, tuck = tuck_scalp(surface, v, f)
     views = scan_views(cams, al)

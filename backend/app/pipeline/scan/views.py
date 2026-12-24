@@ -15,6 +15,7 @@ from typing import Any
 
 import numpy as np
 
+from app.pipeline.parallel import rowwise
 from app.pipeline.texture.projection import Camera, Visibility
 
 READ_THREADS = 8  # 4K kare ve maske okuma; OpenCV çözerken Python kilidini bırakır
@@ -92,12 +93,15 @@ def sample_map(image: np.ndarray, px: np.ndarray) -> np.ndarray:
     """(M, 2) pikselden bilineer örnek: (H, W) için (M,), (H, W, C ≤ 4) için (M, C)."""
     import cv2
 
-    m, cols = len(px), 4096  # remap haritası her eksende < 32767 olmalı → (satır, 4096) biçimine katlanır
-    grid = np.zeros((max(1, -(-m // cols)) * cols, 2), np.float32)
-    grid[:m] = px
-    map_x, map_y = (np.ascontiguousarray(grid[:, k].reshape(-1, cols)) for k in (0, 1))
-    out = cv2.remap(image, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-    return out.reshape(len(grid), *image.shape[2:])[:m]
+    def block(px: np.ndarray) -> np.ndarray:
+        m, cols = len(px), 4096  # remap haritası her eksende < 32767 olmalı → (satır, 4096) biçimine katlanır
+        grid = np.zeros((max(1, -(-m // cols)) * cols, 2), np.float32)
+        grid[:m] = px
+        map_x, map_y = (np.ascontiguousarray(grid[:, k].reshape(-1, cols)) for k in (0, 1))
+        out = cv2.remap(image, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        return out.reshape(len(grid), *image.shape[2:])[:m]
+
+    return rowwise(block, px)
 
 
 def in_threads(fn: Any, items: Sequence[Any]) -> list[Any]:

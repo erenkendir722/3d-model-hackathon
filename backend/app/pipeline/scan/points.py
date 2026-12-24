@@ -1,18 +1,23 @@
 """Taramanın yoğun noktaları ve nokta başına saç oyu (Faz 2.8). Sahip: Eren.
 
 Nokta, onu gören karelerin (stereo_fusion görünürlüğü) saç maskesine düşme payıyla oylanır. Yalnız gören kareler oy
-verir: arkadan bakan kare saçı ön yüze yapıştırmasın. Saç katmanı (hair.py) bu oylardan kurulur.
+verir: arkadan bakan kare saçı ön yüze yapıştırmasın. Saç katmanı (hair.py) bu oylardan kurulur. Sonuç yalnız
+taramaya bağlıdır; bir kez hesaplanıp taramanın yanında saklanır (load_scan_points).
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
+from app.pipeline.scan import cache
 from app.pipeline.scan.dense import ScanCamera
 
+POINTS_CACHE = "scan_points.npz"  # dense/ altında: yüzey yeniden çıkarılınca onunla silinir
+POINTS_VERSION = 1  # aşağıdaki hesap değişince artır: eski kopyalar kullanılmaz
 HAIR_VOTE_MIN = 0.5  # nokta, onu gören karelerin en az yarısında saç maskesindeyse saç sayılır
 
 
@@ -81,14 +86,39 @@ def _fused_rows(work: Path, points: np.ndarray) -> np.ndarray:
     return rows
 
 
+def _sources_stamp(work: Path) -> str:
+    """Noktaların bağlı olduğu dosyaların boyu ve tarihi; biri değişirse saklanan sonuç geçersizdir."""
+    from app.pipeline.scan.masks import HAIR_MASK_DIR
+
+    dense, model = work / "dense", work / "sparse_txt"
+    files = [dense / "head.ply", dense / "fused.ply.vis", dense / "head_index.npy"]
+    files += [model / "images.txt", model / "cameras.txt", *sorted((work / HAIR_MASK_DIR).glob("*.png"))]
+    stats = [(path.name, path.stat()) for path in files if path.exists()]
+    return json.dumps([POINTS_VERSION, [(name, s.st_size, s.st_mtime_ns) for name, s in stats]])
+
+
 def load_scan_points(work: Path, cams: list[ScanCamera]) -> ScanPoints:
+    """Taramanın noktaları ve saç oyları; ilk çağrıda hesaplanıp dense/POINTS_CACHE'e yazılır, sonra oradan okunur.
+    cams: work/sparse_txt'in kameraları."""
+    work = Path(work)
+    path = work / "dense" / POINTS_CACHE
+    kept = cache.read(path, _sources_stamp(work))
+    if kept is not None:
+        return ScanPoints(kept["points"], kept["hair"], kept.get("colors"), kept.get("normals"))
+    scan = _read_scan_points(work, cams)
+    arrays = {"points": scan.points, "hair": scan.hair, "colors": scan.colors, "normals": scan.normals}
+    # Damga hesaptan sonra alınır: eksik saç maskeleri hesap sırasında yazılır
+    cache.write(path, _sources_stamp(work), {name: a for name, a in arrays.items() if a is not None})
+    return scan
+
+
+def _read_scan_points(work: Path, cams: list[ScanCamera]) -> ScanPoints:
     """work/dense/head.ply + görünürlük (dense/fused.ply.vis) + saç maskeleri (yoksa yazılır) → ScanPoints."""
     import open3d as o3d
 
     from app.pipeline.scan.dense import read_visibility
     from app.pipeline.scan.masks import HAIR_MASK_DIR, write_scan_masks
 
-    work = Path(work)
     head = o3d.io.read_point_cloud(str(work / "dense" / "head.ply"))
     pts = np.asarray(head.points, np.float64)
     if not len(pts):

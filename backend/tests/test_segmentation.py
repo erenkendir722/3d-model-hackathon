@@ -59,16 +59,17 @@ def test_profil_silueti_kisi_yoksa_none(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_orkestrator_silueti_cikaramazsa_kaba_maskeyi_kullanir(monkeypatch: pytest.MonkeyPatch) -> None:
+    ctx = orchestrator.Context(inputs=orchestrator.JobInputs(photos={}))
     coarse, fine = np.zeros((8, 8), bool), np.ones((8, 8), bool)
     img = np.zeros((8, 8, 3), np.uint8)
     monkeypatch.setattr(segmentation, "person_silhouette", lambda im: fine)
-    assert orchestrator._profile_silhouette(img, coarse) is fine
+    assert orchestrator._profile_silhouette(ctx, "right90", img, coarse) is fine
     monkeypatch.setattr(segmentation, "person_silhouette", lambda im: None)
-    assert orchestrator._profile_silhouette(img, coarse) is coarse
+    assert orchestrator._profile_silhouette(ctx, "right90", img, coarse) is coarse
 
     def boom(im: np.ndarray) -> np.ndarray:
         raise FileNotFoundError("model yok")
 
     monkeypatch.setattr(segmentation, "person_silhouette", boom)
-    assert orchestrator._profile_silhouette(img, coarse) is coarse
-    assert orchestrator._profile_silhouette(img, None) is None
+    assert orchestrator._profile_silhouette(ctx, "right90", img, coarse) is coarse
+    assert orchestrator._profile_silhouette(ctx, "right90", img, None) is None

@@ -52,7 +52,9 @@ FIELD_POINTS = 300.0
 FIELD_REACHES_M = (0.007, 0.005, 0.004, 0.003)
 FIELD_ROUNDS = 8
 FIELD_MODES = 200
-ALGEBRA_THREADS = 6  # numpy'nin bütün çekirdekleri kullanan çözücüsü Open3D ile çakışıyordu: 24 çekirdekte 8 sn, şimdi 2
+# Matris işleri torch'ta, bu kadar iş parçacığıyla: numpy'nin bütün çekirdekleri kullanan çözücüsü yan işle (Open3D, saç
+# yüzeyinin sadeleşmesi) çakışıyordu. 24 çekirdekte _field_modes 0,2–3,8 sn, şimdi 0,04; sonuç yuvarlamaya kadar aynı.
+ALGEBRA_THREADS = 6
 ROBUST_M = 0.0015  # bundan büyük artıklı noktanın ağırlığı düşer (saç teli, küpe)
 SUPPORT_CAP_M = 0.005  # yüzey noktasının taramaya uzaklığı en çok bu sayılır (taramanın görmediği yer)
 # Denetim
@@ -183,10 +185,11 @@ def _support(points: np.ndarray, normals: np.ndarray, v: np.ndarray, n: np.ndarr
 
 def _field_modes(x: np.ndarray) -> np.ndarray:
     """(K, r) yumuşak kayma alanının modları: önsel kovaryans Σ σ² exp(−d²/2ℓ²)."""
+    import torch
+
     d2 = ((x[:, None] - x[None]) ** 2).sum(axis=-1)
-    value, vector = np.linalg.eigh(
-        sum(sigma**2 * np.exp(-d2 / (2.0 * scale**2)) for scale, sigma in FIELD_SCALES)
-    )
+    prior = sum(sigma**2 * np.exp(-d2 / (2.0 * scale**2)) for scale, sigma in FIELD_SCALES)
+    value, vector = (x.numpy() for x in torch.linalg.eigh(torch.from_numpy(prior)))
     value, vector = value[::-1][:FIELD_MODES], vector[:, ::-1][:, :FIELD_MODES]
     keep = value > 1e-6 * value[0]
     return vector[:, keep] * np.sqrt(value[keep])

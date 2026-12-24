@@ -19,12 +19,14 @@ bake_texture(...) mesh'ten bağımsızdır: yer tutucu kafada da oturtulmuş FLA
 import logging
 import time
 from collections.abc import Callable, Collection
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
 from app.pipeline.export import vertex_normals
+from app.pipeline.parallel import in_background, rowwise
 from app.pipeline.texture.blending import (
     ColorCorrection,
     ToneCurve,
@@ -94,6 +96,7 @@ EAR_DOMINANCE_POWER = 4.0  # kulak kıvrımları: 45° ile 90° üst üste binip
 # eğik ya da hiç görmediği yeri (kulak arkası, ense) verir. FLAME kulağı gerçek kulakla tam örtüşmediği için iki açı
 # aynı anda tutmaz; ölçüm (kepçe ΔE 45°/90°): 1.0 → 16/5, 0.1 → 10/9, 0.05 → 7/12; kulak arkası hepsinde 4-5 (eski 18).
 SIDE_VIEW_WEIGHT = 0.1
+VIEW_WORKERS = 3  # aynı anda izdüşürülen görünüm: 4096'da her biri ~0,9 GB GPU belleği ister, 3'ten fazlası hızlandırmaz
 
 
 def dominate(weights: list[np.ndarray], power: np.ndarray | float) -> list[np.ndarray]:
@@ -103,19 +106,32 @@ def dominate(weights: list[np.ndarray], power: np.ndarray | float) -> list[np.nd
     Üs yalnız ağırlığın sıfır olmadığı (üs dizi ise üssün de sıfır olmadığı) texel'lerde alınır: 4096²'de görünüm
     başına texel'lerin ~%30'u, kulak baskınlığında çok daha azı. Öbür texel'lerde sonuç zaten w'dir (0 ya da w × 1);
     değerler bütün diziyle yapılan hesapla aynıdır."""
-    w_max = weights[0].copy()
-    for w in weights[1:]:
-        np.maximum(w_max, w, out=w_max)
-    np.maximum(w_max, 1e-8, out=w_max)
     p = np.asarray(power, np.float32)
-    out = []
-    for w in weights:
-        sel = np.flatnonzero(w > 0) if p.ndim == 0 else np.flatnonzero((w > 0) & (p > 0))
-        ws = w[sel]
-        d = w.copy()
-        d[sel] = ws * (ws / w_max[sel]) ** (p if p.ndim == 0 else p[sel])
-        out.append(d)
-    return out
+
+    def rows(p: np.ndarray, *weights: np.ndarray) -> tuple[np.ndarray, ...]:
+        w_max = weights[0].copy()
+        for w in weights[1:]:
+            np.maximum(w_max, w, out=w_max)
+        np.maximum(w_max, 1e-8, out=w_max)
+        out = []
+        for w in weights:
+            sel = np.flatnonzero(w > 0) if p.ndim == 0 else np.flatnonzero((w > 0) & (p > 0))
+            ws = w[sel]
+            d = w.copy()
+            d[sel] = ws * (ws / w_max[sel]) ** (p if p.ndim == 0 else p[sel])
+            out.append(d)
+        return tuple(out)
+
+    return list(rowwise(rows, p, *weights) if p.ndim else rowwise(lambda *w: rows(p, *w), *weights))
+
+
+def _hair_fraction(*pairs: np.ndarray) -> np.ndarray:
+    """(M,) [0, 1] texel'in saç oranı. pairs: görünüm başına ağırlık (M,) ve saç maskesindeki değer (M,), sırayla."""
+    acc, total = (np.zeros(len(pairs[0]), np.float32) for _ in range(2))
+    for w, in_hair in zip(pairs[::2], pairs[1::2], strict=True):
+        acc += w * in_hair
+        total += w
+    return np.where(total > 0, acc / np.maximum(total, 1e-12), 0.0).astype(np.float32)
 
 
 def _device_texels(
@@ -166,6 +182,7 @@ def bake_texture(
     seam_level: bool | None = None,
     patch: Callable[..., tuple[np.ndarray, np.ndarray, np.ndarray]] | None = None,
     hairline: Callable[[np.ndarray, np.ndarray], np.ndarray] | None = None,
+    on_tone: Callable[[ToneCurve | None], None] | None = None,
 ) -> BakeResult:
     """equalize: görünümler önden yana sırayla işlenir; her biri, önceki görünümlerle örtüşen texel'lerde
     birikmiş renge L*a*b* ile uydurulur (ön görünüm referanstır). None → ayar (BURUN_TEXTURE_EQUALIZE).
@@ -188,7 +205,8 @@ def bake_texture(
     None → ayar (BURUN_TEXTURE_SEAM_LEVEL).
     patch: texel'lerin bir kısmını başka kaynaktan alır (taramaya oturmuş kulak, scan/ear_texture.py): (raster,
     texel noktaları, normalleri, video ton eğrisi) → (texel'ler (K,), renk (K, 3), pay (K,) [0, 1]).
-    hairline: taramanın saç çizgisi, kafa arkası dolgusu için (hair_fill.fill_back_of_head)."""
+    hairline: taramanın saç çizgisi, kafa arkası dolgusu için (hair_fill.fill_back_of_head).
+    on_tone: video ton eğrisi belli olunca (eşleme yoksa None ile) çağrılır: saçın dokusu kafanınkini beklemeden başlar."""
     if None in (equalize, multiband, video_tone, detail, seam_level):
         from app.config import get_settings
 
@@ -206,6 +224,8 @@ def bake_texture(
         except Exception:  # eşleme isteğe bağlı: hata olursa kareler olduğu gibi kalır
             log.exception("video ton eşlemesi yapılamadı, kareler olduğu gibi kullanılıyor")
             degraded.append("video_tone")
+    if on_tone is not None:
+        on_tone(tone)
     t0 = time.perf_counter()
     timings: dict[str, float] = {}
 
@@ -222,8 +242,8 @@ def bake_texture(
     is_flame = len(vertices) == FLAME_VERTEX_COUNT
     has_front = any(cam.view == "front" for cam, _ in views)
     has_photo = any(not cam.view.startswith("video_") for cam, _ in views)
-    front_lock = flame_front_lock(points) if (is_flame and has_front) else None
-    ear_mask = flame_ear_region(points) if is_flame else None
+    front_lock = rowwise(flame_front_lock, points) if (is_flame and has_front) else None
+    ear_mask = rowwise(flame_ear_region, points) if is_flame else None
     regions: _TexelRegions | None = None
     if is_flame:
         try:
@@ -234,25 +254,23 @@ def bake_texture(
             log.exception("doku bölge kuralları kurulamadı, atlanıyor")
             degraded.append("regions")
     device_texels = _device_texels(points, texel_n, front_lock, ear_mask)
+    # Kulağın dokusu görünümlere bağlı değil: harmanlama sürerken hazırlanır
+    patched = None if patch is None else in_background(patch, raster, points, texel_n, tone)
     lap("setup")
-
-    coverage: dict[str, float] = {}
-    per_view_w: list[np.ndarray] = []
-    per_view_px: list[np.ndarray] = []
-    hair_samples: list[np.ndarray] = []  # yalnız yedek (sentetik tohum) için
-    # Texel'in saç oranı: görünümün saç maskesi, renkle aynı ağırlıkla (hair_fill sınıfı: saç ya da deri)
-    hair_acc = np.zeros(len(points), np.float32)
-    hair_w = np.zeros(len(points), np.float32)
 
     side_views = {cam.view for cam, _ in views if side_only and cam.view in side_only}
     if len(side_views) == len(views) or not is_flame:
         side_views = (
             set()
         )  # bölge FLAME çerçevesinde tanımlı; yalnız yan görünüm varsa normal görünüm sayılır
-    zone = side_zone(points) if side_views else None
-    for cam, image in views:
+    zone = rowwise(side_zone, points) if side_views else None
+
+    def look(view: tuple[Camera, np.ndarray]) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]:
+        """Görünümün texel ağırlıkları ve piksel konumları, gördüğü texel'lerin saç maskesindeki değeri ve saç pikselleri
+        (yalnız yedek, sentetik tohum için). Maskesi olmayan görünümde son ikisi None."""
+        cam, image = view
         m_obj = masks.get(cam.view) if masks else None
-        fg_w = None
+        fg_w = samples = in_hair = None
         if m_obj is not None and hasattr(m_obj, "person"):
             # Kıyafet pikselleri boyun altına sızmasın; saç ve yüz/boyun derisi korunsun
             try:
@@ -264,7 +282,7 @@ def bake_texture(
             if getattr(m_obj, "hair", None) is not None and m_obj.hair.shape == image.shape[:2]:
                 h_pts = image[m_obj.hair]
                 if len(h_pts) >= 100:
-                    hair_samples.append(h_pts[:: max(1, len(h_pts) // 2000)].astype(np.float32))
+                    samples = h_pts[:: max(1, len(h_pts) // 2000)].astype(np.float32)
             fg_w = foreground_mask_weight(fg_bool)
             if fg_w is not None and fg_bool is not m_obj.person:
                 try:
@@ -301,14 +319,25 @@ def bake_texture(
             sel = np.flatnonzero(w > 0)
             xi = np.clip(np.round(px[sel, 0]).astype(np.int32), 0, cam.width - 1)
             yi = np.clip(np.round(px[sel, 1]).astype(np.int32), 0, cam.height - 1)
-            hair_acc[sel] += w[sel] * hair_mask[yi, xi]
-            hair_w[sel] += w[sel]
-        per_view_w.append(w)
-        per_view_px.append(px)
-        coverage[cam.view] = round(float((w > 0).mean()), 3)
-        lap(f"view_{cam.view}")
+            in_hair = np.zeros(len(w), bool)
+            in_hair[sel] = hair_mask[yi, xi]
+        return w, px, in_hair, samples
 
-    del device_texels
+    # Görünümler birbirinden bağımsız: yan yana hesaplanır, sırayla toplanır
+    with ThreadPoolExecutor(VIEW_WORKERS) as pool:
+        looks = list(pool.map(look, views))
+    device_texels = None  # GPU belleği
+    per_view_w = [w for w, _, _, _ in looks]
+    per_view_px = [px for _, px, _, _ in looks]
+    hair_samples = [samples for _, _, _, samples in looks if samples is not None]
+    coverage = {cam.view: round(float((w > 0).mean()), 3) for (cam, _), w in zip(views, per_view_w, strict=True)}
+    # Texel'in saç oranı: görünümün saç maskesi, renkle aynı ağırlıkla (hair_fill sınıfı: saç ya da deri)
+    hair_frac: np.ndarray | None = None
+    in_masks = [(w, in_hair) for w, _, in_hair, _ in looks if in_hair is not None]
+    if any(w.any() for w, _ in in_masks):
+        hair_frac = rowwise(_hair_fraction, *(x for pair in in_masks for x in pair))
+    del looks, in_masks
+    lap("views")
     # Kulak bölgesinde en dik gören tek görünüm baskın olsun (45° ile 90° üst üste binip çift kulak yapmasın)
     if ear_mask is not None and len(per_view_w) > 1:
         per_view_w = dominate(per_view_w, EAR_DOMINANCE_POWER * ear_mask)
@@ -381,9 +410,9 @@ def bake_texture(
                 texel_color, _, _ = _blend_v1(views, per_view_w, per_view_px, equalize)
         lap("multiband")
     assert texel_color is not None
-    if patch is not None:
+    if patched is not None:
         try:
-            at, color, share = patch(raster, points, texel_n, tone)
+            at, color, share = patched.result()
             share = np.where(covered[at], share, 1.0)[:, None].astype(np.float32)
             texel_color[at] += share * (color - texel_color[at])
             covered = covered.copy()
@@ -402,10 +431,6 @@ def bake_texture(
 
     fill_covered = covered
     if is_flame:
-        hair_frac = None
-        if hair_w.any():
-            hair_frac = np.where(hair_w > 0, hair_acc / np.maximum(hair_w, 1e-12), 0.0).astype(np.float32)
-        del hair_acc, hair_w
         try:
             texel_color, fill_covered = fill_back_of_head(
                 faces,
@@ -539,7 +564,8 @@ def hires_sampling(
             sx, sy = hi.shape[1] / cam.width, hi.shape[0] / cam.height
             if sx > 1.0 and abs(sx - sy) <= SOURCE_ASPECT_TOL * sx:
                 out_views.append((cam, hi))
-                out_px.append(((px + 0.5) * np.float32(sx) - 0.5).astype(np.float32))
+                scale = np.float32(sx)
+                out_px.append(rowwise(lambda p, s=scale: ((p + 0.5) * s - 0.5).astype(np.float32), px))
                 continue
             log.warning(
                 "yüksek çözünürlüklü kaynak uymuyor (%s: %s), kamera görüntüsü kullanılıyor",
@@ -625,8 +651,6 @@ def _flame_texel_regions(
 ) -> _TexelRegions:
     """views: burun deliği açıklığının seçildiği görünümler (nostril.py). Yoksa ya da kanıt yetersizse cep eski
     sabit örtme eşiğiyle seçilir."""
-    corners = faces[raster.tri_id]
-    bary = raster.bary.astype(np.float32)
     cav_v, ao_v = flame_nostril_cavity(vertices, normals, vis)
     hole_rgb = None
     if views:
@@ -638,14 +662,14 @@ def _flame_texel_regions(
         if opening is not None:
             cav_v = opening.weight(np.asarray(vertices)[:, 0])
             hole_rgb = opening.hole_rgb
-    eyeball = (corners >= FLAME_HEAD_VERTEX_COUNT).all(axis=1)
-    return _TexelRegions(
-        cavity=np.einsum("mk,mk->m", bary, cav_v[corners]).astype(np.float32),
-        ao=np.einsum("mk,mk->m", bary, ao_v[corners]).astype(np.float32),
-        eyeball=eyeball,
-        eye_skin=(flame_eye_region(points) > 0.5) & ~eyeball,
-        hole_rgb=hole_rgb,
-    )
+
+    def rows(tri: np.ndarray, bary: np.ndarray, points: np.ndarray) -> tuple[np.ndarray, ...]:
+        corners, bary = faces[tri], bary.astype(np.float32)
+        eyeball = (corners >= FLAME_HEAD_VERTEX_COUNT).all(axis=1)
+        cavity, ao = (np.einsum("mk,mk->m", bary, x[corners]).astype(np.float32) for x in (cav_v, ao_v))
+        return cavity, ao, eyeball, (flame_eye_region(points) > 0.5) & ~eyeball
+
+    return _TexelRegions(*rowwise(rows, raster.tri_id, raster.bary, points), hole_rgb=hole_rgb)
 
 
 def _apply_region_validity(

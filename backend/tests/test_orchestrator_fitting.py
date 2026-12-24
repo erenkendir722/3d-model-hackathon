@@ -7,8 +7,10 @@ hangi sonuçta hangi geometri, kamera, pivot ve uyarı çıkar, hangi hatada han
 import hashlib
 import json
 import sys
+import threading
 import types
 from collections.abc import Callable, Iterator
+from concurrent.futures import CancelledError, Future
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -304,6 +306,7 @@ def _install_hair(monkeypatch, tmp_path, scan_hair: Callable[..., Any]) -> None:
     module = types.ModuleType("app.pipeline.scan.hair")
     module.scan_hair = scan_hair  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "app.pipeline.scan.hair", module)
+    monkeypatch.setattr(orchestrator, "_prepare_texture", lambda ctx: None)  # maskeler burada çıkarılmasın
     monkeypatch.setenv("BURUN_SCAN_DIR", str(tmp_path))
     get_settings.cache_clear()
 
@@ -387,6 +390,40 @@ def test_tarama_aranirken_hata_akisi_durdurmaz(monkeypatch, tmp_path):
     ctx.inputs.video = tmp_path / "silinmis.mp4"
     orchestrator._run_fitting(ctx)
     assert ctx.hair is None and _codes(ctx) == ["HAIR_NOT_USED"] and ctx.topology == "FLAME2023"
+
+
+def test_videonun_kareleri_taramadaki_kopyadan_gelir(monkeypatch, tmp_path):
+    """Taraması olan video ikinci kez çözülmez; tarama iş boyunca bir kez aranır. Kopya kullanılamazsa video çözülür."""
+    from app.pipeline.io import VideoFrame
+    from app.pipeline.scan import cache, run
+
+    monkeypatch.delenv("BURUN_SCAN_DIR", raising=False)
+    monkeypatch.setenv("BURUN_SCAN_ROOT", str(tmp_path / "eval"))
+    get_settings.cache_clear()
+    work = _finished_scan(tmp_path / "eval" / "a" / "_tarama" / "video", b"a")
+    find, looked = run.find_scan, []
+    monkeypatch.setattr(run, "find_scan", lambda *a: looked.append(a) or find(*a))
+    frame = lambda i: VideoFrame(np.full((4, 4, 3), i, np.uint8), i, 0.1 * i, 1.0)
+    used: list[Any] = []
+    monkeypatch.setattr(cache, "video_frames", lambda *a, **k: used.append(a) or [frame(1)])
+    monkeypatch.setattr(orchestrator, "extract_video_frames", lambda *a, **k: [frame(2)])
+
+    def frames(content: bytes) -> tuple[list[int], Context]:
+        ctx = Context(inputs=JobInputs(photos={}, video=tmp_path / "video.mp4"))
+        ctx.inputs.video.write_bytes(content)
+        orchestrator._stage_io(ctx)
+        return [f.index for f in ctx.video_frames], ctx
+
+    got, ctx = frames(b"a")
+    assert got == [1] and used == [(work, ctx.inputs.video)] and ctx.warnings == []
+    assert orchestrator._job_scan(ctx) == work and len(looked) == 1
+    assert frames(b"baska video")[0] == [2] and len(used) == 1
+    monkeypatch.setattr(cache, "video_frames", _boom)
+    got, ctx = frames(b"a")
+    assert got == [2] and ctx.warnings == []
+    monkeypatch.setenv("BURUN_SCAN_DIR", str(work))  # elle verilen tarama başka bir videonun olabilir
+    get_settings.cache_clear()
+    assert frames(b"a")[0] == [2]
 
 
 def test_tarama_verilmezse_sac_denenmez(monkeypatch, tmp_path):
@@ -758,9 +795,11 @@ def test_kulagin_dokusu_ve_sac_cizgisi_pisirmeye_gecer(monkeypatch, fails, line)
 
 
 @pytest.mark.parametrize(("fails", "readable"), [(False, True), (False, False), (True, True)])
-def test_sac_dokulu_yapilamazsa_vertex_renkli(monkeypatch, tmp_path, fails, readable):
+@pytest.mark.parametrize("side_by_side", [True, False])
+def test_sac_dokulu_yapilamazsa_vertex_renkli(monkeypatch, tmp_path, fails, readable, side_by_side):
     """Doku kaymış kafanın üstünde, dokunun ton eğrisi, işin fotoğrafları ve kafanın bitmiş dokusuyla yapılır. Yapılamazsa
-    saydam kenar kesilir, renk fotoğraf tonuna getirilir ve uyarı verilir; ikisi de GLB'ye geçer."""
+    saydam kenar kesilir, renk fotoğraf tonuna getirilir ve uyarı verilir; ikisi de GLB'ye geçer. Ton eğrisi belli olunca
+    başlar (side_by_side), kafanın dokusu bitince biter; eğri hiç bildirilmezse kafanınki bitince başlar."""
     pytest.importorskip("xatlas")
     monkeypatch.setenv("BURUN_TEXTURE_SIZE", "1024")
     get_settings.cache_clear()
@@ -769,15 +808,21 @@ def test_sac_dokulu_yapilamazsa_vertex_renkli(monkeypatch, tmp_path, fails, read
     cv2 = pytest.importorskip("cv2")
     bgr = np.full((16, 16, 3), [40, 120, 200], np.uint8)
     jpeg = cv2.imencode(".jpg", bgr)[1].tobytes() if readable else b"j"
-    monkeypatch.setattr(
-        orchestrator,
-        "bake_texture",
-        lambda *a, **k: SimpleNamespace(jpeg=jpeg, degraded=[], video_tone=np.uint8(5)),
-    )
+    started = threading.Event()
+
+    def bake_texture(*a, on_tone, **k):
+        if side_by_side:
+            on_tone(np.uint8(5))
+            assert started.wait(10)  # saçınki, kafanın dokusu bitmeden başladı
+        assert started.is_set() == side_by_side
+        return SimpleNamespace(jpeg=jpeg, degraded=[], video_tone=np.uint8(5))
+
+    monkeypatch.setattr(orchestrator, "bake_texture", bake_texture)
     seen: list[Any] = []
 
     def texture_hair(hair, head, faces, size, curve, views, masks, base):
-        seen.append((hair, head, size, curve, [cam.view for cam, _ in views], masks, base))
+        started.set()
+        seen.append((hair, head, size, curve, [cam.view for cam, _ in views], masks, base()))
         if fails:
             raise RuntimeError("sahte hata")
         return np.zeros((len(hair.vertices), 2), np.float32), b"sac", {"frames": 3}
@@ -815,6 +860,67 @@ def test_sac_dokulu_yapilamazsa_vertex_renkli(monkeypatch, tmp_path, fails, read
     orchestrator._stage_export(ctx, tmp_path)
     assert written[0] is written[1]
     assert (written[0].texture_jpeg, written[0].alpha is hair.alpha) == ((None, False) if fails else (b"sac", True))
+
+
+def test_kafanin_dokusu_yapilamazsa_sacinki_onu_beklemez(monkeypatch):
+    pytest.importorskip("xatlas")
+    monkeypatch.setenv("BURUN_TEXTURE_SIZE", "1024")
+    get_settings.cache_clear()
+    monkeypatch.setattr("app.pipeline.segmentation.segment", lambda *a, **k: SimpleNamespace(person=None))
+    ended: Future[Any] = Future()
+
+    def texture_hair(hair, head, faces, size, curve, views, masks, base):
+        try:
+            base()
+        except CancelledError as error:
+            ended.set_result(error)
+            raise
+
+    def bake_texture(*a, on_tone, **k):
+        on_tone(None)
+        raise RuntimeError("doku (sahte)")
+
+    monkeypatch.setattr(orchestrator, "bake_texture", bake_texture)
+    _install_hair_texture(monkeypatch, texture_hair)
+    ctx = _context("front")
+    orchestrator._placeholder_geometry(ctx)
+    ctx.hair = _hair()
+    with pytest.raises(RuntimeError, match="sahte"):
+        orchestrator._bake(ctx)
+    ended.result(10)
+
+
+def test_doku_girdileri_onden_hazirlanir(monkeypatch):
+    """Maskeler, profil silüeti ve büyük fotoğraflar doku aşamasından önce, arka planda çıkar; aşama onları alır, bir daha
+    hesaplamaz. Hata orada, eskisi gibi ele alınır; hazırlanmamış olan orada hesaplanır."""
+    monkeypatch.setenv("BURUN_TEXTURE_SIZE", "4096")
+    get_settings.cache_clear()
+    main = threading.current_thread()
+    calls: list[tuple[str, bool]] = []
+
+    def step(name: str, result: Callable[..., Any]) -> Callable[..., Any]:
+        return lambda *a, **k: calls.append((name, threading.current_thread() is main)) or result(*a, **k)
+
+    monkeypatch.setattr("app.pipeline.segmentation.segment", step("mask", lambda *a, **k: "maske"))
+    monkeypatch.setattr("app.pipeline.segmentation.person_silhouette", step("silhouette", _boom))
+    big = lambda path, long_edge: SimpleNamespace(rgb=np.zeros((long_edge, len(path.name), 3), np.uint8))
+    monkeypatch.setattr(orchestrator, "load_image", step("source", big))
+    ctx = _context("front", "right90")
+    ctx.cameras = [_camera("front"), _camera("right90"), _camera("video_7")]  # video_7'nin karesi yok
+    ctx.observations = {"right90": SimpleNamespace(source="yolo_pose")}
+
+    orchestrator._prepare_texture(ctx)
+    cams = [orchestrator.Camera.from_dict(c) for c in ctx.cameras[:2]]
+    sources = orchestrator._texture_sources(ctx, cams, 4096)
+    assert {v: rgb.shape for v, rgb in sources.items()} == {"front": (4096, 9, 3), "right90": (4096, 11, 3)}
+    segment = lambda *a, **k: "sonradan"
+    assert orchestrator._prepared(ctx, "mask", "front", segment, None) == "maske"
+    assert orchestrator._prepared(ctx, "mask", "front", segment, None) == "sonradan"  # bir kez kullanılır
+    image, coarse = np.zeros((4, 4, 3), np.uint8), np.ones((4, 4))
+    assert orchestrator._profile_silhouette(ctx, "right90", image, coarse) is coarse  # hata: kaba maske
+    assert sorted(calls) == [("mask", False)] * 2 + [("silhouette", False)] + [("source", False)] * 2
+    assert orchestrator._profile_silhouette(ctx, "right90", image, coarse) is coarse
+    assert calls[-1] == ("silhouette", True)
 
 
 def test_orkestratorun_uyarilari_sozlesmede_var():

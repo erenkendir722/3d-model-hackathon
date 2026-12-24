@@ -110,6 +110,7 @@ def test_stage_io_uses_video_settings(video: Path, monkeypatch) -> None:
     monkeypatch.setattr(orchestrator, "extract_video_frames", fake_extract)
     monkeypatch.setenv("BURUN_VIDEO_MAX_FRAMES", "7")
     monkeypatch.setenv("BURUN_VIDEO_DEADLINE_S", "0")
+    monkeypatch.setenv("BURUN_SCAN_ROOT", "/yok")  # makinedeki gerçek taramalar okunmasın
     get_settings.cache_clear()
     try:
         orchestrator._stage_io(orchestrator.Context(inputs=orchestrator.JobInputs(photos={}, video=video)))

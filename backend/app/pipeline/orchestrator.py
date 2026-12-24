@@ -32,6 +32,8 @@ import io
 import logging
 import math
 import time
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
@@ -53,6 +55,7 @@ from app.pipeline.io import (
     extract_video_frames,
     load_image,
 )
+from app.pipeline.parallel import in_background
 from app.pipeline.texture import bake_texture
 from app.pipeline.texture.projection import Camera, project
 from app.pipeline.texture.uv_raster import UVAtlas, atlas_from_uv_layout, build_atlas, read_obj_uv_layout
@@ -70,6 +73,8 @@ REFINE_MAX_WORSENING_MM = 0.5
 # Doku kaynağının uzun kenarı en çok atlas kenarının bu katıdır (_texture_sources): 4096'lık atlasta 4096 px.
 # 12 MP'lik telefon fotoğrafı (4032 px) küçültülmeden okunur; 24/48 MP'lik fotoğraf bellek için 4096'ya iner.
 TEXTURE_SOURCE_PX_PER_TEXEL = 1.0
+
+IO_THREADS = 8  # fotoğraflar ve videonun özeti yan yana okunur
 
 # Aşama bittiğinde ulaşılan ilerleme (bütçe oranlarına yakın: docs/architecture.md).
 PROGRESS: dict[str, float] = {
@@ -101,6 +106,9 @@ class Context:
     inputs: JobInputs
     images: dict[str, LoadedImage] = field(default_factory=dict)
     video_frames: list[VideoFrame] = field(default_factory=list)  # kamera görünüm adı: video_<i>
+    scan: "Future[Path | None] | None" = None  # işin hazır taraması; bir kez aranır (_job_scan)
+    # Dokunun arka planda hazırlanan girdileri (_prepare_texture): (tür, görünüm) → iş
+    prepared: "dict[tuple[str, str], Future[Any]]" = field(default_factory=dict)
     observations: dict[str, Any] = field(default_factory=dict)  # alan → landmarks.detect_with_fallback çıktısı
     fit: Any = None  # Ayhan'ın oturtma çıktısı (ham)
     # Kaynak topolojideki geometri: oturtma varsa FLAME (5023 vertex), yoksa yer tutucu elipsoit.
@@ -120,26 +128,41 @@ class Context:
 
 
 def _stage_io(ctx: Context) -> None:
-    for slot, path in ctx.inputs.photos.items():
-        try:
-            ctx.images[slot] = load_image(path)
-        except UnsupportedFileError:
-            if slot in REQUIRED_SLOTS:
-                raise JobFailed(issue("UNSUPPORTED_FILE")) from None
-            log.warning("isteğe bağlı fotoğraf okunamadı, atlanıyor: %s", slot)
-            _warn(ctx, "PROFILE_DROPPED")  # isteğe bağlı alanlar yalnız ±90° profiller
+    with ThreadPoolExecutor(IO_THREADS) as pool:
+        ctx.scan = pool.submit(_find_job_scan, ctx.inputs.video)  # videonun özeti fotoğraflar okunurken çıkar
+        loads = {slot: pool.submit(load_image, path) for slot, path in ctx.inputs.photos.items()}
+        for slot, load in loads.items():
+            try:
+                ctx.images[slot] = load.result()
+            except UnsupportedFileError:
+                if slot in REQUIRED_SLOTS:
+                    raise JobFailed(issue("UNSUPPORTED_FILE")) from None
+                log.warning("isteğe bağlı fotoğraf okunamadı, atlanıyor: %s", slot)
+                _warn(ctx, "PROFILE_DROPPED")  # isteğe bağlı alanlar yalnız ±90° profiller
     if ctx.inputs.video is not None:  # +5 video bonusu; başarısızsa akış videosuz sürer
-        settings = get_settings()
         try:
-            ctx.video_frames = extract_video_frames(
-                ctx.inputs.video,
-                max_frames=max(1, settings.video_max_frames),
-                deadline_s=max(1.0, settings.video_deadline_s),
-            )
+            ctx.video_frames = _video_frames(ctx, ctx.inputs.video)
             log.info("video: %d kare seçildi", len(ctx.video_frames))
         except Exception:
             log.exception("video okunamadı, videosuz devam ediliyor")
             _warn(ctx, "VIDEO_NOT_USED")
+
+
+def _video_frames(ctx: Context, video: Path) -> list[VideoFrame]:
+    """Videodan seçilen kareler. Videonun kendi taraması varsa oradaki kopyadan (scan/cache.py): her modelde aynı
+    çıkarlar, video yeniden çözülmez."""
+    settings = get_settings()
+    limits = {"max_frames": max(1, settings.video_max_frames), "deadline_s": max(1.0, settings.video_deadline_s)}
+    if settings.scan_dir is None:  # BURUN_SCAN_DIR başka bir videonun taraması olabilir
+        try:
+            work = _job_scan(ctx)
+            if work is not None:
+                from app.pipeline.scan import cache
+
+                return cache.video_frames(work, video, **limits)
+        except Exception:
+            log.exception("taramadaki kareler kullanılamadı; video çözülüyor")
+    return extract_video_frames(video, **limits)
 
 
 def _warn(ctx: Context, code: str) -> None:
@@ -243,16 +266,22 @@ def _with_eyelids(ctx: Context, fit: Any) -> Any:
 
 
 def _job_scan(ctx: Context) -> Path | None:
-    """Bu işin hazır taraması: yüklenen videonun kendi taraması (`make scan`), yoksa None. BURUN_SCAN_DIR verildiyse
-    videoya bakılmadan o."""
+    """Bu işin hazır taraması; ilk çağrıda aranır. Aranırken hata çıktıysa her çağrı aynı hatayı verir."""
+    if ctx.scan is None:
+        ctx.scan = in_background(_find_job_scan, ctx.inputs.video)
+    return ctx.scan.result()
+
+
+def _find_job_scan(video: Path | None) -> Path | None:
+    """Yüklenen videonun kendi taraması (`make scan`), yoksa None. BURUN_SCAN_DIR verildiyse videoya bakılmadan o."""
     settings = get_settings()
     if settings.scan_dir is not None:
         return Path(settings.scan_dir)
-    if ctx.inputs.video is None:
+    if video is None:
         return None
     from app.pipeline.scan.run import find_scan
 
-    work = find_scan(ctx.inputs.video, settings.scan_root)
+    work = find_scan(video, settings.scan_root)
     log.info("bu videonun hazır taraması %s", "bulundu" if work else "yok; model saçsız (make scan)")
     return work
 
@@ -270,6 +299,7 @@ def _scan_hair(ctx: Context, fit: Any) -> Any:
             raise ValueError("oturtma ortalama yüz: tarama kişiye hizalanamaz")
         from app.pipeline.scan.hair import scan_hair
 
+        _prepare_texture(ctx)
         hair = scan_hair(work, fit.vertices, fit.faces)
         if len(hair.faces) == 0 or not np.isfinite(hair.vertices).all():
             raise ValueError("saç mesh'i boş ya da sayısal değil")
@@ -426,6 +456,42 @@ def _valid_pivot(pivot: Any) -> dict[str, list[float]]:
     return points
 
 
+def _pose_profiles(ctx: Context) -> set[str]:
+    """Kamerası yalnız YOLO-pose noktalarına oturan görünümler (dokuda kontura hizalanır: _register_profiles)."""
+    return {
+        c["view"]
+        for c in ctx.cameras
+        if getattr(ctx.observations.get(c["view"]), "source", "mediapipe") == "yolo_pose"
+    }
+
+
+def _prepare_texture(ctx: Context) -> None:
+    """Dokunun yalnız fotoğraflara bağlı girdilerini (kişi maskeleri, profil silüetleri, büyük fotoğraflar) arka planda
+    hazırlatır: saç katmanı kurulurken çıkarlar. Doku aşaması onları _prepared ile alır; başlatılamayanı orada çıkarır."""
+    try:
+        from app.pipeline.segmentation import person_silhouette, segment
+    except Exception:
+        log.exception("dokunun girdileri önden hazırlanamadı")
+        return
+    views = {c["view"]: img for c in ctx.cameras if (img := _view_image(ctx, c["view"])) is not None}
+    masks, files = ThreadPoolExecutor(1), ThreadPoolExecutor(IO_THREADS)  # bölütleme zaten tek tek yapılır (kilit)
+    for view, img in views.items():
+        ctx.prepared["mask", view] = masks.submit(segment, img, use_yolo=False)
+    for view in _pose_profiles(ctx) & set(views):
+        ctx.prepared["silhouette", view] = masks.submit(person_silhouette, views[view])
+    long_edge = _source_long_edge(get_settings().texture_size)
+    for view in set(views) & set(ctx.inputs.photos) if long_edge > LONG_EDGE else ():
+        ctx.prepared["source", view] = files.submit(load_image, ctx.inputs.photos[view], long_edge=long_edge)
+    masks.shutdown(wait=False)
+    files.shutdown(wait=False)
+
+
+def _prepared(ctx: Context, kind: str, view: str, compute: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """compute(*args, **kwargs); _prepare_texture başlattıysa onun sonucu ya da hatası."""
+    job = ctx.prepared.pop((kind, view), None)
+    return compute(*args, **kwargs) if job is None else job.result()
+
+
 def _stage_texture(ctx: Context) -> None:
     if ctx.vertices is None:  # oturtma yok ya da başarısız → yer tutucu geometri + ön kamera
         _placeholder_geometry(ctx)
@@ -449,11 +515,7 @@ def _bake(ctx: Context) -> None:
     # yüzün ön konturuna hizalanır (texture/profile_align.py); hizalanan profil yalnız yanak arkasını (kulak, kulak
     # arkası, yan saç) dokur, hizalanamayan dışarıda kalır. Profilsiz o bant 45° fotoğraflardan çok eğik açıyla
     # görülüp cilt rengine boyanıyor, kulak arkasında saçsız kahverengi leke kalıyordu.
-    profiles = {
-        c["view"]
-        for c in ctx.cameras
-        if has_oblique and getattr(ctx.observations.get(c["view"]), "source", "mediapipe") == "yolo_pose"
-    }
+    profiles = _pose_profiles(ctx) if has_oblique else set()
     views = [
         (Camera.from_dict(c), img) for c in ctx.cameras if (img := _view_image(ctx, c["view"])) is not None
     ]
@@ -461,7 +523,9 @@ def _bake(ctx: Context) -> None:
     try:
         from app.pipeline.segmentation import segment
 
-        masks_by_view = {cam.view: segment(img, use_yolo=False) for cam, img in views}
+        masks_by_view = {
+            cam.view: _prepared(ctx, "mask", cam.view, segment, img, use_yolo=False) for cam, img in views
+        }
     except Exception:
         log.exception("doku için kişi maskesi çıkarılamadı, maskesiz devam ediliyor")
         _warn(ctx, "SEGMENTATION_MISSING")
@@ -497,22 +561,35 @@ def _bake(ctx: Context) -> None:
             degraded.append("ear_texture")
         if ctx.hair.line_distance is not None:
             hairline = ctx.hair.distance_to_line
-    result = bake_texture(
-        head,
-        ctx.faces,
-        atlas,
-        views,
-        size,
-        masks=masks_by_view,
-        eye_masks=eye_masks,
-        sources=sources,
-        side_only=side_views,
-        patch=patch,
-        hairline=hairline,
-    )
-    degraded += getattr(result, "degraded", [])
-    if ctx.hair is not None:
-        _texture_hair(ctx, views, masks_by_view, size, result, atlas, degraded)
+    head_texture: Future[Any] = Future()  # kafanın bitmiş dokusu ve açılımı
+    hair_job: Future[Any] | None = None
+
+    def start_hair(curve: Any) -> None:
+        nonlocal hair_job
+        hair_job = in_background(_texture_hair, ctx, head, size, curve, views, masks_by_view, head_texture)
+
+    try:
+        result = bake_texture(
+            head,
+            ctx.faces,
+            atlas,
+            views,
+            size,
+            masks=masks_by_view,
+            eye_masks=eye_masks,
+            sources=sources,
+            side_only=side_views,
+            patch=patch,
+            hairline=hairline,
+            on_tone=None if ctx.hair is None else start_hair,
+        )
+        degraded += getattr(result, "degraded", [])
+        if ctx.hair is not None:
+            if hair_job is None:
+                start_hair(getattr(result, "video_tone", None))
+            _finish_hair(ctx, hair_job, head_texture, result, atlas, degraded)
+    finally:
+        head_texture.cancel()  # kafanın dokusu yapılamadıysa saçınki onu beklemesin
     if degraded:
         log.warning("doku bazı iç adımları atladı: %s", sorted(set(degraded)))
         _warn(ctx, "TEXTURE_DEGRADED")
@@ -529,28 +606,34 @@ def _bake(ctx: Context) -> None:
 
 def _texture_hair(
     ctx: Context,
+    head: np.ndarray,
+    size: int,
+    curve: Any,
     views: list[tuple[Camera, np.ndarray]],
     masks: dict[str, Any] | None,
-    size: int,
-    head_result: Any,
-    atlas: Any,
-    degraded: list[str],
+    head_texture: Future[Any],
+) -> Any:
+    """Saç katmanının dokusu, taramanın 4K karelerinden (scan/hair_texture.py). Kafanınkiyle yan yana hazırlanır; yalnız
+    son kısmı kafanın bitmiş dokusunu bekler (çizginin dışındaki şerit ona uyar)."""
+    from app.pipeline.scan.hair_texture import texture_hair
+
+    return texture_hair(ctx.hair, head, ctx.faces, size, curve, views, masks, head_texture.result)
+
+
+def _finish_hair(
+    ctx: Context, job: Future[Any], head_texture: Future[Any], head_result: Any, atlas: Any, degraded: list[str]
 ) -> None:
-    """Saç katmanının dokusu, taramanın 4K karelerinden (scan/hair_texture.py); çizginin dışındaki şerit kafanın bitmiş
-    dokusuna (head_result, atlas) uyar. Yapılamazsa saç eskisi gibi vertex renklidir: saydam kenar kesilir, renk dokunun
-    video ton eğrisiyle fotoğraf tonuna getirilir."""
+    """Kafanın bitmiş dokusunu (head_result, atlas) saçınkini hazırlayan işe (_texture_hair) verir ve sonucu alır.
+    Yapılamazsa saç eskisi gibi vertex renklidir: saydam kenar kesilir, renk dokunun video ton eğrisiyle fotoğraf tonuna
+    getirilir."""
     hair = ctx.hair
     curve = getattr(head_result, "video_tone", None)
     try:
         import cv2
 
-        from app.pipeline.scan.hair_texture import texture_hair
-
-        shift = hair.head_offset
-        head = ctx.vertices if shift is None else ctx.vertices + shift
         bgr = cv2.imdecode(np.frombuffer(head_result.jpeg, np.uint8), cv2.IMREAD_COLOR)
-        base = None if bgr is None else (bgr[..., ::-1], atlas)
-        hair.uvs, hair.texture_jpeg, info = texture_hair(hair, head, ctx.faces, size, curve, views, masks, base)
+        head_texture.set_result(None if bgr is None else (bgr[..., ::-1], atlas))
+        hair.uvs, hair.texture_jpeg, info = job.result()
         log.info("saçın dokusu: %s", info)
         return
     except Exception:
@@ -585,7 +668,7 @@ def _register_profiles(
         if cam.view not in profiles:
             kept.append((cam, img))
             continue
-        person = _profile_silhouette(img, getattr((masks or {}).get(cam.view), "person", None))
+        person = _profile_silhouette(ctx, cam.view, img, getattr((masks or {}).get(cam.view), "person", None))
         reg = None
         if anchors is not None and person is not None:
             try:
@@ -603,16 +686,23 @@ def _register_profiles(
     return kept, side
 
 
-def _profile_silhouette(img: np.ndarray, coarse: np.ndarray | None) -> np.ndarray | None:
+def _profile_silhouette(
+    ctx: Context, view: str, img: np.ndarray, coarse: np.ndarray | None
+) -> np.ndarray | None:
     """Profil konturu için kişi maskesi (segmentation.person_silhouette); çıkarılamazsa kaba maske."""
     try:
         from app.pipeline.segmentation import person_silhouette
 
-        fine = person_silhouette(img)
+        fine = _prepared(ctx, "silhouette", view, person_silhouette, img)
     except Exception:
         log.exception("profil silüeti kırpmalarla çıkarılamadı, kaba maske kullanılıyor")
         return coarse
     return coarse if fine is None else fine
+
+
+def _source_long_edge(size: int) -> int:
+    """Dokunun renk örneklediği fotoğrafın uzun kenarı (_texture_sources). size: atlas kenarı."""
+    return round(size * TEXTURE_SOURCE_PX_PER_TEXEL)
 
 
 def _texture_sources(
@@ -626,7 +716,7 @@ def _texture_sources(
     çözünürlüğünde kalır. Okunamayan fotoğrafta o görünüm eski görüntüyle sürer ve `degraded` listesine
     "hires_sources" eklenir.
     """
-    long_edge = round(size * TEXTURE_SOURCE_PX_PER_TEXEL)
+    long_edge = _source_long_edge(size)
     if long_edge <= LONG_EDGE:
         return None
     out: dict[str, np.ndarray] = {}
@@ -635,7 +725,7 @@ def _texture_sources(
         if path is None:
             continue
         try:
-            rgb = load_image(path, long_edge=long_edge).rgb
+            rgb = _prepared(ctx, "source", cam.view, load_image, path, long_edge=long_edge).rgb
         except Exception:
             log.exception(
                 "doku kaynağı yüksek çözünürlükte açılamadı (%s), kamera görüntüsü kullanılıyor", cam.view

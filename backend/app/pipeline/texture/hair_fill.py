@@ -24,9 +24,12 @@ kenarında kulaktan enseye V biçiminde bir ton farkı kalıyordu.
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import numpy as np
+
+from app.pipeline.parallel import in_background, rowwise
 
 # Kanonik FLAME çerçevesi (m). Doldurulan bölge: z < BACK_Z (kafa arkası, ense), y > TOP_Y (tepe) ya da
 # y < NECK_Y (boyun). Boyunun yaka altında görülmeyen önü de aynı alanla dolar: ayrı dolgu (en yakın görülen
@@ -57,6 +60,7 @@ BOUNDARY_TEXELS = 2.0
 BOUNDARY_VOXEL_M = 0.001
 BOUNDARY_VOXEL_TEXELS = 4.0
 BOUNDARY_MAX_CELLS = 64_000_000  # ızgara bundan büyükse hücre büyür (bellek)
+GATHER_BLOCK = 1 << 16  # _gather'da bir blokta toplanan texel
 SNAP_VOXEL_M = 0.002  # ayna noktası, bu ızgaradaki en yakın temsilci texel'in teğet düzlemine izdüşürülür
 
 
@@ -93,60 +97,78 @@ def fill_back_of_head(
     faces = np.asarray(faces, np.int64)
     n_v = int(faces.max()) + 1
     head = n_v if head_vertex_count is None else min(int(head_vertex_count), n_v)
-    corners = faces[tri_id]
-    on_head = (corners < head).all(axis=1)
-    target = ~covered & on_head & back_region(points)
-    region = on_head & ((points[:, 2] < SOURCE_Z) | (points[:, 1] > SOURCE_Y) | (points[:, 1] < NECK_Y))
+
+    def classes(tri: np.ndarray, p: np.ndarray, cov: np.ndarray) -> tuple[np.ndarray, ...]:
+        corners = faces[tri]
+        on_head = (corners < head).all(axis=1)
+        region = on_head & ((p[:, 2] < SOURCE_Z) | (p[:, 1] > SOURCE_Y) | (p[:, 1] < NECK_Y))
+        return corners, ~cov & on_head & back_region(p), region
+
+    corners, target, region = rowwise(classes, tri_id, points, covered)
     source = seen & region
     if exclude is not None:
         source &= ~exclude
     if not target.any() or int(source.sum()) < MIN_SOURCE_TEXELS:
         return texel_color, covered
     is_hair = np.zeros(len(points), bool) if hair_frac is None else hair_frac >= HAIR_MIN
-
-    fields = _vertex_fields(
-        faces, corners, bary, region, covered, seen, texel_color, hair_frac, is_hair, head
-    )
-    if fields is None:
-        return texel_color, covered
-    prob, hair_col, skin_col = fields
-
     tgt = np.flatnonzero(target)
     src = np.flatnonzero(source)
+    # Üç iş birbirinden bağımsız: vertex alanları, saç çizgisi ve en yakın görülen texel yan yana hesaplanır.
+    line = None if hairline is None else in_background(lambda: hairline(points[tgt], normals[tgt]))
+    fields = in_background(
+        _vertex_fields, faces, corners, bary, region, covered, seen, texel_color, hair_frac, is_hair, head
+    )
     # En yakın görülen texel kaynak kümesinin sınırındadır. Bütün kaynaklarda arama 4096'lık atlasta ~150 sn.
     edge = _boundary(points, source, _texel_spacing(tri_id, points))
     dist, nearest = cKDTree(points[edge], leafsize=32).query(points[tgt], workers=-1)
     s = edge[nearest]
-    # s'nin teğet düzleminde ayna: q = s − a + 2(a·n)n, a = t − s. Küre ve silindirde tam yüzey üstüne düşer.
-    a_vec = points[tgt].astype(np.float64) - points[s]
-    n_s = normals[s].astype(np.float64)
-    mirror = points[s] - a_vec + 2.0 * np.einsum("ij,ij->i", a_vec, n_s)[:, None] * n_s
+    known = fields.result()
+    if known is None:
+        return texel_color, covered
+    prob, hair_col, skin_col = known
 
-    if hairline is None:
+    def reflect(t: np.ndarray, s: np.ndarray) -> np.ndarray:
+        """s'nin teğet düzleminde ayna: q = s − a + 2(a·n)n, a = t − s. Küre ve silindirde tam yüzey üstüne düşer."""
+        a_vec = points[t].astype(np.float64) - points[s]
+        n_s = normals[s].astype(np.float64)
+        return points[s] - a_vec + 2.0 * np.einsum("ij,ij->i", a_vec, n_s)[:, None] * n_s
+
+    mirror = rowwise(reflect, tgt, s)
+    if line is None:
         p_t = np.clip(_at(prob, corners[tgt], bary[tgt])[:, 0], 0.0, 1.0)
-        hairness = _smoothstep(0.5 - HAIRLINE_SOFT, 0.5 + HAIRLINE_SOFT, p_t)[:, None]
+        hairness = _smoothstep(0.5 - HAIRLINE_SOFT, 0.5 + HAIRLINE_SOFT, p_t)
     else:
-        p_t = 1.0 - _smoothstep(-HAIRLINE_HALF_M, HAIRLINE_HALF_M, hairline(points[tgt], normals[tgt]))
-        hairness = p_t[:, None]
-    low_t = hairness * _at(hair_col, corners[tgt], bary[tgt]) + (1.0 - hairness) * _at(
-        skin_col, corners[tgt], bary[tgt]
-    )
-    blend = np.clip(dist / FEATHER_M, 0.0, 1.0)[:, None]
-    # Aynada aynı sınıf yoksa: sınırdaki texel'in renginden kaba renge geçiş (ayrıntısız)
-    out = texel_color[s] + blend * (low_t - texel_color[s])
+        hairness = p_t = 1.0 - _smoothstep(-HAIRLINE_HALF_M, HAIRLINE_HALF_M, line.result())
+
+    def coarse(t: np.ndarray, s: np.ndarray, h: np.ndarray, d: np.ndarray) -> tuple[np.ndarray, ...]:
+        """Kaba renk ve aynada aynı sınıf bulunmayan texel'in rengi: sınırdakinden kaba renge geçiş (ayrıntısız)."""
+        c, w, h = corners[t], bary[t], h[:, None]
+        low = h * _at(hair_col, c, w) + (1.0 - h) * _at(skin_col, c, w)
+        blend = np.clip(d / FEATHER_M, 0.0, 1.0)[:, None]
+        return low, blend, texel_color[s] + blend * (low - texel_color[s])
+
+    low_t, blend, out = rowwise(coarse, tgt, s, hairness, dist)
     t_hair = p_t >= 0.5
-    for cls, field in ((True, hair_col), (False, skin_col)):
+
+    def add_detail(cls: bool, field: np.ndarray) -> None:
+        """Sınıfın texel'lerine aynadaki ayrıntı; yalnız kendi satırlarını yazar."""
         sel = np.flatnonzero(t_hair == cls)
         cls_src = src[is_hair[src] == cls]
         if len(sel) == 0 or len(cls_src) < MIN_SOURCE_TEXELS:
-            continue
+            return
         hit, u = _mirror_texels(
             points, normals, cls_src, mirror[sel], MIRROR_TOL_M + MIRROR_TOL_FRAC * dist[sel]
         )
-        low_u = _at(field, corners[u], bary[u])
-        detail = np.clip(texel_color[u] - low_u, -DETAIL_MAX, DETAIL_MAX)
-        rows = sel[hit]
-        out[rows] = low_u + detail + blend[rows] * (low_t[rows] - low_u)
+
+        def detailed(row: np.ndarray, u: np.ndarray) -> np.ndarray:
+            low_u = _at(field, corners[u], bary[u])
+            detail = np.clip(texel_color[u] - low_u, -DETAIL_MAX, DETAIL_MAX)
+            return low_u + detail + blend[row] * (low_t[row] - low_u)
+
+        out[sel[hit]] = rowwise(detailed, sel[hit], u)
+
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(add_detail, (True, False), (hair_col, skin_col)))
 
     color = texel_color.copy()
     color[tgt] = np.clip(out, 0.0, 255.0)
@@ -179,7 +201,8 @@ def _boundary(points: np.ndarray, source: np.ndarray, spacing: float) -> np.ndar
 
     src = np.flatnonzero(source)
     spacing = max(float(spacing), 1e-6)
-    span = points.max(axis=0).astype(np.float64) - points.min(axis=0) + 1e-9
+    low, high = _bounds(points)
+    span = high.astype(np.float64) - low + 1e-9
     voxel = max(
         BOUNDARY_VOXEL_M,
         BOUNDARY_VOXEL_TEXELS * spacing,
@@ -238,20 +261,34 @@ def _mirror_texels(
     rows = np.flatnonzero(d_rep - reach <= tol)  # tol içinde texel olabilecek satırlar (inf düşer)
     if len(rows) == 0:
         return rows, rows
-    f = rep[i_rep[rows]]
-    n_f = normals[f].astype(np.float64)
-    off = query[rows] - points[f]
-    on_plane = query[rows] - np.einsum("ij,ij->i", off, n_f)[:, None] * n_f
+
+    def onto_plane(row: np.ndarray, f: np.ndarray) -> np.ndarray:
+        n_f = normals[f].astype(np.float64)
+        off = query[row] - points[f]
+        return query[row] - np.einsum("ij,ij->i", off, n_f)[:, None] * n_f
+
+    on_plane = rowwise(onto_plane, rows, rep[i_rep[rows]])
     u = cand[cKDTree(points[cand]).query(on_plane, workers=-1)[1]]
-    ok = np.linalg.norm(query[rows] - points[u], axis=1) <= tol[rows]
+    ok = rowwise(lambda row, u: np.linalg.norm(query[row] - points[u], axis=1) <= tol[row], rows, u)
     return rows[ok], u[ok]
+
+
+def _bounds(points: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """points.min(axis=0) ve points.max(axis=0). Sütun sütun: üç uzunluklu satırlarda numpy'nin axis=0'ı ~18 kat
+    yavaştır (10 milyon texel'de 0,37 sn)."""
+    columns = [points[:, k] for k in range(points.shape[1])]
+    return np.array([c.min() for c in columns]), np.array([c.max() for c in columns])
 
 
 def _voxel_keys(points: np.ndarray, voxel: float) -> tuple[np.ndarray, tuple[int, ...]]:
     """Noktaların ızgara hücresi (düz indeks) ve ızgara boyutu; her yanda bir boş hücre payı vardır."""
-    cell = np.floor((points - points.min(axis=0)) / voxel).astype(np.int64) + 1
-    shape = tuple(int(n) + 2 for n in cell.max(axis=0))
-    return np.ravel_multi_index(tuple(cell.T), shape), shape
+    low, high = _bounds(points)
+
+    def cells(p: np.ndarray) -> np.ndarray:
+        return np.floor((p - low) / voxel).astype(np.int64) + 1
+
+    shape = tuple(int(n) + 2 for n in cells(high[None])[0])  # en büyük hücre en büyük koordinatındır
+    return rowwise(lambda p: np.ravel_multi_index(tuple(cells(p).T), shape), points), shape
 
 
 def _vertex_fields(
@@ -273,9 +310,9 @@ def _vertex_fields(
     (ör. saçsız kişi) o sınıfın alanı ötekine eşitlenir, olasılık 0 ya da 1 olur. İki sınıf da yoksa None."""
     n_v = int(faces.max()) + 1
     adj = _adjacency(faces, head)
-    total, _ = _gather(corners, bary, region, n_v)
-    enough = total > 0
     if hair_frac is None:
+        total, _ = _gather(corners, bary, region, n_v)
+        enough = total > 0
         cw, csum = _gather(corners, bary, covered & region, n_v, texel_color)
         known = enough & (cw >= KNOWN_MIN * total)
         if int(known[:head].sum()) < MIN_KNOWN_VERTICES:
@@ -283,11 +320,17 @@ def _vertex_fields(
         skin = _harmonic(adj, csum[:head] / np.maximum(cw[:head], 1e-12)[:, None], known[:head])
         return np.zeros((head, 1)), skin, skin
     seen_head = seen & region
-    sw, psum = _gather(corners, bary, seen_head, n_v, hair_frac[:, None])
-    known = enough & (sw >= KNOWN_MIN * total)
+    jobs = (
+        (region, None),
+        (seen_head, hair_frac[:, None]),
+        (seen_head & is_hair, texel_color),
+        (seen_head & ~is_hair, texel_color),
+    )
+    with ThreadPoolExecutor(len(jobs)) as pool:
+        sums = list(pool.map(lambda job: _gather(corners, bary, job[0], n_v, job[1]), jobs))
+    (total, _), (sw, psum), (hw, hsum), (kw, ksum) = sums
+    known = (total > 0) & (sw >= KNOWN_MIN * total)
     p_v = psum[:, 0] / np.maximum(sw, 1e-12)
-    hw, hsum = _gather(corners, bary, seen_head & is_hair, n_v, texel_color)
-    kw, ksum = _gather(corners, bary, seen_head & ~is_hair, n_v, texel_color)
     known_h = (known & (p_v >= 0.5) & (hw > 0))[:head]
     known_s = (known & (p_v < 0.5) & (kw > 0))[:head]
     has_h, has_s = int(known_h.sum()) >= MIN_KNOWN_VERTICES, int(known_s.sum()) >= MIN_KNOWN_VERTICES
@@ -305,19 +348,20 @@ def _vertex_fields(
 def _gather(
     corners: np.ndarray, bary: np.ndarray, mask: np.ndarray, n_v: int, values: np.ndarray | None = None
 ) -> tuple[np.ndarray, np.ndarray | None]:
-    """Seçili texel'lerin barycentric ağırlıklarını (ve ağırlıklı değerlerini) köşe vertex'lerinde toplar."""
+    """Seçili texel'lerin barycentric ağırlıklarını (ve ağırlıklı değerlerini) köşe vertex'lerinde toplar.
+
+    Bloklar sırayla işlenir ve her blok, önceki toplamın üstüne eklenir: sonuç tek parça toplamla bit bit aynıdır,
+    milyonlarca satırlık ara diziler kurulmaz."""
     sel = np.flatnonzero(mask)
-    idx = corners[sel].ravel()
-    w = bary[sel].astype(np.float64).ravel()
-    wsum = np.bincount(idx, weights=w, minlength=n_v)
-    if values is None:
-        return wsum, None
-    vals = np.asarray(values, np.float64)[sel]
-    vsum = np.stack(
-        [np.bincount(idx, weights=w * np.repeat(vals[:, k], 3), minlength=n_v) for k in range(vals.shape[1])],
-        axis=1,
-    )
-    return wsum, vsum
+    sums = np.zeros((1 if values is None else 1 + values.shape[1], n_v))
+    for start in range(0, len(sel), GATHER_BLOCK):
+        at = sel[start : start + GATHER_BLOCK]
+        w = bary[at].astype(np.float64)
+        weights = [w] if values is None else [w, *(w * v[:, None] for v in values[at].astype(np.float64).T)]
+        idx = np.concatenate([np.arange(n_v), corners[at].ravel()])
+        for total, part in zip(sums, weights, strict=True):
+            total[:] = np.bincount(idx, weights=np.concatenate([total, part.ravel()]), minlength=n_v)
+    return sums[0], None if values is None else sums[1:].T
 
 
 def _adjacency(faces: np.ndarray, head: int) -> Any:

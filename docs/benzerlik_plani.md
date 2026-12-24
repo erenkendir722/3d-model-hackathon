@@ -44,6 +44,8 @@
 
 **23 Aralık: saçın gerçek dokusu, düzgün saç çizgisi; kulağın biçimi ve dokusu taramadan. Saçın dokusu ve kulağın kıvrımları taramanın 4K karelerinden geliyor; kulağın yüzeyi taramadan 0,3–0,5 mm uzakta (önce 1,0–2,7). Yüz yerinden oynamadı, Set B'de yüz ölçüleri aynı, 0 kusur (sayaç düzeltildi). Eren'in ilk gözle kontrolünden sonra ("genel renk sorunları var ve dışarıda duruyor … en tepede beyaz bi bölge var") tepedeki beyazlık, saçtaki lekeler, alındaki siperlik ve ensedeki açık çizgi düzeltildi. İkinci kontrolden sonra (24 Aralık: "yine saçta renk farklılıkları var. bu sefer boyunda da bozulmalar çıktı.") fotoğrafın ışığı saçın dokusundan çıkarıldı (sık saç her yerde tek renk) ve boynu bozan ense dokusu kaldırıldı. Süre 47 → 63,5 sn (yeni çekim; uygulamada 48 → 71). Eren yeni hâline gözle baktı ve onayladı (24 Aralık: "evet beğendim"). Ayrıntı: Durum, 23 Aralık: saç ve kulak.**
 
+**24 Aralık: model üretme süresi yarıdan aza indi, model bayt bayt aynı. Uygulamada taranmış videoyla 67–71 → 28–29 sn, ilk çekimde 50 → 27, taraması olmayan videoyla 33 → 25, videosuz 20 → 13. Saç oyu ve videonun kareleri taramanın yanında saklanıyor; saç ve doku adımları yan yana, çekirdeklere bölünerek yürüyor. Eren onayladı. Ayrıntı: Durum, 24 Aralık: süre.**
+
 **Son ölçüm (10 Aralık, 1.4 sonu + burun deliği açıklığı fotoğraflardan + doku GPU'da + ayrıntı dengeleme: 300 şekil bileşeni, gömme v4, göz bölgesi kaydırma, yeni ölçüm tanımı; gerçek Set B, açı başına 3 kare, burun ince ayarı kapalı, video ağırlığı 0,15; `make eval`, 3090; akış ~23 sn):**
 - Sayılar: profil burun konturu 1,23 mm, ±90° IoU 0,917, burun genişliği 1,11 mm, kanat konumu 1,12 mm, ΔE2000 5,53 (göreli 5,38), keskinlik 0,954 (sol 45° 0,932, sağ 45° 0,954), yüz noktası hatası 1,63 mm, göz açıklığı IoU 0,727 (göz ekseninde +1,89 mm), kapak açıklığı farkı 0,43 mm, burun deliği IoU 0,568 (alan oranı 1,48, merkez farkı 1,71 mm), sırt sapması 1,16 mm, 0 kusur.
 - Faz 0 modeli (`ab3b186`) aynı tanımla: profil 2,99 mm, ±90° IoU 0,894, burun genişliği 2,41 mm, kanat 2,10 mm, ΔE 6,61 (göreli 8,13), keskinlik 0,826, yüz noktası 2,85 mm, göz açıklığı IoU 0,652, burun deliği IoU 0,523, sırt 1,46 mm, 24 sivri (burun 10, dudak 6, göz çevresi 4).
@@ -896,11 +898,31 @@ Düzeltme (aynı gün): "arka orta" satırı yanlış. Bu ölçüde ±90° kamer
   - **Denendi, bırakıldı:** saçın rengini her yerde saç–deri karışımından hesaplamak: alnın çizgisi soluklaşıyordu (çizginin 8 mm içinde L* 37; taramada 26, şimdi 30). Bitmiş modeli taramanın kareleriyle karşılaştırınca ortaya çıktı.
 - **Model:** `eren_2/20261224-120152_sac-duz` ve `eren/20261224-120301_sac-duz`. Önceki hâlleri: `eren_2/20261223-161758_sac-kulak`, `eren_2/20261223-172006_sac-renk`. Eren gözle baktı ve onayladı (24 Aralık: "evet beğendim").
 
+**24 Aralık, 3090: süre.** Eren: "gpu üstünden çalışmıyor mu 50 saniye fazla değil mi", "evet, süreyi kısalt". Ölçünce ekran kartının çoğunlukla işlemciyi beklediği görüldü: adımlar tek çekirdekte ve sırayla yürüyordu.
+- **Kural:** model değişmeyecek. Her adım, onaylı iki modelin (`sac-duz`) dosyalarıyla bayt bayt karşılaştırıldı; aynı çıkmayan hızlandırma alınmadı.
+
+| Uygulamaya yükleyince (sn; eski ve yeni kod aynı gün, art arda) | Önce | Şimdi |
+|---|---|---|
+| Yeni çekim, taranmış video | 67,0 (sabah 70,8) | 27,5–29,1 |
+| — kareler / oturtma ve saç / doku / dosyalar | 9,2 / 22,1 / 33,1 / 0,8 | 0,2 / 10,4 / 15,3 / 0,8 |
+| İlk çekim, taranmış video | 49,7 | 26,5 |
+| Yeni çekim, taraması olmayan video | 33,1 | 24,3–25,7 |
+| Yeni çekim, videosuz | 20,3 | 13,0 |
+
+  Dört yüklemenin dördünde de eski ve yeni kodun GLB'si bayt bayt aynı.
+- **Bir kez hesaplanıp saklananlar (`scan/cache.py`):** nokta başına saç oyu yalnız taramaya, videodan seçilen kareler yalnız videoya bağlı. `make scan` ikisini de sonunda yazıyor; eski taramada ilk model yazıyor ve bir kez ~17 sn uzun sürüyor (44,8 sn). Kaynak dosya değişirse ya da kopya bozuksa yeniden hesaplanıyor. Kopya kişisel veridir, taramanın klasöründe durur.
+- **Yan yana yürüyenler:** saç yüzeyinin sadeleşmesi ayrı süreçte (`scan/simplify.py`; Open3D o sırada Python'u kilitliyordu), yanında kulaklar oturuyor. Maskeler, profil silüetleri ve büyük fotoğraflar saç kurulurken hazırlanıyor. Saçın dokusu kafanınkiyle birlikte başlıyor, yalnız son kısmı onu bekliyor.
+- **Çekirdeklere bölünenler (`pipeline/parallel.py`):** texel başına hesaplar 8 iş parçacığında; satırlar bağımsız olduğu için sonuç aynı, hız 3–7 kat.
+- **Bellek (RAM):** videosuz işte 6,8 → 7,3 GB, taranmış videoyla 9,2 → 11–12 GB; ekran kartında 2,6 → 3,4 GB (videosuz). Uygulama işleri sırayla çalıştırdığı için iki iş üst üste binmez.
+- **Denendi, bırakıldı:** daha hızlı kurulan (dengesiz) arama ağacı: UV dikişinde üst üste düşen noktalarda başka komşuyu seçiyor, ilk çekimde 10 milyon texel'in 2'si değişiyordu.
+- **Kalan:** en uzun parça kafanın dokusu (12 sn) ve taramasız videonun çözülmesi (8,6 sn, işlemcide).
+- **Eren'in onayı (24 Aralık):** "evet, commit edip main'e push et".
+
 **Sırada:**
 - Tarama tek komutta: ✔ 23 Aralık (`make scan KISI=<kisi>`; Durum, 23 Aralık), Eren onayladı. Uygulama taramayı yüklenen videodan tanıyor: ✔ 23 Aralık. Sıradaki sınav ikinci kişinin videosu (aşağıda); uygulamanın taramayı kendisinin başlatması 2.10.
 - İkinci kişi (yazılı onayla): sistemin hiçbir ayarı değiştirilmeden ölçülmesi. Genelleme ancak böyle görülür.
 - Doku, yüz: dikiş düzleme burundan bütün yüze genişledi, Eren onayladı (Durum, 22 Aralık: yüz dokusu). Kulakta aynı yöntem kötüleştirmişti; kulağın biçimi ve dokusu 23 Aralık'ta taramadan geldi (Durum, 23 Aralık: saç ve kulak).
-- Süre: saçlı model 63,5 sn. İlk adım, yalnız taramaya bağlı saç oylarını `make scan` sonunda bir kez hesaplayıp saklamak (−6–7 sn, model aynı kalır).
+- Süre: ✔ 24 Aralık, uygulamada 67–71 → 28–29 sn, model bayt bayt aynı, Eren onayladı (Durum, 24 Aralık: süre).
 - Alın ve kaş (Eren'in kararı): modelin kaş kemeri taramanın derisinden 4,5–7 mm, alnı 2–4 mm içeride (Durum, 23 Aralık: saç ve kulak). Düzeltmek yüzün biçimini değiştirir; burun kökü ve göz kapakları kilitli kalmalı.
 - Faz 2 kapısı Eren'in kararı: burun profili gerçek kamerayla 0,73–0,81 mm (≤ 1 tutuyor), aracın kamerasıyla 1,13–1,21 mm (tutmuyor). Tarama kaydı geri alındı (yukarıda). Burun profili ve çene taramadan güvenilir gelmedi; Yol 2'nin kalan parçaları (2.1–2.6 ve saç katmanı, 2.8) duruyor.
 - Yeniden çekim (B): ✔ 22 Aralık (`data/capture/eren_2/A`: 5 fotoğraf ve 1 video; Durum, 22 Aralık: ikinci çekim). Kontrol fotoğrafı (Set B) yok: bu çekimde saç ve renk sayıyla ölçülemiyor. Ağız köşesi (2.7c) için veri artık var, henüz kullanılmadı.

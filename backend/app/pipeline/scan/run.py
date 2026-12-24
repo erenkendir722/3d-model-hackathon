@@ -28,7 +28,7 @@ STEPS: dict[str, tuple[str, ...]] = {
     "masks": ("masks", "masks_hair"),
     "poses": ("database.db", "database.db-shm", "database.db-wal", "sparse", "sparse_more", "pairs.txt"),
     "surface": ("sparse_all_txt", "sparse_surface", "surface_drop.txt", "sparse_txt", "dense"),
-    "check": ("landmarks3d.npz",),
+    "check": ("landmarks3d.npz", "video_frames.npz"),
 }
 MIN_REGISTERED = 0.8  # karelerin bundan azı yerleştiyse uyarı
 MAX_VIEW_GAP_DEG = 45.0  # başın çevresinde kamerasız kalan en büyük açı bundan büyükse uyarı
@@ -114,6 +114,21 @@ def _check(work: Path) -> dict[str, Any]:
     }
 
 
+def _store_for_app(work: Path, video: Path) -> None:
+    """Uygulamanın her modelde kullandığı, yalnız taramaya ya da videoya bağlı sonuçlar (cache.py). Yazılamazsa tarama
+    yine geçerlidir: ilk model onları kendisi hesaplar."""
+    from app.config import get_settings
+    from app.pipeline.scan import cache
+    from app.pipeline.scan.dense import read_text_model
+    from app.pipeline.scan.points import load_scan_points
+
+    try:
+        load_scan_points(work, read_text_model(work / "sparse_txt"))
+        cache.video_frames(work, video, max(1, get_settings().video_max_frames))
+    except Exception:
+        log.exception("ara sonuçlar saklanamadı; ilk modelde hesaplanacak")
+
+
 def _warnings(state: dict[str, Any]) -> list[str]:
     out = []
     poses, check = state["steps"]["poses"], state["steps"]["check"]
@@ -186,12 +201,17 @@ def run_scan(
         res = dense.dense_surface(work, model, timeout_s=4 * 3600.0)
         return {"head_points": res.kept_points, "mesh_vertices": res.mesh_vertices}
 
+    def do_check() -> dict[str, Any]:
+        result = _check(work)
+        _store_for_app(work, video)
+        return result
+
     actions: dict[str, tuple[str, Callable[[], dict[str, Any]]]] = {
         "frames": ("kareler seçiliyor", do_frames),
         "masks": ("maskeler çıkarılıyor", lambda: dict(masks.write_scan_masks(work))),
         "poses": ("kamera konumları bulunuyor", do_poses),
         "surface": ("yüzey çıkarılıyor (en uzun adım)", do_surface),
-        "check": ("tarama denetleniyor", lambda: _check(work)),
+        "check": ("tarama denetleniyor", do_check),
     }
     names = list(STEPS)
     for i, name in enumerate(names):

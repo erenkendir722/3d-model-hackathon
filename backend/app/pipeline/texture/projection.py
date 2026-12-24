@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from app.pipeline.parallel import rowwise
+
 if TYPE_CHECKING:
     from app.pipeline.texture.projection_gpu import DeviceTexels
 
@@ -219,11 +221,15 @@ def texel_surface(
     vertices: np.ndarray, faces: np.ndarray, normals: np.ndarray, tri_id: np.ndarray, bary: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
     """Texel'lerin 3D noktası ve (yumuşak) normali."""
-    corners = faces[tri_id]  # (M, 3)
-    points = np.einsum("mk,mkd->md", bary, vertices[corners])
-    n = np.einsum("mk,mkd->md", bary, normals[corners])
-    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
-    return points.astype(np.float32), n.astype(np.float32)
+
+    def rows(tri: np.ndarray, weight: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        corners = faces[tri]  # (M, 3)
+        points = np.einsum("mk,mkd->md", weight, vertices[corners])
+        n = np.einsum("mk,mkd->md", weight, normals[corners])
+        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+        return points.astype(np.float32), n.astype(np.float32)
+
+    return rowwise(rows, tri_id, bary)
 
 
 def project(points: np.ndarray, cam: Camera) -> tuple[np.ndarray, np.ndarray]:

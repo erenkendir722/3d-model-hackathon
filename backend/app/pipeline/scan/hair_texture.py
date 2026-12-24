@@ -23,12 +23,14 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from app.pipeline.parallel import IMAGE_ROWS, rowwise
 from app.pipeline.scan.hair import (
     HairMesh,
     _scene,
@@ -42,6 +44,8 @@ from app.pipeline.texture.projection import Camera, Visibility
 from app.pipeline.texture.uv_raster import UVAtlas
 
 log = logging.getLogger(__name__)
+
+HeadTexture = tuple[np.ndarray, UVAtlas]  # kafanın bitmiş dokusu (S, S, 3) uint8 ve açılımı
 
 # Dokunun boyu, kafanınkinin bu payı: 4096'da 3072, texel 0,12 mm (yüzde 0,13). 4096'da ölçülen ayrıntı ve renk aynı, süre
 # 11 → 6 sn (Eren'in ikinci çekimi, 20 kare).
@@ -709,13 +713,16 @@ def level_tone(
         skin_map = _fill_atlas(head_lab, head_density > 0.05)
         coarse = share_map[..., None] * coarse + (1.0 - share_map[..., None]) * skin_map
     field, _ = _vertex_map(hair_share[:, None] * hair_change + (1.0 - hair_share[:, None]) * skin_change, atlas, f)
-    full = cv2.cvtColor(texture.astype(np.float32) / 255.0, cv2.COLOR_RGB2Lab)
     field = cv2.resize(field, (size, size), interpolation=cv2.INTER_LINEAR)
-    full[..., 0] = np.clip((full[..., 0] + 16.0) * field[..., 0] - 16.0, 0.0, 100.0)
-    full[..., 1:] += field[..., 1:]
-    rgb = cv2.cvtColor(full, cv2.COLOR_Lab2RGB)
+
+    def leveled(texture: np.ndarray, field: np.ndarray) -> np.ndarray:
+        full = cv2.cvtColor(texture.astype(np.float32) / 255.0, cv2.COLOR_RGB2Lab)
+        full[..., 0] = np.clip((full[..., 0] + 16.0) * field[..., 0] - 16.0, 0.0, 100.0)
+        full[..., 1:] += field[..., 1:]
+        return _to_bytes(cv2.cvtColor(full, cv2.COLOR_Lab2RGB))
+
     low = np.clip(cv2.cvtColor(coarse.astype(np.float32), cv2.COLOR_Lab2RGB) * 255.0, 0.0, 255.0)
-    return np.clip(np.round(rgb * 255.0), 0, 255).astype(np.uint8), low
+    return rowwise(leveled, texture, field, block=IMAGE_ROWS), low
 
 
 def even_detail(
@@ -731,10 +738,13 @@ def even_detail(
     member = hair_map > 0.8
     if not member.any():
         return texture
-    lab = cv2.cvtColor(texture.astype(np.float32) / 255.0, cv2.COLOR_RGB2Lab)
+    lab = rowwise(
+        lambda rows: cv2.cvtColor(rows.astype(np.float32) / 255.0, cv2.COLOR_RGB2Lab), texture, block=IMAGE_ROWS
+    )
     coarse = cv2.cvtColor(low.astype(np.float32) / 255.0, cv2.COLOR_RGB2Lab)[..., 0]
     light = lab[..., 0] - cv2.resize(coarse, (size, size), interpolation=cv2.INTER_LINEAR)
 
+    @cache  # iki bandın ortak sınırı bir kez bulanıklaştırılır
     def blur(sigma: float) -> np.ndarray:
         if sigma <= 0:
             return light
@@ -755,8 +765,17 @@ def even_detail(
         gain = np.clip(goal / np.maximum(std, 1e-3), *DETAIL_GAIN)
         gain = 1.0 + share * (cv2.GaussianBlur(gain.astype(np.float32), (0, 0), 0.5 * DETAIL_WINDOW_M / small) - 1.0)
         out += (cv2.resize(gain, (size, size), interpolation=cv2.INTER_LINEAR) - 1.0) * band
-    lab[..., 0] = np.clip(out, 0.0, 100.0)
-    return np.clip(np.round(cv2.cvtColor(lab, cv2.COLOR_Lab2RGB) * 255.0), 0, 255).astype(np.uint8)
+
+    def merged(lab: np.ndarray, light: np.ndarray) -> np.ndarray:
+        both = np.dstack([np.clip(light, 0.0, 100.0), lab[..., 1:]])
+        return _to_bytes(cv2.cvtColor(both, cv2.COLOR_Lab2RGB))
+
+    return rowwise(merged, lab, out, block=IMAGE_ROWS)
+
+
+def _to_bytes(rgb: np.ndarray) -> np.ndarray:
+    """[0, 1] kayan noktalı renk → uint8."""
+    return np.clip(np.round(rgb * 255.0), 0, 255).astype(np.uint8)
 
 
 def _vertex_area(v: np.ndarray, f: np.ndarray) -> np.ndarray:
@@ -777,12 +796,13 @@ def texture_hair(
     curve: Any = None,
     views: Sequence[tuple[Camera, np.ndarray]] = (),
     masks: Mapping[str, Any] | None = None,
-    head_texture: tuple[np.ndarray, UVAtlas] | None = None,
+    head_texture: HeadTexture | None | Callable[[], HeadTexture | None] = None,
 ) -> tuple[np.ndarray, bytes, dict[str, Any]]:
     """Katmanın UV'leri (N, 2), dokusu (JPEG) ve rapor. head_vertices: katmanın altındaki (kaymış) kafa. size: kafanın
     doku boyu. curve: kafanın video ton eğrisi (BakeResult.video_tone). views, masks: işin fotoğrafları ve maskeleri;
-    yoksa saç video tonunda kalır. head_texture: kafanın bitmiş dokusu (S, S, 3) uint8 ve açılımı; saç çizgisinin
-    dışındaki şerit onun rengini alır. Tarama kareleri okunamazsa istisna."""
+    yoksa saç video tonunda kalır. head_texture: kafanın bitmiş dokusu ve açılımı ya da onu bekleyip veren fonksiyon
+    (iki doku yan yana hazırlanır, karelerin işi onu beklemez); saç çizgisinin dışındaki şerit onun rengini alır. Tarama
+    kareleri okunamazsa istisna."""
     import cv2
 
     from app.pipeline.export import vertex_normals
@@ -817,12 +837,23 @@ def texture_hair(
     if curve is not None and not getattr(curve, "is_identity", True):
         texture = apply_tone(texture, curve)
     share_map, inside = _vertex_map(np.repeat(share[:, None], 3, axis=1), atlas, f)
+    lap("maps")
     info: dict[str, Any] = {}
-    low = bare = None
+    low = bare = measured = None
     try:
         normals = n.astype(np.float64)
         photos = photo_samples(v, normals, views, masks, vis, "hair", PHOTO_POWER) if masks else []
-        color, trust = coarse_color(v, normals, Path(work), scan, vis, curve)
+        measured = coarse_color(v, normals, Path(work), scan, vis, curve)
+    except Exception:
+        log.exception("saç dokusunun kaba rengi ölçülemedi; karelerin rengi kalıyor")
+    lap("coarse")
+    if callable(head_texture):
+        head_texture = head_texture()
+        lap("wait")
+    try:
+        if measured is None:
+            raise RuntimeError("ölçüsü yok")
+        color, trust = measured
         skin = under = None
         if head_texture is not None:
             under = head_colors(v, head_v, head_faces, *head_texture)

@@ -128,6 +128,59 @@ def test_gozlenen_sac_ust_yariyi_keser_kasi_ve_kirintiyi_atar(tmp_path) -> None:
     assert surf.confidence.shape == (len(sv),) and np.median(surf.confidence) > 0.9
 
 
+def test_kulaklar_sac_yuzeyiyle_yan_yana_oturur(tmp_path) -> None:
+    """fit_ears deri noktalarını alır, sonucu yüzeyle birlikte döner; hatası da çağırana gelir."""
+    rng = np.random.default_rng(0)
+    pts = rng.normal(size=(40000, 3))
+    pts = pts / np.linalg.norm(pts, axis=1, keepdims=True) * 0.1
+    vote = np.where(pts[:, 1] > 0.06, 1.0, 0.0)
+    colors = np.where(vote[:, None] > 0.5, 30, 200).astype(np.uint8).repeat(3, axis=1)
+    fixed = {"eye_centers": np.array([[0.03, 0.0, 0.08]]), "head_center": np.zeros(3), "target_faces": 500}
+    args = (_poisson_file(tmp_path), lambda x: x, pts, vote, colors)
+
+    surf = H.observed_hair(*args, **fixed, normals=pts, fit_ears=lambda p, n: [p, n])
+    assert np.array_equal(surf.ears[0], surf.skin_points) and np.array_equal(surf.ears[1], surf.skin_normals)
+    assert len(surf.skin_points) > 0 and H.observed_hair(*args, **fixed).ears is None
+
+    def broken(*_: np.ndarray) -> list:
+        raise RuntimeError("kulak (sahte)")
+
+    with pytest.raises(RuntimeError, match="sahte"):
+        H.observed_hair(*args, **fixed, fit_ears=broken)
+
+
+@pytest.mark.parametrize("trouble", ["", "acilmaz", "olur"])
+def test_sadelestirme_ayri_surecte_ayni_sonucu_verir(monkeypatch, trouble) -> None:
+    """Ayrı süreç açılamazsa ya da ölürse iş aynı süreçte yapılır; sonuç bayt bayt aynıdır."""
+    from app.pipeline.scan import simplify
+
+    v, f = _sphere(0.1, 60)
+    if trouble == "acilmaz":
+        monkeypatch.setattr(simplify.sys, "executable", "/yok/python")
+    run = simplify.Simplifier()
+    assert (run._process is None) == (trouble == "acilmaz")
+    if trouble == "olur":
+        run._process.kill()
+    here = simplify._simplify
+    monkeypatch.setattr(simplify, "_simplify", here if trouble else None)  # sorunsuzken bu süreçte iş yapılmaz
+    sv, sf = run(v, f, 1500)
+    want_v, want_f = here(v, f, 1500)
+    assert sv.tobytes() == want_v.tobytes() and sf.tobytes() == want_f.tobytes() and 0 < len(sf) <= 1500
+    run.close()  # iki kez kapatmak sorun değil
+
+
+def test_satir_basina_yuzdelik_numpy_ile_ayni() -> None:
+    rng = np.random.default_rng(0)
+    rows = np.sort(rng.integers(0, 40, 700))
+    rows = rows[rows != 7]  # değeri olmayan satır
+    x = rng.normal(size=len(rows))
+    for q in (0.0, 33.0, 50.0, 90.0, 100.0):
+        got = H._row_quantile(rows, x, 41, q)
+        assert np.isnan(got[[7, 40]]).all()
+        want = [np.percentile(x[rows == i], q) for i in range(40) if i != 7]
+        assert np.array_equal(np.delete(got, [7, 40]), want)
+
+
 def test_acik_aykiri_ve_deri_kaniti() -> None:
     rng = np.random.default_rng(1)
     lightness = np.concatenate([rng.normal(25.0, 5.0, 1000), np.full(50, 85.0)])

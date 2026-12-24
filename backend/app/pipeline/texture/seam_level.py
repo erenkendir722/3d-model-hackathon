@@ -33,12 +33,13 @@ Hata olursa çağıran çok bantlı sonucu olduğu gibi kullanır (TEXTURE_DEGRA
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 import numpy as np
 
+from app.pipeline.parallel import rowwise
 from app.pipeline.texture.hair_fill import _smoothstep, _texel_spacing
 from app.pipeline.texture.projection import FLAME_HEAD_VERTEX_COUNT, FLAME_VERTEX_COUNT, side_zone
 
@@ -60,6 +61,7 @@ LEVEL_MIN_SUPPORT = 0.02  # çekirdeğin bu kadarından azı doluysa (cebin içi
 # Aynı anda düzlenen ada sayısı. Akışta OpenCV tek iş parçacığına ayarlı; adalar bağımsız, sonuç bit bit aynı
 # (4096² atlasta adımın tamamı 4,9 → 3,0 sn; 8 işçiyle 2,8).
 LEVEL_WORKERS = 4
+FILTER_WORKERS = 8  # bir adanın süzgeçleri de yan yana: sürenin çoğu tek büyük adadadır (level_tone 1,7 → 0,8 sn)
 # Başvuru: fotoğrafların toplam ağırlığı bu aralıkta arttıkça video karelerinin payı 1 → 0. Saç çizgisinde fotoğraflar
 # eğik görür (ağırlık ~0,05); 0,02–0,1'de video oraya karışıyordu (alında fotoğraflardan açık alan 641 → 107 mm²).
 PHOTO_ENOUGH = (0.005, 0.02)
@@ -93,12 +95,17 @@ def uv_islands(faces: np.ndarray, n_vertices: int) -> np.ndarray:
 
 
 def smooth_in_mask(
-    values: np.ndarray, mask: np.ndarray, sigma: float, at: tuple[np.ndarray, np.ndarray] | None = None
+    values: np.ndarray,
+    mask: np.ndarray,
+    sigma: float,
+    at: tuple[np.ndarray, np.ndarray] | None = None,
+    run: Callable[..., Iterable[np.ndarray]] = map,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Maskeli, yerel doğrusal Gauss düzleştirme: her pikselde yalnız maskedeki komşulara a + b·dx + c·dy uydurulur
     ve a döner. values (H, W, C), mask (H, W) 0/1, sigma piksel. Döner: düzleştirilmiş değerler ve destek
     (çekirdeğin maskede kalan payı, 0–1). Maskenin kenarında doğrusal bir alan bozulmadan geçer.
-    at: (satır, sütun); verilirse sonuç yalnız bu K pikselde hesaplanır: (K, C) ve (K,)."""
+    at: (satır, sütun); verilirse sonuç yalnız bu K pikselde hesaplanır: (K, C) ve (K,). run: süzgeçleri çalıştıran
+    map; bir havuzun map'i verilirse yan yana."""
     import cv2
 
     radius = max(1, int(np.ceil(LEVEL_REACH * sigma)))
@@ -107,20 +114,22 @@ def smooth_in_mask(
     g0 /= g0.sum()
     g1, g2 = g0 * u, g0 * u * u
 
-    def conv(img: np.ndarray, kx: np.ndarray, ky: np.ndarray) -> np.ndarray:
+    def conv(job: tuple[np.ndarray, np.ndarray, np.ndarray]) -> np.ndarray:
+        img, kx, ky = job
         # reshape: OpenCV tek kanallı görüntünün son eksenini düşürür
         out = cv2.sepFilter2D(img, cv2.CV_32F, kx, ky, borderType=cv2.BORDER_CONSTANT).reshape(img.shape)
         return out if at is None else out[at]
 
     m = mask.astype(np.float32)
     f = values.astype(np.float32) * m[..., None]
-    s, sx, sy = conv(m, g0, g0), conv(m, g1, g0), conv(m, g0, g1)
+    one, linear = ((g0, g0), (g1, g0), (g0, g1)), ((g2, g0), (g0, g2), (g1, g1))
+    jobs = [(f, *k) for k in one] + [(m, *k) for k in one + linear]  # ağır olanlar (üç kanal) önce
+    t, tx, ty, s, sx, sy, sxx, syy, sxy = run(conv, jobs)
     ridge = LEVEL_RIDGE**2 * s
-    sxx, syy, sxy = conv(m, g2, g0) + ridge, conv(m, g0, g2) + ridge, conv(m, g1, g1)
+    sxx, syy = sxx + ridge, syy + ridge
     # 3×3 normal denklemin ilk satırının kofaktörleri: a = (t·c0 + tx·c1 + ty·c2) / det
     c0, c1, c2 = sxx * syy - sxy * sxy, sxy * sy - sx * syy, sx * sxy - sxx * sy
     det = np.maximum(s * c0 + sx * c1 + sy * c2, 1e-12)
-    t, tx, ty = conv(f, g0, g0), conv(f, g1, g0), conv(f, g0, g1)
     out = (t * c0[..., None] + tx * c1[..., None] + ty * c2[..., None]) / det[..., None]
     return out, s
 
@@ -209,12 +218,12 @@ def level_tone(
             diff[r[src], c[src]] = reference[k[src]] - out[k[src]]
             w = weight[k] if reach_m is None else weight[k] * (1.0 - _smoothstep(0.0, reach_m, edge_m))
             dst = np.flatnonzero(active[k] & (w > 0))
-            smooth, support = smooth_in_mask(diff, mask, sigma_m / texel_m, at=(r[dst], c[dst]))
+            smooth, support = smooth_in_mask(diff, mask, sigma_m / texel_m, at=(r[dst], c[dst]), run=filters.map)
             out[k[dst]] += (w[dst] * (support > LEVEL_MIN_SUPPORT))[:, None] * smooth
 
     order = np.argsort(island, kind="stable")
     islands = np.split(order, np.flatnonzero(np.diff(island[order])) + 1)
-    with ThreadPoolExecutor(LEVEL_WORKERS) as pool:
+    with ThreadPoolExecutor(LEVEL_WORKERS) as pool, ThreadPoolExecutor(FILTER_WORKERS) as filters:
         list(pool.map(level_island, islands))
     if not np.isfinite(out[known]).all():
         raise FloatingPointError("dikiş düzlemede sonlu olmayan değer")
@@ -247,7 +256,9 @@ def level_face(
     if len(sel) == 0:
         return blended
     tri = raster.tri_id[sel]
-    weight = np.einsum("mk,mk->m", raster.bary[sel].astype(np.float32), vertex_weight[faces[tri]])
+    weight = rowwise(
+        lambda k, t: np.einsum("mk,mk->m", raster.bary[k].astype(np.float32), vertex_weight[faces[t]]), sel, tri
+    )
     known = covered[sel]
     measured = known if cavity is None else known & (cavity[sel] <= 0)
     if front_lock is not None and "front" in view_names:
@@ -273,8 +284,9 @@ def level_face(
         uv_islands(atlas.faces, len(atlas.uvs))[tri],
         texel_m,
     )
-    change = np.abs(leveled - base).max(axis=1)[known & (weight > 0.5)][::16]
-    if len(change):
+    some = np.flatnonzero(known & (weight > 0.5))[::16]
+    if len(some):
+        change = np.abs(leveled[some] - base[some]).max(axis=1)
         log.info(
             "yüzde dikiş düzleme: %d texel, renk değişimi (0–255) medyan %.1f, p99 %.1f",
             len(sel),

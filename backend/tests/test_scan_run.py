@@ -40,12 +40,15 @@ def fake(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SimpleNamespace:
         "_check",
         lambda _w: {"view_gap_deg": state.gap, "view_gap_at": 175.0, "elevation_deg": [-9.0, state.top]},
     )
+    state.stored, state.store_for_app = [], run._store_for_app
+    monkeypatch.setattr(run, "_store_for_app", lambda work, video: state.stored.append((work, video)))
     return state
 
 
 def test_butun_adimlar_sirayla_ve_ikinci_kez_kosmaz(fake: SimpleNamespace) -> None:
     out = run.run_scan(fake.video, fake.work)
     assert fake.calls == ["frames", "masks", "poses", "surface"] and out["warnings"] == []
+    assert fake.stored == [(fake.work, fake.video)]  # uygulamanın ara sonuçları da taramayla birlikte hazır
     os.utime(fake.video, (0, 0))  # aynı video yeniden kopyalanmış
     run.run_scan(fake.video, fake.work)
     assert len(fake.calls) == 4
@@ -62,6 +65,15 @@ def test_yarida_kalan_tarama_kaldigi_adimdan_surer(fake: SimpleNamespace, name: 
     run.run_scan(fake.video, fake.work)
     order = ["frames", "masks", "poses", "surface"]
     assert fake.calls == order[order.index(name) :]
+
+
+def test_ara_sonuclar_saklanamazsa_tarama_yine_biter(
+    fake: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(run, "_store_for_app", fake.store_for_app)  # gerçeği: sahte klasörde kamera dosyası yok
+    run.run_scan(fake.video, fake.work)
+    assert "ara sonuçlar saklanamadı" in caplog.text
+    assert set(run.STEPS) == set(run.run_scan(fake.video, fake.work)["steps"])
 
 
 def test_baska_videonun_ya_da_elle_yapilmis_taramanin_ustune_yazilmaz(fake: SimpleNamespace) -> None:
